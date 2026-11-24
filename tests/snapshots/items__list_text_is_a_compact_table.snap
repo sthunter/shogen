@@ -1,0 +1,9 @@
+---
+source: tests/items.rs
+assertion_line: 525
+expression: "String::from_utf8(out.stdout).unwrap()"
+---
+ID    STATE  TRIAGE     TITLE                TRACK
+WP-1  open   untriaged  a much longer title  -
+T-1   open   untriaged  short                core
+T-2   open   untriaged  third                -

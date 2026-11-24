@@ -1,87 +1,8 @@
 //! CLI integration tests for `init` and `project …`, against real temp git repos.
 
-use std::path::{Path, PathBuf};
-use std::process::Command as Proc;
+mod common;
 
-use assert_cmd::Command;
-use tempfile::TempDir;
-
-/// A scratch world: a Shogen home plus a directory to put repos in.
-struct World {
-    home: TempDir,
-    work: TempDir,
-}
-
-impl World {
-    fn new() -> World {
-        World {
-            home: TempDir::new().unwrap(),
-            work: TempDir::new().unwrap(),
-        }
-    }
-
-    /// Canonical work dir (macOS temp dirs sit behind a symlink).
-    fn root(&self) -> PathBuf {
-        self.work.path().canonicalize().unwrap()
-    }
-
-    fn shogen(&self, cwd: &Path) -> Command {
-        let mut cmd = Command::cargo_bin("shogen").unwrap();
-        cmd.env("SHOGEN_HOME", self.home.path())
-            .env_remove("SHOGEN_PROJECT")
-            .env_remove("SHOGEN_SESSION")
-            .current_dir(cwd);
-        cmd
-    }
-
-    /// Run with `--json`, returning (exit code, stdout parsed, with the
-    /// work dir replaced by `[work]` so snapshots don't depend on temp paths).
-    fn json(&self, cwd: &Path, args: &[&str]) -> (i32, serde_json::Value) {
-        let out = self.shogen(cwd).arg("--json").args(args).output().unwrap();
-        let text = String::from_utf8(out.stdout)
-            .unwrap()
-            .replace(self.root().to_str().unwrap(), "[work]");
-        let value = serde_json::from_str(&text).unwrap_or_else(|_| panic!("not JSON: {text}"));
-        (out.status.code().unwrap(), value)
-    }
-
-    fn text(&self, cwd: &Path, args: &[&str]) -> String {
-        let out = self.shogen(cwd).args(args).output().unwrap();
-        String::from_utf8(out.stdout)
-            .unwrap()
-            .replace(self.root().to_str().unwrap(), "[work]")
-    }
-
-    /// Row counts: (projects, repos, dirs, events).
-    fn counts(&self) -> (i64, i64, i64, i64) {
-        let conn = rusqlite::Connection::open(self.home.path().join("store.db")).unwrap();
-        let n = |table: &str| -> i64 {
-            conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
-                .unwrap()
-        };
-        (n("projects"), n("repos"), n("dirs"), n("events"))
-    }
-}
-
-fn git(cwd: &Path, args: &[&str]) {
-    let status = Proc::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
-        .args(args)
-        .status()
-        .unwrap();
-    assert!(status.success(), "git {args:?} failed");
-}
-
-/// A real repo with one commit (worktrees need a commit).
-fn make_repo(parent: &Path, name: &str) -> PathBuf {
-    let dir = parent.join(name);
-    std::fs::create_dir_all(&dir).unwrap();
-    git(&dir, &["init", "-q"]);
-    git(&dir, &["commit", "-q", "--allow-empty", "-m", "first"]);
-    dir
-}
+use common::{World, git, make_repo};
 
 #[test]
 fn init_in_repo_creates_project_and_attaches_repo() {

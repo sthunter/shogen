@@ -1,0 +1,19 @@
+---
+source: tests/items.rs
+assertion_line: 141
+expression: v
+---
+{
+  "error": {
+    "code": "cycle",
+    "details": {
+      "path": [
+        "WP-1",
+        "WP-3",
+        "WP-2",
+        "WP-1"
+      ]
+    },
+    "message": "dependency cycle: WP-1 → WP-3 → WP-2 → WP-1"
+  }
+}
