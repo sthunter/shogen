@@ -5,5 +5,6 @@
 
 pub mod error;
 pub mod output;
+pub mod store;
 
 pub use error::{Error, ErrorKind};
