@@ -35,10 +35,10 @@ pub struct AddArgs {
     #[arg(long, default_value = "todo", value_parser = PossibleValuesParser::new(["todo", "wp"]))]
     pub kind: String,
     /// The spec text, or `-` to read it from stdin.
-    #[arg(long, value_name = "TEXT|-")]
+    #[arg(long, value_name = "TEXT|-", allow_hyphen_values = true)]
     pub spec: Option<String>,
     /// The acceptance criteria, or `-` to read them from stdin.
-    #[arg(long, value_name = "TEXT|-")]
+    #[arg(long, value_name = "TEXT|-", allow_hyphen_values = true)]
     pub criteria: Option<String>,
     /// Items this one depends on: `WP-3` (until done) or `WP-3@accepted`. Comma-separated or repeated.
     #[arg(long, value_delimiter = ',', value_name = "REF")]
@@ -66,10 +66,10 @@ pub struct EditArgs {
     #[arg(long)]
     pub title: Option<String>,
     /// New spec text, or `-` to read it from stdin.
-    #[arg(long, value_name = "TEXT|-")]
+    #[arg(long, value_name = "TEXT|-", allow_hyphen_values = true)]
     pub spec: Option<String>,
     /// New acceptance criteria, or `-` to read them from stdin.
-    #[arg(long, value_name = "TEXT|-")]
+    #[arg(long, value_name = "TEXT|-", allow_hyphen_values = true)]
     pub criteria: Option<String>,
     /// New track; an empty value clears it.
     #[arg(long)]
