@@ -1,0 +1,178 @@
+//! Library-level store tests. No WP-1 command opens the store, so these call
+//! `Store::open` directly with a temp home.
+
+use std::path::Path;
+use std::thread;
+
+use shogen::store::Store;
+use tempfile::TempDir;
+
+#[cfg(unix)]
+fn mode(path: &Path) -> u32 {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(path).unwrap().permissions().mode() & 0o777
+}
+
+#[test]
+fn open_creates_private_home_and_migrates_to_v1() {
+    let tmp = TempDir::new().unwrap();
+    // A nested path that doesn't exist yet, as on a real first run.
+    let home = tmp.path().join("nested").join("shogen-home");
+
+    let store = Store::open(&home).unwrap();
+
+    assert!(home.join("store.db").is_file());
+    assert!(home.join("backups").is_dir());
+    assert_eq!(store.schema_version().unwrap(), 1);
+    assert_eq!(Store::latest_schema_version(), 1);
+    #[cfg(unix)]
+    {
+        assert_eq!(mode(&home), 0o700, "home mode");
+        assert_eq!(mode(&home.join("backups")), 0o700, "backups mode");
+    }
+    // A fresh store has nothing to back up.
+    assert_eq!(std::fs::read_dir(home.join("backups")).unwrap().count(), 0);
+}
+
+#[test]
+fn open_sets_connection_pragmas() {
+    let tmp = TempDir::new().unwrap();
+    let store = Store::open(tmp.path()).unwrap();
+    let conn = store.conn();
+
+    let journal: String = conn
+        .query_row("PRAGMA journal_mode", [], |r| r.get(0))
+        .unwrap();
+    let fk: i64 = conn
+        .query_row("PRAGMA foreign_keys", [], |r| r.get(0))
+        .unwrap();
+    let busy: i64 = conn
+        .query_row("PRAGMA busy_timeout", [], |r| r.get(0))
+        .unwrap();
+    let sync: i64 = conn
+        .query_row("PRAGMA synchronous", [], |r| r.get(0))
+        .unwrap();
+
+    assert_eq!(journal.to_lowercase(), "wal");
+    assert_eq!(fk, 1);
+    assert_eq!(busy, 5000);
+    assert_eq!(sync, 1, "synchronous = NORMAL");
+}
+
+#[test]
+fn reopening_is_a_no_op() {
+    let tmp = TempDir::new().unwrap();
+    drop(Store::open(tmp.path()).unwrap());
+    let store = Store::open(tmp.path()).unwrap();
+    assert_eq!(store.schema_version().unwrap(), 1);
+    assert_eq!(
+        std::fs::read_dir(tmp.path().join("backups"))
+            .unwrap()
+            .count(),
+        0
+    );
+}
+
+#[test]
+fn write_commits_on_ok_and_rolls_back_on_err() {
+    let tmp = TempDir::new().unwrap();
+    let mut store = Store::open(tmp.path()).unwrap();
+
+    store
+        .write(|tx| {
+            tx.execute(
+                "INSERT INTO projects (name, created_at) VALUES ('kept', '2026-11-23T00:00:00.000Z')",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+
+    let result: Result<(), shogen::Error> = store.write(|tx| {
+        tx.execute(
+            "INSERT INTO projects (name, created_at) VALUES ('dropped', '2026-11-23T00:00:00.000Z')",
+            [],
+        )?;
+        Err(shogen::Error::NoHomeDir) // any error: the insert above must roll back
+    });
+    assert!(result.is_err());
+
+    let names: Vec<String> = store
+        .conn()
+        .prepare("SELECT name FROM projects ORDER BY name")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .map(|r| r.unwrap())
+        .collect();
+    assert_eq!(names, vec!["kept".to_string()]);
+}
+
+#[test]
+fn foreign_keys_are_enforced_in_writes() {
+    let tmp = TempDir::new().unwrap();
+    let mut store = Store::open(tmp.path()).unwrap();
+    let err = store
+        .write(|tx| {
+            tx.execute(
+                "INSERT INTO events (project_id, kind, actor, created_at)
+                 VALUES (999, 'created', 'operator', '2026-11-23T00:00:00.000Z')",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap_err();
+    assert_eq!(err.code(), "store_io");
+}
+
+#[test]
+fn two_threads_write_200_rows_each_without_busy() {
+    let tmp = TempDir::new().unwrap();
+    let home = tmp.path().to_path_buf();
+
+    let mut setup = Store::open(&home).unwrap();
+    let project_id: i64 = setup
+        .write(|tx| {
+            tx.execute(
+                "INSERT INTO projects (name, created_at) VALUES ('p', '2026-11-23T00:00:00.000Z')",
+                [],
+            )?;
+            Ok(tx.last_insert_rowid())
+        })
+        .unwrap();
+
+    // Each thread owns its own Store (a Connection can't be shared between
+    // threads), and `home` is cloned into each closure because `move` takes ownership.
+    let handles: Vec<_> = (0..2)
+        .map(|t| {
+            let home = home.clone();
+            thread::spawn(move || -> Result<(), shogen::Error> {
+                let mut store = Store::open(&home)?;
+                for i in 0..200 {
+                    store.write(|tx| {
+                        tx.execute(
+                            "INSERT INTO events (project_id, kind, actor, payload, created_at)
+                             VALUES (?1, 'test', ?2, ?3, '2026-11-23T00:00:00.000Z')",
+                            (project_id, format!("thread-{t}"), format!("{{\"i\":{i}}}")),
+                        )?;
+                        Ok(())
+                    })?;
+                }
+                Ok(())
+            })
+        })
+        .collect();
+
+    for handle in handles {
+        handle
+            .join()
+            .expect("writer thread panicked")
+            .expect("write failed");
+    }
+
+    let count: i64 = setup
+        .conn()
+        .query_row("SELECT count(*) FROM events", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(count, 400);
+}

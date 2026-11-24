@@ -1,0 +1,9 @@
+---
+source: tests/cli.rs
+assertion_line: 42
+expression: value
+---
+{
+  "usage": "shogen: local plan tracker for AI coding agents.\n\nShogen is the source of truth for planned work in this project.\nCommands for agents (claim, note, done, release) arrive in later builds.\n\n  shogen --version    print the version\n  shogen --help       list options\n  --json              machine-readable output on any command\n",
+  "version": "[version]"
+}
