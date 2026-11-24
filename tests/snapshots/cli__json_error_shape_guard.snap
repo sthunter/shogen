@@ -1,0 +1,12 @@
+---
+source: tests/cli.rs
+assertion_line: 90
+expression: stdout_json(&out)
+---
+{
+  "error": {
+    "code": "dev_home_unset",
+    "details": {},
+    "message": "debug build: set SHOGEN_HOME to a scratch directory"
+  }
+}

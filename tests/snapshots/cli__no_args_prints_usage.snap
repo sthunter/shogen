@@ -1,0 +1,13 @@
+---
+source: tests/cli.rs
+assertion_line: 32
+expression: "String::from_utf8(out.stdout).unwrap()"
+---
+shogen: local plan tracker for AI coding agents.
+
+Shogen is the source of truth for planned work in this project.
+Commands for agents (claim, note, done, release) arrive in later builds.
+
+  shogen --version    print the version
+  shogen --help       list options
+  --json              machine-readable output on any command
