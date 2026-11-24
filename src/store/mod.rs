@@ -1,7 +1,9 @@
 //! The SQLite store: opening, migrating, and the single write path.
 
+pub mod edges;
 pub mod events;
 pub mod home;
+pub mod items;
 mod migrate;
 pub mod projects;
 
