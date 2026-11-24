@@ -1,0 +1,117 @@
+# Shogen
+
+Local-first planning and plan-execution assistant for one operator running AI coding agents. One SQLite store in `~/.shogen`, a CLI that agents and the operator both use, and later a TUI board. Rust.
+
+- Design reference: the scope document, which is kept outside this repo (the operator's personal instructions say where). `docs/IMPLEMENTATION_PLAN.md` wins where the two differ. Section numbers like (5.5) in the plan refer to the scope.
+- The operator is fluent in TypeScript and newer to Rust. Prefer plain, idiomatic code over clever abstractions (no macro-heavy designs, no trait towers, no premature generics). When an ownership or lifetime choice isn't obvious, explain it under Gotchas in your handoff.
+
+## How work is tracked
+
+<!-- BOOTSTRAP: delete this section at cutover (T-1) -->
+### Bootstrap mode (until cutover)
+
+Shogen can't track itself yet. The plan is `docs/IMPLEMENTATION_PLAN.md`.
+
+- You will be given one package (WP-n). Read its spec and criteria, the plan's Goal/Constraints/Non-goals, and the specs of its `depends` packages. Don't read ahead into unrelated packages.
+- Work on a branch named `wp/<id>-<short-slug>`, e.g. `wp/WP-3-items-edges`, cut from `main` (not from another WP branch).
+- **Don't edit the plan file.** If the spec is wrong or incomplete, do the sensible thing, then record it under "Deviations from spec". If it's a real design question, stop and ask.
+- Finish with a handoff (template below) as your final message, and put the same text in the body of your last commit message.
+- End your final message with one extra line after the handoff: `Next: <id> (<model class>, <current model name>)`, e.g. `Next: WP-3 (standard, Claude Sonnet 5.5)`. It's the next package by the `/next` rule (lowest-numbered not yet landed, counting this one as landed, with its `depends` satisfied), with its `model` class mapped to a model via the plan's "Reference: model classes". For T-1, write `Next: T-1 (operator task, no model)`. This line is shown to the operator only: don't put it in `HANDOFF.md` or the commit message.
+- Also write that handoff to `HANDOFF.md` at the repo root, **overwriting** whatever is there (never append). Start it with a line naming the package, branch and your model ID, e.g. `# WP-2 handoff (branch wp/WP-2-projects, model claude-sonnet-5-5)`. If you stop partway (context running out, blocked), still write it, saying so in "Not done". `HANDOFF.md` is git-ignored: don't commit it. It's how the operator passes your handoff to the next session, and the one Markdown file allowed in the repo before cutover.
+- At the start of a session, read `HANDOFF.md` if it exists: it's the previous package's handoff.
+<!-- /BOOTSTRAP -->
+
+### Shogen workflow (after cutover)
+
+The installed `shogen` on PATH is the tracker and the source of truth for this work. Always type the full `shogen`, never the operator's `sg` alias: permission rules match on `shogen`.
+
+1. Run `shogen status` first.
+2. Work from `shogen prompt <id>` or `shogen show <id>`. Claim before starting: `shogen claim <id>`.
+3. Record findings as you go: `shogen note <id> --kind finding "..."`. Capture unrelated ideas with `shogen add "..."` instead of acting on them.
+4. Commit, then `shogen done <id> --handoff -` with the handoff on stdin. If you're stopping partway (context running out, blocked), use `shogen release <id> --handoff -`.
+- **Never** create plan, notes, todo or eval Markdown files in the repo. That's what Shogen replaces.
+- **Never** run operator verbs (`accept`, `close`, `hold`, `waive`, `cancel`, `triage`, `plan import --apply`, `plan activate`) unless the operator asks you to.
+
+### Handoff template
+
+```
+## Summary
+## What changed
+## Deviations from spec
+## Not done
+## Follow-ups created
+## Gotchas
+```
+
+Every heading is required; write "None" rather than dropping one. Be specific: file paths, decisions, test names.
+
+## Two stores: never confuse them
+
+- **Installed `shogen`** (`cargo install --path . --locked`, run by the operator at known-good points) uses the real `~/.shogen`, which holds this project's own plan. Use it only for the workflow commands above.
+- **Dev builds** (`cargo run`, `cargo test`) use `.dev-home/` through `.cargo/config.toml`. Debug builds refuse to run without `SHOGEN_HOME` set. Don't remove or work around that guard.
+- **Never** point a dev build at `~/.shogen`, and never run `cargo install` yourself.
+- Tests create their own temp `SHOGEN_HOME` per test (`tempfile`). No test may depend on `.dev-home` state.
+
+## Commands
+
+```sh
+cargo build
+cargo test                                    # all tests
+cargo test <name>                             # one test
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo insta review                            # inspect changed snapshots
+SHOGEN_HOME=.dev-home cargo run -- <args>     # try the CLI (the env is already set by .cargo/config.toml)
+```
+
+Before finishing, `fmt --check`, `clippy -D warnings` and `test` must all pass.
+
+**Snapshots:** text and JSON output are pinned with insta. Accept only the snapshot changes your package intends, and list every changed snapshot in your handoff. Never bulk-accept to make tests pass.
+
+## Architecture
+
+One package: a library plus a thin binary.
+
+```
+src/
+  main.rs        # parse args, call the library, render, map errors to exit codes
+  lib.rs
+  cli/           # clap definitions and text rendering only; no SQL, no business rules
+  store/         # connection, write helper (BEGIN IMMEDIATE), migrations, queries
+  model/         # types, IDs, dependency refs, the transition table, the edge vocabulary
+  derive/        # readiness, columns, next ordering: pure functions over a snapshot
+  plan/          # plan format parser, validation, diff, import
+  slice/         # context slice builder and its text/JSON rendering
+  project/       # project resolution, git shell-outs (read-only)
+  output.rs      # Render trait, JSON envelope
+migrations/      # 0001_init.sql, ... embedded with include_str!
+tests/           # CLI integration tests (assert_cmd) and insta snapshots
+```
+
+Rules:
+- **The library never depends on clap or a terminal crate.** The board will call the same functions as the CLI.
+- **Derived state is never stored.** Ready, blocked, columns and next are computed in `derive/` from a loaded snapshot. Don't add SQL views or cached status columns for them.
+- **Every mutation and its `events` row go in the same transaction**, through the store's write helper.
+- **The transition table is data** (`model::transitions`). Add a verb by adding a row, not an `if` in a command handler.
+- **The edge vocabulary is closed** and validated in one place (target exists, allowed kinds, no cycles in `depends`). A new edge type is a schema change.
+- **One result type per command**, implementing `Serialize` and `Render`. Text and `--json` come from the same value. JSON shapes are a contract: change them on purpose and say so in the handoff.
+- **Errors** are one typed enum with stable string codes. Exit codes: 0 ok, 1 internal, 2 usage, 3 not found, 4 refused by state, 5 validation. With `--json`, errors go to stdout as `{"error": {"code", "message", "details"}}`.
+
+## Hard constraints
+
+- **No network.** No networking or async runtime crates (tokio, reqwest, hyper, etc.). Shogen opens no sockets.
+- **No shell.** Child processes (`git` now; harnesses later) are run with `std::process::Command` and an argv list. Never build a shell string, and never interpolate item text into commands.
+- **Shogen writes only under `SHOGEN_HOME`.** Nothing in this code may write into a repo or the working directory, except the future `export --to <path>` verb.
+- **Git is read-only** for now: `rev-parse`, `status --porcelain`, `diff`, `log`. Writing git operations arrive only with Shogen-managed worktrees (Stage 3).
+- **No `unsafe`.** No `unwrap`/`expect` outside tests, except for documented invariants (with a comment saying why it can't fail).
+- **Migrations:** before cutover, edit `0001_init.sql` in place. After cutover, migrations are append-only: never edit one that has run against the real store.
+
+## Conventions
+
+- Rust edition 2024. `thiserror` in the library, `anyhow` only in `main.rs`.
+- **Agreed dependencies:** clap (derive), rusqlite (bundled), serde, serde_json, a maintained serde YAML fork, pulldown-cmark, thiserror, anyhow, jiff, dirs, toml, sha2. Dev: assert_cmd, predicates, tempfile, insta. **Ask before adding anything else.**
+- **Times:** stored as RFC 3339 UTC text with milliseconds; rendered relative ("3h ago") in text output and absolute in JSON.
+- **IDs:** project-scoped, `WP-<n>`, `T-<n>`, `PLAN-<n>`. Dependency refs are `WP-3` (until done) or `WP-3@accepted`, the same in CLI flags, plan files and JSON.
+- **Tests:** unit tests next to the code for `model/` and `derive/` (table-driven); integration tests in `tests/` drive the real binary against a temp home; real temp git repos for anything touching `project/`.
+- **Commits:** small and focused; start the subject line with the package ID (`WP-3: add cycle check for depends edges`).
+- **Git:** commit on your own branch only. Don't push, merge, rebase or touch `main`; the operator does that.
