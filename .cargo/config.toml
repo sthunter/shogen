@@ -1,0 +1,4 @@
+# Dev builds and tests get a scratch store, never ~/.shogen.
+# Debug builds refuse to run without SHOGEN_HOME (see src/store/home.rs).
+[env]
+SHOGEN_HOME = { value = ".dev-home", relative = true }
