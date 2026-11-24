@@ -1,0 +1,15 @@
+---
+source: tests/project.rs
+assertion_line: 196
+expression: value
+---
+{
+  "error": {
+    "code": "repo_owned",
+    "details": {
+      "owner": "game",
+      "path": "[work]/game"
+    },
+    "message": "repo [work]/game already belongs to project game"
+  }
+}

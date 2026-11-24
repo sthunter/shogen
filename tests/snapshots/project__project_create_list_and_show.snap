@@ -1,0 +1,19 @@
+---
+source: tests/project.rs
+assertion_line: 333
+expression: list
+---
+{
+  "projects": [
+    {
+      "dirs": 0,
+      "name": "alpha",
+      "repos": 1
+    },
+    {
+      "dirs": 0,
+      "name": "zeta",
+      "repos": 0
+    }
+  ]
+}

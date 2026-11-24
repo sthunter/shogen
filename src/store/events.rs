@@ -18,7 +18,14 @@ pub fn insert(
     conn.execute(
         "INSERT INTO events (project_id, subject_id, kind, actor, payload, created_at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-        params![project_id, subject_id, kind, actor, payload.to_string(), now],
+        params![
+            project_id,
+            subject_id,
+            kind,
+            actor,
+            payload.to_string(),
+            now
+        ],
     )?;
     Ok(())
 }

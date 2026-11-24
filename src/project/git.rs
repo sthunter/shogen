@@ -48,9 +48,7 @@ pub fn main_repo_root(dir: &Path) -> Result<Option<PathBuf>, Error> {
     let Some(root) = common_dir.parent() else {
         return Ok(None);
     };
-    root.canonicalize()
-        .map(Some)
-        .map_err(|e| Error::GitFailed {
-            message: format!("cannot resolve {}: {e}", root.display()),
-        })
+    root.canonicalize().map(Some).map_err(|e| Error::GitFailed {
+        message: format!("cannot resolve {}: {e}", root.display()),
+    })
 }

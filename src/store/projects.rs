@@ -137,12 +137,7 @@ pub fn find_dir_by_path(conn: &Connection, path: &str) -> Result<Option<Dir>, Er
         .optional()?)
 }
 
-pub fn insert_dir(
-    conn: &Connection,
-    project_id: i64,
-    path: &str,
-    now: &str,
-) -> Result<Dir, Error> {
+pub fn insert_dir(conn: &Connection, project_id: i64, path: &str, now: &str) -> Result<Dir, Error> {
     conn.execute(
         "INSERT INTO dirs (project_id, path, created_at) VALUES (?1, ?2, ?3)",
         params![project_id, path, now],
@@ -185,7 +180,9 @@ pub fn registered_paths(conn: &Connection) -> Result<Vec<(PathBuf, i64)>, Error>
     let mut out = Vec::new();
     for table in ["repos", "dirs"] {
         let mut stmt = conn.prepare(&format!("SELECT path, project_id FROM {table}"))?;
-        let rows = stmt.query_map([], |r| Ok((PathBuf::from(r.get::<_, String>(0)?), r.get(1)?)))?;
+        let rows = stmt.query_map([], |r| {
+            Ok((PathBuf::from(r.get::<_, String>(0)?), r.get(1)?))
+        })?;
         for row in rows {
             out.push(row?);
         }

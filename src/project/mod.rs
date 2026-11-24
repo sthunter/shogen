@@ -29,7 +29,9 @@ pub enum Via {
     Flag,
     Env,
     /// The registered repo or directory that contains the current directory.
-    Path { matched: PathBuf },
+    Path {
+        matched: PathBuf,
+    },
     ConfigDefault,
 }
 
@@ -40,15 +42,6 @@ impl Via {
             Via::Env => "env",
             Via::Path { .. } => "path",
             Via::ConfigDefault => "default_project",
-        }
-    }
-
-    pub fn describe(&self) -> String {
-        match self {
-            Via::Flag => "--project".to_string(),
-            Via::Env => "SHOGEN_PROJECT".to_string(),
-            Via::Path { matched } => format!("registered path {}", matched.display()),
-            Via::ConfigDefault => "default_project in config.toml".to_string(),
         }
     }
 }
