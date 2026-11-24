@@ -1,7 +1,9 @@
 //! The SQLite store: opening, migrating, and the single write path.
 
+pub mod events;
 pub mod home;
 mod migrate;
+pub mod projects;
 
 use std::path::Path;
 use std::time::Duration;
