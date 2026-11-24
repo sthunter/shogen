@@ -59,6 +59,38 @@ pub enum Error {
 
     #[error("cannot serialize output: {0}")]
     Json(#[from] serde_json::Error),
+
+    #[error(
+        "no project found: pass --project, set SHOGEN_PROJECT, run inside a registered repo or directory, or set default_project in config.toml"
+    )]
+    NoProject,
+
+    #[error("project not found: {name}")]
+    ProjectNotFound { name: String },
+
+    #[error("invalid name {name:?}: {reason}")]
+    InvalidName { name: String, reason: String },
+
+    #[error("repo {path} already belongs to project {owner}")]
+    RepoOwned { path: String, owner: String },
+
+    #[error("directory {path} already belongs to project {owner}")]
+    DirOwned { path: String, owner: String },
+
+    #[error("label {label:?} is already used in project {project}")]
+    LabelTaken { label: String, project: String },
+
+    #[error("{path} is not inside a git repository")]
+    NotARepo { path: String },
+
+    #[error("bad path {}: {reason}", path.display())]
+    BadPath { path: PathBuf, reason: String },
+
+    #[error("git failed: {message}")]
+    GitFailed { message: String },
+
+    #[error("invalid config at {}: {message}", path.display())]
+    ConfigInvalid { path: PathBuf, message: String },
 }
 
 impl Error {
@@ -73,6 +105,16 @@ impl Error {
             Error::MigrationFailed { .. } => "migration_failed",
             Error::StoreTooNew { .. } => "store_too_new",
             Error::Json(_) => "internal",
+            Error::NoProject => "no_project",
+            Error::ProjectNotFound { .. } => "project_not_found",
+            Error::InvalidName { .. } => "invalid_name",
+            Error::RepoOwned { .. } => "repo_owned",
+            Error::DirOwned { .. } => "dir_owned",
+            Error::LabelTaken { .. } => "label_taken",
+            Error::NotARepo { .. } => "not_a_repo",
+            Error::BadPath { .. } => "bad_path",
+            Error::GitFailed { .. } => "git_failed",
+            Error::ConfigInvalid { .. } => "config_invalid",
         }
     }
 
@@ -86,6 +128,15 @@ impl Error {
             Error::MigrationFailed { .. } => ErrorKind::Internal,
             Error::StoreTooNew { .. } => ErrorKind::Refused,
             Error::Json(_) => ErrorKind::Internal,
+            Error::NoProject | Error::ProjectNotFound { .. } => ErrorKind::NotFound,
+            Error::InvalidName { .. }
+            | Error::RepoOwned { .. }
+            | Error::DirOwned { .. }
+            | Error::LabelTaken { .. }
+            | Error::NotARepo { .. }
+            | Error::BadPath { .. }
+            | Error::ConfigInvalid { .. } => ErrorKind::Validation,
+            Error::GitFailed { .. } => ErrorKind::Internal,
         }
     }
 
@@ -98,8 +149,20 @@ impl Error {
             Error::StoreTooNew { found, supported } => {
                 json!({ "found": found, "supported": supported })
             }
+            Error::ProjectNotFound { name } => json!({ "name": name }),
+            Error::InvalidName { name, .. } => json!({ "name": name }),
+            Error::RepoOwned { path, owner } | Error::DirOwned { path, owner } => {
+                json!({ "path": path, "owner": owner })
+            }
+            Error::LabelTaken { label, project } => json!({ "label": label, "project": project }),
+            Error::NotARepo { path } => json!({ "path": path }),
+            Error::BadPath { path, .. } | Error::ConfigInvalid { path, .. } => {
+                json!({ "path": path })
+            }
             Error::DevHomeUnset
             | Error::NoHomeDir
+            | Error::NoProject
+            | Error::GitFailed { .. }
             | Error::Usage { .. }
             | Error::Db(_)
             | Error::Json(_) => json!({}),

@@ -6,13 +6,12 @@ use std::process::ExitCode;
 
 use clap::Parser;
 use clap::error::ErrorKind as ClapErrorKind;
-use serde::Serialize;
-use shogen::output::{ErrorEnvelope, Render, to_json};
+use shogen::output::{ErrorEnvelope, to_json};
 use shogen::store::home;
 use shogen::{Error, ErrorKind};
 
-use cli::Cli;
 use cli::usage::Usage;
+use cli::{Cli, emit};
 
 fn main() -> ExitCode {
     // If parsing fails, clap hasn't told us whether --json was passed, so look
@@ -40,18 +39,11 @@ fn main() -> ExitCode {
 fn run(cli: &Cli) -> Result<String, Error> {
     // The debug-build guard: refuses to run when SHOGEN_HOME is unset. Checked
     // on every invocation, even ones that don't open the store.
-    let _home = home::home_from_env()?;
+    let home = home::home_from_env()?;
 
-    // No subcommands exist yet; no arguments means usage.
-    emit(&Usage::new(), cli.json)
-}
-
-/// Text and JSON come from the same value.
-fn emit<T: Serialize + Render>(value: &T, json: bool) -> Result<String, Error> {
-    if json {
-        to_json(value)
-    } else {
-        Ok(value.render_text())
+    match &cli.command {
+        Some(command) => cli::dispatch(cli, command, &home),
+        None => emit(&Usage::new(), cli.json),
     }
 }
 

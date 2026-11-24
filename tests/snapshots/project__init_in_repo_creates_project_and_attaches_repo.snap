@@ -1,0 +1,21 @@
+---
+source: tests/project.rs
+assertion_line: 93
+expression: value
+---
+{
+  "changes": [
+    {
+      "created": true,
+      "entity": "project",
+      "name": "my-game"
+    },
+    {
+      "created": true,
+      "entity": "repo",
+      "label": "My Game",
+      "path": "[work]/My Game"
+    }
+  ],
+  "project": "my-game"
+}

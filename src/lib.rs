@@ -3,8 +3,11 @@
 //! The CLI (`src/main.rs` + `src/cli/`) and, later, the board call into this
 //! crate. Nothing here may depend on clap or a terminal crate.
 
+pub mod config;
 pub mod error;
+pub mod model;
 pub mod output;
+pub mod project;
 pub mod store;
 
 pub use error::{Error, ErrorKind};

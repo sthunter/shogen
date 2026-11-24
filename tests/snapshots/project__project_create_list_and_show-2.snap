@@ -1,0 +1,17 @@
+---
+source: tests/project.rs
+assertion_line: 342
+expression: show
+---
+{
+  "created_at": "[time]",
+  "dirs": [],
+  "name": "alpha",
+  "repos": [
+    {
+      "label": "alpha",
+      "path": "[work]/alpha"
+    }
+  ],
+  "resolved_via": null
+}

@@ -7,6 +7,6 @@ expression: stdout_json(&out)
   "error": {
     "code": "usage",
     "details": {},
-    "message": "unexpected argument 'bogus' found"
+    "message": "unrecognized subcommand 'bogus'"
   }
 }
