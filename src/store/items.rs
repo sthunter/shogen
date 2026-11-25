@@ -147,6 +147,15 @@ pub fn plan_exists(conn: &Connection, project_id: i64, id: &ItemId) -> Result<bo
         .is_some())
 }
 
+/// The counter value that follows `num`. A number at the top of the range
+/// has no successor, so that is a validation error rather than an overflow.
+fn number_after(num: u32) -> Result<u32, Error> {
+    num.checked_add(1).ok_or_else(|| Error::InvalidValue {
+        field: "id".to_string(),
+        message: format!("{num} is the largest ID number, so no later one can be allocated"),
+    })
+}
+
 /// Take the next number for `prefix` in this project and return it as an ID.
 /// Counters are per project and per prefix, and start at 1.
 pub fn allocate_id(conn: &Connection, project_id: i64, prefix: Prefix) -> Result<ItemId, Error> {
@@ -161,7 +170,7 @@ pub fn allocate_id(conn: &Connection, project_id: i64, prefix: Prefix) -> Result
     )?;
     conn.execute(
         "UPDATE id_counters SET next = ?3 WHERE project_id = ?1 AND prefix = ?2",
-        params![project_id, prefix.as_str(), num + 1],
+        params![project_id, prefix.as_str(), number_after(num)?],
     )?;
     Ok(ItemId::new(prefix, num))
 }
@@ -175,7 +184,7 @@ pub fn bump_counter_past(conn: &Connection, project_id: i64, id: &ItemId) -> Res
     )?;
     conn.execute(
         "UPDATE id_counters SET next = MAX(next, ?3) WHERE project_id = ?1 AND prefix = ?2",
-        params![project_id, id.prefix.as_str(), id.num + 1],
+        params![project_id, id.prefix.as_str(), number_after(id.num)?],
     )?;
     Ok(())
 }
@@ -326,6 +335,20 @@ mod tests {
 
         // Other prefixes are untouched.
         assert_eq!(allocate_id(conn, pids[0], Prefix::T).unwrap(), id("T-1"));
+    }
+
+    #[test]
+    fn the_largest_id_number_is_rejected_not_wrapped() {
+        let (_dir, store, pids) = store_with_projects(&["a"]);
+        let conn = store.conn();
+        let now = time::now();
+        let new = NewItem::new(ItemKind::WorkPackage, "huge");
+
+        let err = insert_item(conn, pids[0], &id("WP-4294967295"), &new, &now).unwrap_err();
+        assert_eq!(err.code(), "invalid_value");
+
+        // Counter is unchanged: the next allocation is still WP-1.
+        assert_eq!(allocate_id(conn, pids[0], Prefix::Wp).unwrap(), id("WP-1"));
     }
 
     #[test]
