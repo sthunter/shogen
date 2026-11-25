@@ -34,7 +34,7 @@ Report the preflight results and the chosen package in a few lines.
 
 ## 4. Plan (start in plan mode)
 
-Read the package's spec and acceptance criteria, the plan's Goal, Constraints and Non-goals, the specs of its `depends` packages, and the Reference sections it relies on. Read the existing code in `src/` and `tests/`, and follow its patterns. Don't read ahead into unrelated packages.
+Read the package's spec and acceptance criteria, the plan's Goal, Constraints and Non-goals, the specs of its `depends` packages, and the Reference sections it relies on. For each `depends` package also read the handoff in its merge commit (`git log main --merges --grep "Merge <id>:" -1 --format=%b`; merges made before `/land` copied handoffs have only trailers, so for those read the last commit of the merge's second parent, `git log -1 --format=%b <merge>^2`), especially Deviations, Not done and Gotchas: they are decisions and open questions you inherit, and `HANDOFF.md` only covers the previous package. Read the existing code in `src/` and `tests/`, and follow its patterns. Don't read ahead into unrelated packages.
 
 Before writing code, give the operator:
 1. The modules and files you'll add or change.
