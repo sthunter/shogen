@@ -5,6 +5,7 @@
 
 pub mod config;
 pub mod error;
+pub mod item;
 pub mod model;
 pub mod output;
 pub mod project;

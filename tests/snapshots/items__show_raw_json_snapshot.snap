@@ -1,0 +1,63 @@
+---
+source: tests/items.rs
+assertion_line: 577
+expression: v
+---
+{
+  "edges_in": [
+    {
+      "attrs": {
+        "until": "done"
+      },
+      "created_at": "[time]",
+      "from": "T-2",
+      "to": "WP-1",
+      "type": "depends"
+    }
+  ],
+  "edges_out": [
+    {
+      "attrs": {
+        "until": "accepted"
+      },
+      "created_at": "[time]",
+      "from": "WP-1",
+      "to": "T-1",
+      "type": "depends"
+    },
+    {
+      "attrs": {
+        "ord": 1
+      },
+      "created_at": "[time]",
+      "from": "WP-1",
+      "to": "PLAN-1",
+      "type": "plan"
+    }
+  ],
+  "item": {
+    "acceptance_mode": "operator",
+    "claimed_at": null,
+    "created_at": "[time]",
+    "criteria": "- first\n- second",
+    "done_at": null,
+    "id": "WP-1",
+    "kind": "work_package",
+    "locally_edited": false,
+    "model": "standard",
+    "owner": null,
+    "priority": 3,
+    "review_mode": "agent+operator",
+    "source_plan_version": null,
+    "spec": "Spec text.",
+    "state": "open",
+    "tags": [
+      "x",
+      "y"
+    ],
+    "title": "The package",
+    "track": "core",
+    "triage": "untriaged",
+    "updated_at": "[time]"
+  }
+}

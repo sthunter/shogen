@@ -91,6 +91,44 @@ pub enum Error {
 
     #[error("invalid config at {}: {message}", path.display())]
     ConfigInvalid { path: PathBuf, message: String },
+
+    #[error("bad reference {text:?}: {reason}")]
+    BadRef { text: String, reason: String },
+
+    #[error("invalid {field}: {message}")]
+    InvalidValue { field: String, message: String },
+
+    #[error("item not found: {id}")]
+    ItemNotFound { id: String },
+
+    #[error("{id} does not exist in this project")]
+    UnknownTarget { id: String },
+
+    #[error("{id} cannot depend on itself")]
+    SelfEdge { id: String },
+
+    #[error("dependency cycle: {}", path.join(" → "))]
+    Cycle { path: Vec<String> },
+
+    #[error("a {edge_type} edge from {from} to {to} is not allowed")]
+    EdgeKindNotAllowed {
+        edge_type: String,
+        from: String,
+        to: String,
+    },
+
+    #[error("{from} already has a {edge_type} edge that conflicts with {to}")]
+    EdgeExists {
+        edge_type: String,
+        from: String,
+        to: String,
+    },
+
+    #[error("nothing to edit: pass at least one change flag")]
+    NothingToEdit,
+
+    #[error("the store holds an unreadable value: {message}")]
+    StoreCorrupt { message: String },
 }
 
 impl Error {
@@ -115,6 +153,16 @@ impl Error {
             Error::BadPath { .. } => "bad_path",
             Error::GitFailed { .. } => "git_failed",
             Error::ConfigInvalid { .. } => "config_invalid",
+            Error::BadRef { .. } => "bad_ref",
+            Error::InvalidValue { .. } => "invalid_value",
+            Error::ItemNotFound { .. } => "item_not_found",
+            Error::UnknownTarget { .. } => "unknown_target",
+            Error::SelfEdge { .. } => "self_edge",
+            Error::Cycle { .. } => "cycle",
+            Error::EdgeKindNotAllowed { .. } => "edge_kind_not_allowed",
+            Error::EdgeExists { .. } => "edge_exists",
+            Error::NothingToEdit => "nothing_to_edit",
+            Error::StoreCorrupt { .. } => "store_corrupt",
         }
     }
 
@@ -137,6 +185,15 @@ impl Error {
             | Error::BadPath { .. }
             | Error::ConfigInvalid { .. } => ErrorKind::Validation,
             Error::GitFailed { .. } => ErrorKind::Internal,
+            Error::BadRef { .. } | Error::NothingToEdit => ErrorKind::Usage,
+            Error::ItemNotFound { .. } => ErrorKind::NotFound,
+            Error::InvalidValue { .. }
+            | Error::UnknownTarget { .. }
+            | Error::SelfEdge { .. }
+            | Error::Cycle { .. }
+            | Error::EdgeKindNotAllowed { .. }
+            | Error::EdgeExists { .. } => ErrorKind::Validation,
+            Error::StoreCorrupt { .. } => ErrorKind::Internal,
         }
     }
 
@@ -159,9 +216,27 @@ impl Error {
             Error::BadPath { path, .. } | Error::ConfigInvalid { path, .. } => {
                 json!({ "path": path })
             }
+            Error::BadRef { text, .. } => json!({ "text": text }),
+            Error::InvalidValue { field, .. } => json!({ "field": field }),
+            Error::ItemNotFound { id } | Error::UnknownTarget { id } | Error::SelfEdge { id } => {
+                json!({ "id": id })
+            }
+            Error::Cycle { path } => json!({ "path": path }),
+            Error::EdgeKindNotAllowed {
+                edge_type,
+                from,
+                to,
+            }
+            | Error::EdgeExists {
+                edge_type,
+                from,
+                to,
+            } => json!({ "type": edge_type, "from": from, "to": to }),
             Error::DevHomeUnset
             | Error::NoHomeDir
             | Error::NoProject
+            | Error::NothingToEdit
+            | Error::StoreCorrupt { .. }
             | Error::GitFailed { .. }
             | Error::Usage { .. }
             | Error::Db(_)

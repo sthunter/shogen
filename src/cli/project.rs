@@ -1,6 +1,6 @@
 //! `init` and `project …`: clap definitions, result types and text rendering.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use clap::Subcommand;
 use jiff::Timestamp;
@@ -8,12 +8,10 @@ use serde::Serialize;
 use shogen::Error;
 use shogen::model::{Project, ProjectName, time};
 use shogen::output::Render;
-use shogen::project::{
-    self, InitOutcome, Registered, ResolveInput, Resolved, Via, resolve_actor, resolve_project,
-};
+use shogen::project::{self, InitOutcome, Registered, Resolved, Via};
 use shogen::store::Store;
 
-use super::emit;
+use super::{Ctx, current_dir, emit};
 
 #[derive(Debug, Subcommand)]
 pub enum ProjectCommand {
@@ -35,45 +33,9 @@ pub enum ProjectCommand {
     Show { name: Option<String> },
 }
 
-/// What the commands need besides the store.
-pub struct Ctx<'a> {
-    pub home: &'a Path,
-    pub project_flag: Option<&'a str>,
-    pub json: bool,
-}
-
-impl Ctx<'_> {
-    fn actor(&self) -> String {
-        // `--as` is the repo label on add-repo, so there is no actor flag yet.
-        resolve_actor(None, std::env::var("SHOGEN_SESSION").ok().as_deref())
-    }
-
-    /// The project for commands that act on "the current project".
-    fn resolve(&self, store: &Store) -> Result<Resolved, Error> {
-        let cwd = current_dir()?;
-        let env = std::env::var("SHOGEN_PROJECT").ok();
-        resolve_project(
-            store,
-            &ResolveInput {
-                flag: self.project_flag,
-                env: env.as_deref(),
-                cwd: &cwd,
-                home: self.home,
-            },
-        )
-    }
-}
-
-fn current_dir() -> Result<PathBuf, Error> {
-    std::env::current_dir().map_err(|e| Error::BadPath {
-        path: PathBuf::from("."),
-        reason: format!("cannot read the current directory: {e}"),
-    })
-}
-
 pub fn init(store: &mut Store, ctx: &Ctx<'_>, name: Option<&str>) -> Result<String, Error> {
     let cwd = current_dir()?;
-    let InitOutcome { project, repo } = project::init(store, name, &cwd, &ctx.actor())?;
+    let InitOutcome { project, repo } = project::init(store, name, &cwd, &ctx.actor(None))?;
     let mut result = ChangeSet {
         project: project.value.name.clone(),
         changes: vec![Change::project(&project)],
@@ -92,7 +54,7 @@ pub fn run(store: &mut Store, ctx: &Ctx<'_>, cmd: &ProjectCommand) -> Result<Str
     match cmd {
         ProjectCommand::Create { name } => {
             let name = ProjectName::parse(name)?;
-            let project = project::create_project(store, &name, &ctx.actor())?;
+            let project = project::create_project(store, &name, &ctx.actor(None))?;
             emit(
                 &ChangeSet {
                     project: project.value.name.clone(),
@@ -107,7 +69,8 @@ pub fn run(store: &mut Store, ctx: &Ctx<'_>, cmd: &ProjectCommand) -> Result<Str
                 Some(p) => p.clone(),
                 None => current_dir()?,
             };
-            let repo = project::attach_repo(store, &target, &path, label.as_deref(), &ctx.actor())?;
+            let repo =
+                project::attach_repo(store, &target, &path, label.as_deref(), &ctx.actor(None))?;
             emit(
                 &ChangeSet {
                     project: target.name,
@@ -122,7 +85,7 @@ pub fn run(store: &mut Store, ctx: &Ctx<'_>, cmd: &ProjectCommand) -> Result<Str
         }
         ProjectCommand::AddDir { path } => {
             let target = ctx.resolve(store)?.project;
-            let dir = project::attach_dir(store, &target, path, &ctx.actor())?;
+            let dir = project::attach_dir(store, &target, path, &ctx.actor(None))?;
             emit(
                 &ChangeSet {
                     project: target.name,
