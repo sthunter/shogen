@@ -231,7 +231,8 @@ pub fn edit(
                 item.tags.push(tag);
             }
         }
-        item.tags.retain(|t| !req.tags_remove.contains(t));
+        let tags_remove = clean_tags(&req.tags_remove)?;
+        item.tags.retain(|t| !tags_remove.contains(t));
 
         if item.title != before.title {
             fields.push("title");
@@ -329,6 +330,16 @@ pub struct ListFilter {
 
 pub fn list(store: &Store, project: &Project, filter: &ListFilter) -> Result<Vec<Item>, Error> {
     let conn = store.conn();
+    // Tags are matched the way they are stored: trimmed.
+    let filter = ListFilter {
+        state: filter.state,
+        triage: filter.triage,
+        plan: filter.plan.clone(),
+        track: filter.track.clone(),
+        tags: clean_tags(&filter.tags)?,
+        model: filter.model,
+    };
+    let filter = &filter;
     let all = items::all_items(conn, project.id)?;
     let plan_of = if filter.plan.is_some() {
         items::plan_of_items(conn, project.id)?

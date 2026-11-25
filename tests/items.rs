@@ -706,3 +706,26 @@ fn actor_comes_from_as_then_session_then_operator() {
         .success();
     assert_eq!(actor(&w, "T-4"), "flag");
 }
+
+#[test]
+fn tags_are_trimmed_the_same_way_everywhere() {
+    let w = world_with(&["alpha"]);
+    run(&w, "alpha", &["add", "one", "--tag", " core"]); // T-1 stores "core"
+
+    // list --tag with padding still matches.
+    let (code, v) = run(&w, "alpha", &["list", "--tag", " core "]);
+    assert_eq!(code, 0);
+    assert_eq!(ids(&v), vec!["T-1"]);
+
+    // edit --untag with padding really removes the tag.
+    let (code, v) = run(&w, "alpha", &["edit", "T-1", "--untag", " core"]);
+    assert_eq!(code, 0);
+    assert_eq!(v["changed"], json!(true));
+    let (_, v) = run(&w, "alpha", &["show", "T-1", "--raw"]);
+    assert_eq!(v["item"]["tags"], json!([]));
+
+    // An empty tag is a validation error for the filter too.
+    let (code, v) = run(&w, "alpha", &["list", "--tag", " "]);
+    assert_eq!(code, 5);
+    assert_eq!(v["error"]["code"], "invalid_value");
+}
