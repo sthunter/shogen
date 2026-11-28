@@ -124,13 +124,51 @@ pub enum Error {
         to: String,
     },
 
-    #[error("only the operator can create an operator item (acting as {actor})")]
-    OperatorOnly { actor: String },
+    #[error("only the operator can {action} (acting as {actor})")]
+    OperatorOnly { action: String, actor: String },
 
     #[error(
         "{id} came from a plan, so it changes only through the plan: edit the plan file and re-import"
     )]
     PlanOwned { id: String },
+
+    #[error(
+        "{id} is already claimed by {} (since {})",
+        owner.as_deref().unwrap_or("unknown"),
+        claimed_at.as_deref().unwrap_or("unknown")
+    )]
+    AlreadyClaimed {
+        id: String,
+        owner: Option<String>,
+        claimed_at: Option<String>,
+    },
+
+    #[error(
+        "cannot {verb} {id}: state is {state} (allowed: {})",
+        format_allowed(allowed)
+    )]
+    InvalidTransition {
+        id: String,
+        verb: &'static str,
+        state: &'static str,
+        allowed: Vec<&'static str>,
+    },
+
+    #[error("{id} is not ready: {}", reasons.join("; "))]
+    NotReady { id: String, reasons: Vec<String> },
+
+    #[error("handoff text cannot be empty")]
+    EmptyHandoff,
+
+    #[error("{verb} {id} requires a handoff (pass --handoff - or --handoff-file <path>)")]
+    HandoffRequired { id: String, verb: &'static str },
+
+    #[error("{verb} {id} requires --reason ({why})")]
+    ReasonRequired {
+        id: String,
+        verb: &'static str,
+        why: String,
+    },
 
     #[error("nothing to edit: pass at least one change flag")]
     NothingToEdit,
@@ -171,6 +209,12 @@ impl Error {
             Error::EdgeExists { .. } => "edge_exists",
             Error::OperatorOnly { .. } => "operator_only",
             Error::PlanOwned { .. } => "plan_owned",
+            Error::AlreadyClaimed { .. } => "already_claimed",
+            Error::InvalidTransition { .. } => "invalid_transition",
+            Error::NotReady { .. } => "not_ready",
+            Error::EmptyHandoff => "empty_handoff",
+            Error::HandoffRequired { .. } => "handoff_required",
+            Error::ReasonRequired { .. } => "reason_required",
             Error::NothingToEdit => "nothing_to_edit",
             Error::StoreCorrupt { .. } => "store_corrupt",
         }
@@ -184,9 +228,12 @@ impl Error {
             Error::StoreIo { .. } => ErrorKind::Internal,
             Error::Db(_) => ErrorKind::Internal,
             Error::MigrationFailed { .. } => ErrorKind::Internal,
-            Error::StoreTooNew { .. } | Error::OperatorOnly { .. } | Error::PlanOwned { .. } => {
-                ErrorKind::Refused
-            }
+            Error::StoreTooNew { .. }
+            | Error::OperatorOnly { .. }
+            | Error::PlanOwned { .. }
+            | Error::AlreadyClaimed { .. }
+            | Error::InvalidTransition { .. }
+            | Error::NotReady { .. } => ErrorKind::Refused,
             Error::Json(_) => ErrorKind::Internal,
             Error::NoProject | Error::ProjectNotFound { .. } => ErrorKind::NotFound,
             Error::InvalidName { .. }
@@ -195,7 +242,10 @@ impl Error {
             | Error::LabelTaken { .. }
             | Error::NotARepo { .. }
             | Error::BadPath { .. }
-            | Error::ConfigInvalid { .. } => ErrorKind::Validation,
+            | Error::ConfigInvalid { .. }
+            | Error::EmptyHandoff
+            | Error::HandoffRequired { .. }
+            | Error::ReasonRequired { .. } => ErrorKind::Validation,
             Error::GitFailed { .. } => ErrorKind::Internal,
             Error::BadRef { .. } | Error::NothingToEdit => ErrorKind::Usage,
             Error::ItemNotFound { .. } => ErrorKind::NotFound,
@@ -236,7 +286,23 @@ impl Error {
             | Error::PlanOwned { id } => {
                 json!({ "id": id })
             }
-            Error::OperatorOnly { actor } => json!({ "actor": actor }),
+            Error::OperatorOnly { actor, .. } => json!({ "actor": actor }),
+            Error::AlreadyClaimed {
+                id,
+                owner,
+                claimed_at,
+            } => json!({ "id": id, "owner": owner, "claimed_at": claimed_at }),
+            Error::InvalidTransition {
+                id,
+                verb,
+                state,
+                allowed,
+            } => json!({ "id": id, "verb": verb, "state": state, "allowed": allowed }),
+            Error::NotReady { id, reasons } => json!({ "id": id, "reasons": reasons }),
+            Error::HandoffRequired { id, verb } => json!({ "id": id, "verb": verb }),
+            Error::ReasonRequired { id, verb, why } => {
+                json!({ "id": id, "verb": verb, "why": why })
+            }
             Error::Cycle { path } => json!({ "path": path }),
             Error::EdgeKindNotAllowed {
                 edge_type,
@@ -251,6 +317,7 @@ impl Error {
             Error::DevHomeUnset
             | Error::NoHomeDir
             | Error::NoProject
+            | Error::EmptyHandoff
             | Error::NothingToEdit
             | Error::StoreCorrupt { .. }
             | Error::GitFailed { .. }
@@ -258,6 +325,14 @@ impl Error {
             | Error::Db(_)
             | Error::Json(_) => json!({}),
         }
+    }
+}
+
+fn format_allowed(allowed: &[&str]) -> String {
+    if allowed.is_empty() {
+        "none".to_string()
+    } else {
+        allowed.join(", ")
     }
 }
 
@@ -285,6 +360,35 @@ mod tests {
             Error::StoreTooNew {
                 found: 9,
                 supported: 1,
+            },
+            Error::OperatorOnly {
+                action: "claim OP-1".into(),
+                actor: "agent-1".into(),
+            },
+            Error::AlreadyClaimed {
+                id: "T-1".into(),
+                owner: Some("agent-1".into()),
+                claimed_at: Some("2026-11-28T12:00:00.000Z".into()),
+            },
+            Error::InvalidTransition {
+                id: "T-1".into(),
+                verb: "done",
+                state: "open",
+                allowed: vec!["claim", "triage", "cancel"],
+            },
+            Error::NotReady {
+                id: "T-1".into(),
+                reasons: vec!["triage is backlog, not ready".into()],
+            },
+            Error::EmptyHandoff,
+            Error::HandoffRequired {
+                id: "T-1".into(),
+                verb: "done",
+            },
+            Error::ReasonRequired {
+                id: "T-1".into(),
+                verb: "cancel",
+                why: "item is in_progress".into(),
             },
         ];
         for e in &errors {

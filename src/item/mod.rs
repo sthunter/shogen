@@ -1,5 +1,8 @@
-//! Item operations: add, edit, list and the raw view. The CLI and, later,
-//! the board call these; nothing here knows about clap or terminals.
+//! Item operations: add, edit, list, the raw view and lifecycle verbs. The
+//! CLI and, later, the board call these; nothing here knows about clap or
+//! terminals.
+
+pub mod lifecycle;
 
 use std::collections::HashMap;
 
@@ -54,6 +57,7 @@ pub fn add(
 ) -> Result<Added, Error> {
     if req.kind == ItemKind::Operator && actor != OPERATOR {
         return Err(Error::OperatorOnly {
+            action: "create an operator item".to_string(),
             actor: actor.to_string(),
         });
     }

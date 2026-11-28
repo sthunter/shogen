@@ -28,7 +28,8 @@ fn parse_id(text: &str) -> Result<ItemId, Error> {
     ItemId::parse(text).map_err(corrupt)
 }
 
-/// Everything derived state needs for `project`.
+/// Everything derived state needs for `project`. Opens a deferred read
+/// transaction so all reads come from the same moment.
 pub fn load_snapshot(conn: &Connection, project: &Project) -> Result<Snapshot, Error> {
     // A deferred transaction: reads only, but all from the same moment.
     conn.execute_batch("BEGIN DEFERRED")?;
@@ -36,6 +37,12 @@ pub fn load_snapshot(conn: &Connection, project: &Project) -> Result<Snapshot, E
     // Nothing was written, so ending the transaction cannot lose anything.
     conn.execute_batch("COMMIT")?;
     result
+}
+
+/// Same as [`load_snapshot`], for callers that already hold an open
+/// transaction (e.g. `claim` inside `Store::write`).
+pub fn load_snapshot_in_tx(conn: &Connection, project: &Project) -> Result<Snapshot, Error> {
+    load(conn, project)
 }
 
 fn load(conn: &Connection, project: &Project) -> Result<Snapshot, Error> {
