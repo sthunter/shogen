@@ -1,14 +1,12 @@
 ---
 source: tests/items.rs
-assertion_line: 577
+assertion_line: 749
 expression: v
 ---
 {
   "edges_in": [
     {
-      "attrs": {
-        "until": "done"
-      },
+      "attrs": {},
       "created_at": "[time]",
       "from": "T-2",
       "to": "WP-1",
@@ -17,9 +15,7 @@ expression: v
   ],
   "edges_out": [
     {
-      "attrs": {
-        "until": "accepted"
-      },
+      "attrs": {},
       "created_at": "[time]",
       "from": "WP-1",
       "to": "T-1",
@@ -36,28 +32,23 @@ expression: v
     }
   ],
   "item": {
-    "acceptance_mode": "operator",
+    "checks": [],
     "claimed_at": null,
     "created_at": "[time]",
     "criteria": "- first\n- second",
-    "done_at": null,
     "id": "WP-1",
     "kind": "work_package",
-    "locally_edited": false,
     "model": "standard",
     "owner": null,
-    "priority": 3,
-    "review_mode": "agent+operator",
+    "risk": null,
+    "risk_reason": null,
     "source_plan_version": null,
     "spec": "Spec text.",
     "state": "open",
-    "tags": [
-      "x",
-      "y"
-    ],
+    "summary": "One line about it",
     "title": "The package",
     "track": "core",
-    "triage": "untriaged",
+    "triage": "backlog",
     "updated_at": "[time]"
   }
 }

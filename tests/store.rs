@@ -176,3 +176,59 @@ fn two_threads_write_200_rows_each_without_busy() {
         .unwrap();
     assert_eq!(count, 400);
 }
+
+/// The column names of a table in a fresh store.
+fn columns(store: &Store, table: &str) -> Vec<String> {
+    let mut stmt = store
+        .conn()
+        .prepare("SELECT name FROM pragma_table_info(?1)")
+        .unwrap();
+    stmt.query_map([table], |r| r.get::<_, String>(0))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect()
+}
+
+#[test]
+fn schema_v1_has_the_revision_7_columns_and_none_of_the_removed_ones() {
+    let tmp = TempDir::new().unwrap();
+    let store = Store::open(tmp.path()).unwrap();
+    assert_eq!(store.schema_version().unwrap(), 1);
+
+    let items = columns(&store, "items");
+    for want in [
+        "summary",
+        "risk",
+        "risk_reason",
+        "checks",
+        "owner",
+        "claimed_at",
+        "source_plan_version",
+    ] {
+        assert!(items.iter().any(|c| c == want), "items lacks {want}");
+    }
+    for gone in [
+        "done_at",
+        "acceptance_mode",
+        "review_mode",
+        "priority",
+        "tags",
+        "locally_edited",
+    ] {
+        assert!(!items.iter().any(|c| c == gone), "items still has {gone}");
+    }
+
+    let plans = columns(&store, "plans");
+    for want in ["success_criteria", "checks", "item_checks", "merge_target"] {
+        assert!(plans.iter().any(|c| c == want), "plans lacks {want}");
+    }
+    for gone in ["tags", "acceptance_mode"] {
+        assert!(!plans.iter().any(|c| c == gone), "plans still has {gone}");
+    }
+
+    assert!(
+        columns(&store, "plan_versions")
+            .iter()
+            .any(|c| c == "base_version")
+    );
+}

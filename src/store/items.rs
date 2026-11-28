@@ -6,13 +6,12 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use crate::error::Error;
 use crate::model::{
-    AcceptanceMode, Item, ItemId, ItemKind, ModelClass, Named, NewItem, Prefix, ReviewMode, State,
-    Triage,
+    Item, ItemId, ItemKind, ModelClass, Named, NewItem, Prefix, Risk, State, Triage,
 };
 
-const ITEM_COLS: &str = "id, kind, title, spec, criteria, state, triage, review_mode, \
-    acceptance_mode, track, tags, priority, model_class, owner, claimed_at, done_at, \
-    source_plan_version, locally_edited, created_at, updated_at";
+const ITEM_COLS: &str = "id, kind, title, summary, spec, criteria, state, triage, checks, \
+    risk, risk_reason, track, model_class, owner, claimed_at, source_plan_version, \
+    created_at, updated_at";
 
 /// An `items` row exactly as SQLite returns it. Turning the text columns into
 /// enums can fail on a damaged store, so that happens in `into_item`, where
@@ -21,21 +20,19 @@ struct RawItem {
     id: String,
     kind: String,
     title: String,
+    summary: Option<String>,
     spec: String,
     criteria: String,
     state: String,
     triage: String,
-    review_mode: String,
-    acceptance_mode: String,
+    checks: String,
+    risk: Option<String>,
+    risk_reason: Option<String>,
     track: Option<String>,
-    tags: String,
-    priority: i64,
     model_class: Option<String>,
     owner: Option<String>,
     claimed_at: Option<String>,
-    done_at: Option<String>,
     source_plan_version: Option<i64>,
-    locally_edited: bool,
     created_at: String,
     updated_at: String,
 }
@@ -45,23 +42,21 @@ fn raw_item(row: &Row<'_>) -> rusqlite::Result<RawItem> {
         id: row.get(0)?,
         kind: row.get(1)?,
         title: row.get(2)?,
-        spec: row.get(3)?,
-        criteria: row.get(4)?,
-        state: row.get(5)?,
-        triage: row.get(6)?,
-        review_mode: row.get(7)?,
-        acceptance_mode: row.get(8)?,
-        track: row.get(9)?,
-        tags: row.get(10)?,
-        priority: row.get(11)?,
+        summary: row.get(3)?,
+        spec: row.get(4)?,
+        criteria: row.get(5)?,
+        state: row.get(6)?,
+        triage: row.get(7)?,
+        checks: row.get(8)?,
+        risk: row.get(9)?,
+        risk_reason: row.get(10)?,
+        track: row.get(11)?,
         model_class: row.get(12)?,
         owner: row.get(13)?,
         claimed_at: row.get(14)?,
-        done_at: row.get(15)?,
-        source_plan_version: row.get(16)?,
-        locally_edited: row.get(17)?,
-        created_at: row.get(18)?,
-        updated_at: row.get(19)?,
+        source_plan_version: row.get(15)?,
+        created_at: row.get(16)?,
+        updated_at: row.get(17)?,
     })
 }
 
@@ -78,33 +73,35 @@ impl RawItem {
         let id = ItemId::parse(&self.id).map_err(|e| Error::StoreCorrupt {
             message: e.to_string(),
         })?;
-        let tags: Vec<String> =
-            serde_json::from_str(&self.tags).map_err(|e| Error::StoreCorrupt {
-                message: format!("tags of {id}: {e}"),
+        let checks: Vec<String> =
+            serde_json::from_str(&self.checks).map_err(|e| Error::StoreCorrupt {
+                message: format!("checks of {id}: {e}"),
             })?;
         let model_class = match self.model_class {
             Some(text) => Some(stored::<ModelClass>(&text)?),
+            None => None,
+        };
+        let risk = match self.risk {
+            Some(text) => Some(stored::<Risk>(&text)?),
             None => None,
         };
         Ok(Item {
             id,
             kind: stored::<ItemKind>(&self.kind)?,
             title: self.title,
+            summary: self.summary,
             spec: self.spec,
             criteria: self.criteria,
             state: stored::<State>(&self.state)?,
             triage: stored::<Triage>(&self.triage)?,
-            review_mode: stored::<ReviewMode>(&self.review_mode)?,
-            acceptance_mode: stored::<AcceptanceMode>(&self.acceptance_mode)?,
+            checks,
+            risk,
+            risk_reason: self.risk_reason,
             track: self.track,
-            tags,
-            priority: self.priority,
             model_class,
             owner: self.owner,
             claimed_at: self.claimed_at,
-            done_at: self.done_at,
             source_plan_version: self.source_plan_version,
-            locally_edited: self.locally_edited,
             created_at: self.created_at,
             updated_at: self.updated_at,
         })
@@ -198,25 +195,22 @@ pub fn insert_item(
     new: &NewItem,
     now: &str,
 ) -> Result<Item, Error> {
-    let tags = serde_json::to_string(&new.tags)?;
+    let checks = serde_json::to_string(&new.checks)?;
     conn.execute(
-        "INSERT INTO items (project_id, id, kind, title, spec, criteria, state, triage,
-            review_mode, acceptance_mode, track, tags, priority, model_class,
-            created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'open', ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?14)",
+        "INSERT INTO items (project_id, id, kind, title, summary, spec, criteria, state,
+            triage, checks, track, model_class, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'open', ?8, ?9, ?10, ?11, ?12, ?12)",
         params![
             project_id,
             id.to_string(),
             new.kind.as_str(),
             new.title,
+            new.summary,
             new.spec,
             new.criteria,
             new.triage.as_str(),
-            new.review_mode.as_str(),
-            new.acceptance_mode.as_str(),
+            checks,
             new.track,
-            tags,
-            new.priority,
             new.model_class.map(ModelClass::as_str),
             now,
         ],
@@ -234,22 +228,19 @@ pub fn update_item(
     item: &Item,
     now: &str,
 ) -> Result<(), Error> {
-    let tags = serde_json::to_string(&item.tags)?;
     conn.execute(
-        "UPDATE items SET title = ?3, spec = ?4, criteria = ?5, track = ?6, tags = ?7,
-            priority = ?8, model_class = ?9, locally_edited = ?10, updated_at = ?11
+        "UPDATE items SET title = ?3, summary = ?4, spec = ?5, criteria = ?6, track = ?7,
+            model_class = ?8, updated_at = ?9
          WHERE project_id = ?1 AND id = ?2",
         params![
             project_id,
             item.id.to_string(),
             item.title,
+            item.summary,
             item.spec,
             item.criteria,
             item.track,
-            tags,
-            item.priority,
             item.model_class.map(ModelClass::as_str),
-            item.locally_edited,
             now,
         ],
     )?;
@@ -359,8 +350,8 @@ mod tests {
         new.spec = "spec text".into();
         new.criteria = "- one".into();
         new.track = Some("core".into());
-        new.tags = vec!["x".into(), "y".into()];
-        new.priority = -2;
+        new.summary = Some("one line".into());
+        new.checks = vec!["tests".into()];
         new.model_class = Some(ModelClass::Advanced);
 
         let inserted =
@@ -368,12 +359,12 @@ mod tests {
         let found = find_item(conn, pids[0], &id("WP-1")).unwrap().unwrap();
         assert_eq!(inserted.title, found.title);
         assert_eq!(found.state, State::Open);
-        assert_eq!(found.triage, Triage::Untriaged);
-        assert_eq!(found.tags, ["x", "y"]);
-        assert_eq!(found.priority, -2);
+        assert_eq!(found.triage, Triage::Backlog);
+        assert_eq!(found.summary.as_deref(), Some("one line"));
+        assert_eq!(found.checks, ["tests"]);
+        assert_eq!(found.risk, None);
         assert_eq!(found.model_class, Some(ModelClass::Advanced));
         assert_eq!(found.created_at, "2026-11-24T00:00:00.000Z");
-        assert!(!found.locally_edited);
         // Other projects don't see it.
         assert!(find_item(conn, pids[0] + 1, &id("WP-1")).unwrap().is_none());
     }

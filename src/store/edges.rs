@@ -283,7 +283,7 @@ mod tests {
             &id(from),
             &id(to),
             EdgeType::Depends,
-            &json!({"until": "done"}),
+            &json!({}),
             NOW,
         )
     }
@@ -366,7 +366,7 @@ mod tests {
             &id("WP-1"),
             &id("WP-2"),
             EdgeType::Depends,
-            &json!({"until": "accepted"}),
+            &json!({"extra": 1}),
             NOW,
         )
         .unwrap_err();

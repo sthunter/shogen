@@ -9,7 +9,7 @@ use serde_json::json;
 use crate::error::Error;
 use crate::model::edges::EdgeType;
 use crate::model::{
-    DepRef, Edge, Item, ItemId, ItemKind, ModelClass, Named, NewItem, Project, State, Triage, time,
+    Edge, Item, ItemId, ItemKind, ModelClass, Named, NewItem, Project, State, Triage, time,
 };
 use crate::store::{Store, edges, events, items};
 
@@ -18,13 +18,12 @@ use crate::store::{Store, edges, events, items};
 pub struct AddRequest {
     pub kind: ItemKind,
     pub title: String,
+    pub summary: Option<String>,
     pub spec: String,
     pub criteria: String,
-    pub depends: Vec<DepRef>,
+    pub depends: Vec<ItemId>,
     pub plan: Option<ItemId>,
     pub track: Option<String>,
-    pub tags: Vec<String>,
-    pub priority: i64,
     pub model: Option<ModelClass>,
 }
 
@@ -32,12 +31,23 @@ pub struct AddRequest {
 #[derive(Debug)]
 pub struct Added {
     pub item: Item,
-    pub depends: Vec<DepRef>,
+    pub depends: Vec<ItemId>,
     /// The plan and the `ord` the item got in it.
     pub plan: Option<(ItemId, i64)>,
 }
 
-/// Create an item (`open`, `untriaged`) and its edges, in one transaction.
+/// The operator is the only actor that may create operator items: they hold up
+/// the items that depend on them, and only the operator creates gates.
+pub const OPERATOR: &str = "operator";
+
+/// The checks a new item starts with, resolved now and stored as is, so a
+/// later package that adds a check kind never changes existing items.
+/// Empty until WP-11 adds the project's default checks.
+fn default_checks(_project: &Project) -> Vec<String> {
+    Vec::new()
+}
+
+/// Create an item (`open`, `backlog`) and its edges, in one transaction.
 /// Writes a `created` event, and an `edge_added` event for each edge.
 pub fn add(
     store: &mut Store,
@@ -45,15 +55,19 @@ pub fn add(
     req: AddRequest,
     actor: &str,
 ) -> Result<Added, Error> {
+    if req.kind == ItemKind::Operator && actor != OPERATOR {
+        return Err(Error::OperatorOnly {
+            actor: actor.to_string(),
+        });
+    }
     let title = clean_title(&req.title)?;
-    let tags = clean_tags(&req.tags)?;
 
     let mut new = NewItem::new(req.kind, &title);
+    new.summary = clean_summary(req.summary.as_deref())?;
     new.spec = req.spec;
     new.criteria = req.criteria;
+    new.checks = default_checks(project);
     new.track = clean_track(req.track);
-    new.tags = tags;
-    new.priority = req.priority;
     new.model_class = req.model;
 
     store.write(|tx| {
@@ -107,20 +121,13 @@ fn add_depends_edge(
     conn: &rusqlite::Connection,
     project_id: i64,
     from: &ItemId,
-    dep: &DepRef,
+    dep: &ItemId,
     actor: &str,
     now: &str,
 ) -> Result<bool, Error> {
-    let attrs = json!({ "until": dep.until.as_str() });
-    let created = edges::add_edge(
-        conn,
-        project_id,
-        from,
-        &dep.id,
-        EdgeType::Depends,
-        &attrs,
-        now,
-    )?;
+    // Dependencies carry no attributes: each waits for its upstream to be accepted.
+    let attrs = json!({});
+    let created = edges::add_edge(conn, project_id, from, dep, EdgeType::Depends, &attrs, now)?;
     if created {
         events::insert(
             conn,
@@ -128,7 +135,7 @@ fn add_depends_edge(
             Some(&from.to_string()),
             "edge_added",
             actor,
-            &json!({ "type": "depends", "to": dep.id, "attrs": attrs }),
+            &json!({ "type": "depends", "to": dep, "attrs": attrs }),
             now,
         )?;
     }
@@ -141,27 +148,24 @@ fn add_depends_edge(
 #[derive(Default)]
 pub struct EditRequest {
     pub title: Option<String>,
+    /// An empty string clears the summary.
+    pub summary: Option<String>,
     pub spec: Option<String>,
     pub criteria: Option<String>,
     /// An empty string clears the track.
     pub track: Option<String>,
-    pub tags_add: Vec<String>,
-    pub tags_remove: Vec<String>,
-    pub priority: Option<i64>,
     pub model: Option<ModelClass>,
-    pub add_depends: Vec<DepRef>,
+    pub add_depends: Vec<ItemId>,
     pub remove_depends: Vec<ItemId>,
 }
 
 impl EditRequest {
     fn is_empty(&self) -> bool {
         self.title.is_none()
+            && self.summary.is_none()
             && self.spec.is_none()
             && self.criteria.is_none()
             && self.track.is_none()
-            && self.tags_add.is_empty()
-            && self.tags_remove.is_empty()
-            && self.priority.is_none()
             && self.model.is_none()
             && self.add_depends.is_empty()
             && self.remove_depends.is_empty()
@@ -173,7 +177,7 @@ pub struct Edited {
     pub item: Item,
     /// Names of the fields whose value actually changed.
     pub fields: Vec<&'static str>,
-    pub depends_added: Vec<DepRef>,
+    pub depends_added: Vec<ItemId>,
     pub depends_removed: Vec<ItemId>,
 }
 
@@ -187,8 +191,8 @@ impl Edited {
 
 /// Change an item. Writes nothing when the edit changes nothing. Field
 /// changes get one `edited` event; each dependency change gets its own
-/// `edge_added` / `edge_removed` event. Editing an item that came from a plan
-/// sets `locally_edited` (WP-8 uses it to detect conflicts on re-import).
+/// `edge_added` / `edge_removed` event. An item that came from a plan is
+/// refused with `plan_owned`: it changes only through the plan.
 pub fn edit(
     store: &mut Store,
     project: &Project,
@@ -203,6 +207,9 @@ pub fn edit(
     store.write(|tx| {
         let before = items::find_item(tx, project.id, id)?
             .ok_or_else(|| Error::ItemNotFound { id: id.to_string() })?;
+        if before.source_plan_version.is_some() {
+            return Err(Error::PlanOwned { id: id.to_string() });
+        }
         let now = time::now();
         let mut item = before.clone();
         let mut fields: Vec<&'static str> = Vec::new();
@@ -217,26 +224,23 @@ pub fn edit(
         if let Some(criteria) = req.criteria {
             item.criteria = criteria;
         }
+        if req.summary.is_some() {
+            item.summary = clean_summary(req.summary.as_deref())?;
+        }
         if req.track.is_some() {
             item.track = clean_track(req.track.clone());
-        }
-        if let Some(priority) = req.priority {
-            item.priority = priority;
         }
         if let Some(model) = req.model {
             item.model_class = Some(model);
         }
-        for tag in clean_tags(&req.tags_add)? {
-            if !item.tags.contains(&tag) {
-                item.tags.push(tag);
-            }
-        }
-        let tags_remove = clean_tags(&req.tags_remove)?;
-        item.tags.retain(|t| !tags_remove.contains(t));
 
         if item.title != before.title {
             fields.push("title");
             changed_values.insert("title".into(), json!(item.title));
+        }
+        if item.summary != before.summary {
+            fields.push("summary");
+            changed_values.insert("summary".into(), json!(item.summary));
         }
         if item.spec != before.spec {
             fields.push("spec");
@@ -249,14 +253,6 @@ pub fn edit(
         if item.track != before.track {
             fields.push("track");
             changed_values.insert("track".into(), json!(item.track));
-        }
-        if item.tags != before.tags {
-            fields.push("tags");
-            changed_values.insert("tags".into(), json!(item.tags));
-        }
-        if item.priority != before.priority {
-            fields.push("priority");
-            changed_values.insert("priority".into(), json!(item.priority));
         }
         if item.model_class != before.model_class {
             fields.push("model");
@@ -289,9 +285,6 @@ pub fn edit(
 
         let edges_changed = !depends_added.is_empty() || !depends_removed.is_empty();
         if !fields.is_empty() || edges_changed {
-            if item.source_plan_version.is_some() {
-                item.locally_edited = true;
-            }
             items::update_item(tx, project.id, &item, &now)?;
             item.updated_at = now.clone();
         }
@@ -317,29 +310,18 @@ pub fn edit(
 
 // ---------------------------------------------------------------------- list
 
-/// All filters must match. Tags: the item must carry every tag listed.
+/// All filters must match.
 #[derive(Debug, Default)]
 pub struct ListFilter {
     pub state: Option<State>,
     pub triage: Option<Triage>,
     pub plan: Option<ItemId>,
     pub track: Option<String>,
-    pub tags: Vec<String>,
     pub model: Option<ModelClass>,
 }
 
 pub fn list(store: &Store, project: &Project, filter: &ListFilter) -> Result<Vec<Item>, Error> {
     let conn = store.conn();
-    // Tags are matched the way they are stored: trimmed.
-    let filter = ListFilter {
-        state: filter.state,
-        triage: filter.triage,
-        plan: filter.plan.clone(),
-        track: filter.track.clone(),
-        tags: clean_tags(&filter.tags)?,
-        model: filter.model,
-    };
-    let filter = &filter;
     let all = items::all_items(conn, project.id)?;
     let plan_of = if filter.plan.is_some() {
         items::plan_of_items(conn, project.id)?
@@ -365,7 +347,6 @@ pub fn filter_items(
                     .track
                     .as_ref()
                     .is_none_or(|t| item.track.as_ref() == Some(t))
-                && filter.tags.iter().all(|t| item.tags.contains(t))
                 && filter
                     .plan
                     .as_ref()
@@ -408,22 +389,27 @@ fn clean_title(title: &str) -> Result<String, Error> {
     Ok(title.to_string())
 }
 
-fn clean_tags(tags: &[String]) -> Result<Vec<String>, Error> {
-    let mut out: Vec<String> = Vec::new();
-    for tag in tags {
-        let tag = tag.trim();
-        if tag.is_empty() {
-            return Err(Error::InvalidValue {
-                field: "tag".to_string(),
-                message: "a tag cannot be empty".to_string(),
-            });
-        }
-        if !out.iter().any(|t| t == tag) {
-            out.push(tag.to_string());
-        }
+/// A summary is one line of at most 120 characters. `None` and a blank
+/// value both mean "no summary".
+fn clean_summary(summary: Option<&str>) -> Result<Option<String>, Error> {
+    let Some(summary) = summary.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    if summary.contains('\n') || summary.contains('\r') {
+        return Err(Error::Usage {
+            message: "--summary must be a single line".to_string(),
+        });
     }
-    Ok(out)
+    let len = summary.chars().count();
+    if len > MAX_SUMMARY_CHARS {
+        return Err(Error::Usage {
+            message: format!("--summary is {len} characters; the limit is {MAX_SUMMARY_CHARS}"),
+        });
+    }
+    Ok(Some(summary.to_string()))
 }
+
+const MAX_SUMMARY_CHARS: usize = 120;
 
 /// A blank track means "no track".
 fn clean_track(track: Option<String>) -> Option<String> {
@@ -435,28 +421,25 @@ fn clean_track(track: Option<String>) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{AcceptanceMode, ReviewMode};
 
     fn item(id: &str, f: impl FnOnce(&mut Item)) -> Item {
         let mut it = Item {
             id: ItemId::parse(id).unwrap(),
             kind: ItemKind::Todo,
             title: id.to_string(),
+            summary: None,
             spec: String::new(),
             criteria: String::new(),
             state: State::Open,
-            triage: Triage::Untriaged,
-            review_mode: ReviewMode::None,
-            acceptance_mode: AcceptanceMode::None,
+            triage: Triage::Backlog,
+            checks: vec![],
+            risk: None,
+            risk_reason: None,
             track: None,
-            tags: vec![],
-            priority: 0,
             model_class: None,
             owner: None,
             claimed_at: None,
-            done_at: None,
             source_plan_version: None,
-            locally_edited: false,
             created_at: String::new(),
             updated_at: String::new(),
         };
@@ -475,21 +458,18 @@ mod tests {
                 i.state = State::Open;
                 i.triage = Triage::Ready;
                 i.track = Some("core".into());
-                i.tags = vec!["a".into(), "b".into()];
                 i.model_class = Some(ModelClass::Standard);
             }),
             item("T-2", |i| {
                 i.state = State::Done;
                 i.triage = Triage::Ready;
                 i.track = Some("core".into());
-                i.tags = vec!["a".into()];
                 i.model_class = Some(ModelClass::Advanced);
             }),
             item("T-3", |i| {
                 i.state = State::Open;
                 i.triage = Triage::Backlog;
                 i.track = Some("site".into());
-                i.tags = vec!["b".into()];
             }),
             item("T-4", |_| {}),
         ];
@@ -554,22 +534,6 @@ mod tests {
                 want: &["T-2"],
             },
             Case {
-                name: "one tag",
-                filter: ListFilter {
-                    tags: vec!["a".into()],
-                    ..Default::default()
-                },
-                want: &["T-1", "T-2"],
-            },
-            Case {
-                name: "two tags need both",
-                filter: ListFilter {
-                    tags: vec!["a".into(), "b".into()],
-                    ..Default::default()
-                },
-                want: &["T-1"],
-            },
-            Case {
                 name: "model",
                 filter: ListFilter {
                     model: Some(ModelClass::Advanced),
@@ -586,11 +550,10 @@ mod tests {
                 want: &["T-1", "T-3"],
             },
             Case {
-                name: "plan + state + tag",
+                name: "plan + state",
                 filter: ListFilter {
                     plan: plan("PLAN-1"),
                     state: Some(State::Open),
-                    tags: vec!["b".into()],
                     ..Default::default()
                 },
                 want: &["T-1", "T-3"],
@@ -611,7 +574,6 @@ mod tests {
                     triage: Some(Triage::Ready),
                     plan: plan("PLAN-1"),
                     track: Some("core".into()),
-                    tags: vec!["a".into()],
                     model: Some(ModelClass::Standard),
                 },
                 want: &["T-1"],
@@ -637,6 +599,25 @@ mod tests {
         for case in cases {
             let got = ids(&filter_items(all.clone(), &case.filter, &plan_of));
             assert_eq!(got, case.want, "{}", case.name);
+        }
+    }
+
+    #[test]
+    fn summaries_are_one_short_line() {
+        let long = "x".repeat(121);
+        let max = "é".repeat(120); // 120 characters, 240 bytes
+        let accepted = [
+            (None, None),
+            (Some("   "), None),
+            (Some(" one line "), Some("one line")),
+            (Some(max.as_str()), Some(max.as_str())),
+        ];
+        for (input, want) in accepted {
+            assert_eq!(clean_summary(input).unwrap().as_deref(), want, "{input:?}");
+        }
+        for input in [long.as_str(), "two\nlines", "cr\rhere"] {
+            let err = clean_summary(Some(input)).unwrap_err();
+            assert_eq!(err.code(), "usage", "{input:?}");
         }
     }
 }

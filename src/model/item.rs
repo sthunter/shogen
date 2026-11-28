@@ -43,6 +43,8 @@ pub trait Named: Copy + PartialEq + 'static {
 pub enum ItemKind {
     WorkPackage,
     Todo,
+    /// A task only the operator does, such as the cutover.
+    Operator,
 }
 
 impl Named for ItemKind {
@@ -50,15 +52,16 @@ impl Named for ItemKind {
     const TABLE: &'static [(&'static str, ItemKind)] = &[
         ("work_package", ItemKind::WorkPackage),
         ("todo", ItemKind::Todo),
+        ("operator", ItemKind::Operator),
     ];
 }
 
 impl ItemKind {
-    /// Work packages are `WP-n`, todos `T-n`.
+    /// Work packages are `WP-n`; todos and operator items are `T-n`.
     pub fn prefix(self) -> Prefix {
         match self {
             ItemKind::WorkPackage => Prefix::Wp,
-            ItemKind::Todo => Prefix::T,
+            ItemKind::Todo | ItemKind::Operator => Prefix::T,
         }
     }
 }
@@ -69,9 +72,7 @@ pub enum State {
     Open,
     InProgress,
     Done,
-    Accepted,
     Cancelled,
-    Superseded,
 }
 
 impl Named for State {
@@ -80,16 +81,13 @@ impl Named for State {
         ("open", State::Open),
         ("in_progress", State::InProgress),
         ("done", State::Done),
-        ("accepted", State::Accepted),
         ("cancelled", State::Cancelled),
-        ("superseded", State::Superseded),
     ];
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Triage {
-    Untriaged,
     Ready,
     Backlog,
     Shaping,
@@ -98,45 +96,22 @@ pub enum Triage {
 impl Named for Triage {
     const WHAT: &'static str = "triage";
     const TABLE: &'static [(&'static str, Triage)] = &[
-        ("untriaged", Triage::Untriaged),
         ("ready", Triage::Ready),
         ("backlog", Triage::Backlog),
         ("shaping", Triage::Shaping),
     ];
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-pub enum ReviewMode {
-    #[serde(rename = "none")]
-    None,
-    #[serde(rename = "agent")]
-    Agent,
-    #[serde(rename = "agent+operator")]
-    AgentAndOperator,
-}
-
-impl Named for ReviewMode {
-    const WHAT: &'static str = "review";
-    const TABLE: &'static [(&'static str, ReviewMode)] = &[
-        ("none", ReviewMode::None),
-        ("agent", ReviewMode::Agent),
-        ("agent+operator", ReviewMode::AgentAndOperator),
-    ];
-}
-
+/// How much checking an item gets beyond the normal amount. Set only by plan import.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub enum AcceptanceMode {
-    Operator,
-    None,
+pub enum Risk {
+    High,
 }
 
-impl Named for AcceptanceMode {
-    const WHAT: &'static str = "acceptance";
-    const TABLE: &'static [(&'static str, AcceptanceMode)] = &[
-        ("operator", AcceptanceMode::Operator),
-        ("none", AcceptanceMode::None),
-    ];
+impl Named for Risk {
+    const WHAT: &'static str = "risk";
+    const TABLE: &'static [(&'static str, Risk)] = &[("high", Risk::High)];
 }
 
 /// The recommended implementer class (see the plan's "Reference: model classes").
@@ -165,22 +140,20 @@ pub struct Item {
     pub id: ItemId,
     pub kind: ItemKind,
     pub title: String,
+    pub summary: Option<String>,
     pub spec: String,
     pub criteria: String,
     pub state: State,
     pub triage: Triage,
-    pub review_mode: ReviewMode,
-    pub acceptance_mode: AcceptanceMode,
+    pub checks: Vec<String>,
+    pub risk: Option<Risk>,
+    pub risk_reason: Option<String>,
     pub track: Option<String>,
-    pub tags: Vec<String>,
-    pub priority: i64,
     #[serde(rename = "model")]
     pub model_class: Option<ModelClass>,
     pub owner: Option<String>,
     pub claimed_at: Option<String>,
-    pub done_at: Option<String>,
     pub source_plan_version: Option<i64>,
-    pub locally_edited: bool,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -190,37 +163,29 @@ pub struct Item {
 pub struct NewItem {
     pub kind: ItemKind,
     pub title: String,
+    pub summary: Option<String>,
     pub spec: String,
     pub criteria: String,
     pub triage: Triage,
-    pub review_mode: ReviewMode,
-    pub acceptance_mode: AcceptanceMode,
+    /// Resolved when the item is created and stored as is.
+    pub checks: Vec<String>,
     pub track: Option<String>,
-    pub tags: Vec<String>,
-    pub priority: i64,
     pub model_class: Option<ModelClass>,
 }
 
 impl NewItem {
-    /// An untriaged item with the plan format's defaults for its kind: work
-    /// packages get agent + operator review and operator acceptance, todos get
-    /// neither.
+    /// A backlog item with no checks. Nothing an agent captures is dispatched
+    /// until the operator triages it `ready`.
     pub fn new(kind: ItemKind, title: &str) -> NewItem {
-        let (review_mode, acceptance_mode) = match kind {
-            ItemKind::WorkPackage => (ReviewMode::AgentAndOperator, AcceptanceMode::Operator),
-            ItemKind::Todo => (ReviewMode::None, AcceptanceMode::None),
-        };
         NewItem {
             kind,
             title: title.to_string(),
+            summary: None,
             spec: String::new(),
             criteria: String::new(),
-            triage: Triage::Untriaged,
-            review_mode,
-            acceptance_mode,
+            triage: Triage::Backlog,
+            checks: Vec::new(),
             track: None,
-            tags: Vec::new(),
-            priority: 0,
             model_class: None,
         }
     }
@@ -255,9 +220,15 @@ mod tests {
         round_trip::<ItemKind>();
         round_trip::<State>();
         round_trip::<Triage>();
-        round_trip::<ReviewMode>();
-        round_trip::<AcceptanceMode>();
+        round_trip::<Risk>();
         round_trip::<ModelClass>();
+    }
+
+    #[test]
+    fn removed_names_are_gone() {
+        assert!(State::parse("accepted").is_err());
+        assert!(State::parse("superseded").is_err());
+        assert!(Triage::parse("untriaged").is_err());
     }
 
     #[test]
@@ -270,19 +241,23 @@ mod tests {
         check::<ItemKind>();
         check::<State>();
         check::<Triage>();
-        check::<ReviewMode>();
-        check::<AcceptanceMode>();
+        check::<Risk>();
         check::<ModelClass>();
     }
 
     #[test]
-    fn new_item_defaults_follow_the_kind() {
-        let wp = NewItem::new(ItemKind::WorkPackage, "x");
-        assert_eq!(wp.review_mode, ReviewMode::AgentAndOperator);
-        assert_eq!(wp.acceptance_mode, AcceptanceMode::Operator);
-        let todo = NewItem::new(ItemKind::Todo, "x");
-        assert_eq!(todo.review_mode, ReviewMode::None);
-        assert_eq!(todo.acceptance_mode, AcceptanceMode::None);
-        assert_eq!(todo.triage, Triage::Untriaged);
+    fn new_items_are_backlog_with_no_checks() {
+        for kind in [ItemKind::WorkPackage, ItemKind::Todo, ItemKind::Operator] {
+            let item = NewItem::new(kind, "x");
+            assert_eq!(item.triage, Triage::Backlog);
+            assert!(item.checks.is_empty());
+        }
+    }
+
+    #[test]
+    fn operator_items_use_the_t_prefix() {
+        assert_eq!(ItemKind::Operator.prefix(), Prefix::T);
+        assert_eq!(ItemKind::Todo.prefix(), Prefix::T);
+        assert_eq!(ItemKind::WorkPackage.prefix(), Prefix::Wp);
     }
 }
