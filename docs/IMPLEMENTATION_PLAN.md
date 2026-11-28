@@ -16,10 +16,14 @@ track: core
 **Revision 8 (2026-11-28).** Tightening pass after WP-22 and before T-4, addressing spec gaps and simplifying the item model:
 
 - **Two item kinds: `task` (`T-n`) and `operator` (`OP-n`).** Collapses `work_package` (`WP-n`) and `todo` (`T-n`) into `task` (`T-n`), with `operator` items taking `OP-n`. Every kind now maps 1:1 to a prefix, and CLI/YAML/DB/JSON share the exact same strings (`task`, `operator`). Standalone tasks created with `shogen add` use the same machinery as planned tasks (readiness, checks, parallel runs), differing only by plan ownership and editability. In this file, `WP-1..WP-26` become `T-1..T-26`, `T-1`/`T-3`/`T-4` become `OP-1`/`OP-2`/`OP-3`, and `T-2` (TUI spike) becomes `T-27`. The four already-landed bootstrap items (`T-1`, `T-2`, `T-3`, `T-22`) appear in git history as `Merge WP-1:`..`Merge WP-22:`; a pre-T-4 pass carries the `task`/`operator` change into them.
+- **No `--plan` on `add`:** enforces "the plan owns its items" without hybrids. Plan items come only from `plan import` (immutable via `edit`); `shogen add` creates standalone tasks (editable via `edit`, and they can still `--depends` on plan items).
+- **Cut `shaping` from `triage`:** just `ready` and `backlog` (`shaping` had no behavioral difference from `backlog`).
+- **One `cancel` verb (`T-5`, `T-9`):** `cancel <id>... [--reason]` replaces `triage ... cancelled` and `close --cancel`. `triage <id>... (ready|backlog)` only mutates `triage`, and `close <id> --reason` means only "done elsewhere, waive remaining checks" (no `--done|--cancel` flags).
+- **Split `show` from `prompt` (`T-7`):** `show <id>` renders sections 1–7 (pure context for humans and mid-session agents, without protocol boilerplate); `prompt <id>` adds the preamble and section 8 (generated protocol + handoff template), and `claim` snapshots `prompt`.
 - **Derived plan completion (T-4, Schema v1):** stored `plans.status` is `draft | active` only (drop `completed`); `awaiting approval` and `complete` are purely derived on read, matching item `accepted` so check-less plans and `reopen` never go stale.
 - **T-4 snapshot & check registry:** snapshot events carry monotonic `events.id` (for causal checks in T-9); `load_snapshot` stays lean (skipping heavy event payloads like T-7 slice text or T-25 verify output); each registered check declares its target scope (`item` or `plan`) so T-6 validates `check_plan_only` directly from the registry.
 - **T-5 handoffs:** required when a non-`operator` actor runs `done` or `release` on a `task`; optional for `operator` items and when `operator` runs `done`/`close`.
-- **T-8 gains `plan export` (stdout):** prints the current plan as valid re-importable Markdown with allocated IDs and `base: <v>` so cutover's `git rm docs/IMPLEMENTATION_PLAN.md` never strands the edit-and-reimport loop. T-13 stays in backlog for file export (`export <id|plan> --to <path>`).
+- **T-8 gains `plan export` (stdout):** renders the current plan from structured store tables as valid re-importable Markdown with allocated IDs and `base: <v>` so cutover's `git rm docs/IMPLEMENTATION_PLAN.md` never strands the edit-and-reimport loop. T-13 stays in backlog for `--to <path>` file/single-item export (PR bodies, ADRs, references).
 - **T-9, T-10, T-11, T-17, T-25, OP-3 fixes:** T-9's `operator` plan check compares `events.id` rather than wall-clock timestamps; T-10 makes `waive` `operator_only` right away; T-11 tracks initial `base_head` alongside per-session `claim_head` so release+reclaim and remediation keep the full diff; T-17 stores `REV-n` in its own `reviews` table and requires re-reviewer agreement or operator escalation for `won't-fix` on blocking findings; T-25 kills process groups on timeout and handles non-repo projects; OP-3 checks streaming output flags and denied-tool behavior in headless mode.
 
 **Revision 7 (2026-11-27).** An editorial pass against the core use case: deterministic, plan-driven orchestration that the operator or an agent can run, with parallel scopes, durable context and handoffs backed by evidence (charter v4.4). WP-1 to WP-3 are done; WP-22 carries every change to them, and every other changed package is unstarted.
@@ -181,10 +185,10 @@ Carries revisions 2 to 7 into the finished T-1 to T-3. Cutover hasn't happened, 
 - **Stored states.** Items: `open`, `in_progress`, `done`, `cancelled`. `accepted` is derived from checks (revision 5, T-4), and `superseded` waits for the planning loop (revision 7). Plans: `draft`, `active` (completion is derived on read, revision 8). Drop `acceptance_mode` from items and plans. If T-3 writes or reads the `accepted` state or `acceptance_mode` anywhere, remove it.
 - **Drop `done_at` from items (revision 4).** The time an item was done comes from its latest `done` event, so nothing has to keep a copy in step when an item is reopened or closed. `claimed_at` stays, alongside `owner`. If T-3 writes or reads `done_at` anywhere, switch it to the event.
 - **Defaults are resolved when an item or plan is created and stored**, so a later package that adds a check kind never changes the checks of existing items. `add` creates items with the project's default checks, which are `[]` until T-11 lands. Check whether T-3 hard-codes `agent+operator` for work packages, and remove it.
-- **`add` creates backlog items (revision 7).** New items get triage `backlog` instead of `untriaged`, so nothing an agent captures is dispatched until the operator runs `triage <id> ready`. Valid triage values are `ready`, `backlog` and `shaping`; `untriaged` returns with T-12.
-- **Operator items (revision 7).** `kind` gains the value `operator`: a task only the operator does, such as the cutover. `add --kind operator` refuses any actor other than `operator` with `operator_only` (exit 4), because an operator task holds up the items that depend on it, and only the operator creates gates. T-4 and T-5 add the rest of their behavior.
-- **The plan owns its items (revision 7).** `edit` refuses any item with a `source_plan_version`, with `plan_owned` (exit 4) and a message saying to change the plan and re-import. `edit` on items created with `add` is unchanged.
-- **Removed flags (revision 7):** `--priority`, `--tag` and `--untag` on `add` and `edit`, and `--tag` on `list`.
+- **`add` creates backlog items (revision 7/8).** New items get triage `backlog` instead of `untriaged`, so nothing an agent captures is dispatched until the operator runs `triage <id> ready`. Valid triage values are `ready` and `backlog` (`shaping` cut in revision 8; `untriaged` returns with T-12).
+- **Operator items (revision 7/8).** `kind` is `task` (`T-n`) or `operator` (`OP-n`): an operator item is a task only the operator does, such as the cutover. `add --kind operator` refuses any actor other than `operator` with `operator_only` (exit 4), because an operator task holds up the items that depend on it, and only the operator creates gates. T-4 and T-5 add the rest of their behavior.
+- **The plan owns its items (revision 7/8).** `edit` refuses any item with a `source_plan_version`, with `plan_owned` (exit 4) and a message saying to change the plan and re-import. `edit` on items created with `add` is unchanged. `add` has no `--plan` flag: plan items come only from `plan import`.
+- **Removed flags (revision 7/8):** `--plan` on `add`, `--priority`, `--tag` and `--untag` on `add` and `edit`, and `--tag` on `list`.
 - **Summaries (revision 7):** `add` and `edit` gain `--summary <text>` (one line, at most 120 characters). `list` shows each item's summary after its title, truncated to the terminal width, and `show --raw` includes it.
 - **Bare dependency refs (revision 3):** remove the `@accepted` ref form and the `until` attribute on `depends` edges that T-3 added. A dependency ref is a bare item ID; any ref with an `@` suffix fails with `bad_ref`. `depends` edges carry no attributes. Every dependency waits for its upstream to be accepted (T-4).
 - **Housekeeping:** delete `.dev-home` and let the new migration rebuild it; re-pin snapshots.
@@ -239,7 +243,7 @@ Accepted, ready, columns, next and plan progress. This is the main correctness c
   | `check_failed` | Check failed | done, with at least one check failed |
   | `accepted` | Accepted | done, every check passed or waived |
 
-  Backlog and shaping items are listed separately; cancelled items are hidden by default.
+  Backlog items are listed separately; cancelled items are hidden by default.
 - **Plan progress** (computed, never stored; stored `plans.status` is `draft | active` only): an active plan shows `awaiting approval` once every item is accepted or cancelled and the plan's own checks are pending, and `complete` once those pass too. A plan with no checks of its own is complete as soon as its items are. Reopening an item returns a complete plan to active progress automatically, without mutating `plans.status`.
 - **Parallelism is computed from `depends`, never declared.** Two pure functions over the same snapshot:
   - **waves:** each item's depth in the dependency graph (0 = no dependencies; otherwise 1 + the deepest upstream). A wave is the earliest point at which items can start together.
@@ -268,21 +272,22 @@ Accepted, ready, columns, next and plan progress. This is the main correctness c
 
 ```yaml
 id: T-5
-summary: "Agent lifecycle verbs: claim, note, release and done with handoffs, plus triage"
+summary: "Agent lifecycle verbs: claim, note, release and done with handoffs, plus triage and cancel"
 model: advanced
 depends: [T-4]
 track: core
 ```
 
-The agent loop: claim, note, release, done (5.2, 5.6).
+The agent loop: claim, note, release, done, plus triage and cancel (5.2, 5.6).
 
-- **Transition table as data** in `model::transitions`: verb, allowed from-states, to-state, what it requires (handoff, reason or nothing), and the role (agent or operator). Bootstrap verbs: `claim`, `release`, `done`, `triage`. An illegal transition fails with `invalid_transition` and lists the verbs allowed from the current state. Later override verbs (T-9) are new rows, not new code paths.
+- **Transition table as data** in `model::transitions`: verb, allowed from-states, to-state, what it requires (handoff, reason or nothing), and the role (agent or operator). Bootstrap verbs: `claim`, `release`, `done`, `triage`, `cancel`. An illegal transition fails with `invalid_transition` and lists the verbs allowed from the current state. Later override verbs (T-9) are new rows, not new code paths.
 - **`claim <id>`:** inside one `BEGIN IMMEDIATE` transaction, check in this order: if the item is `in_progress`, fail with `already_claimed` and name the current owner and claim time; if it is in any other state but `open`, fail with `invalid_transition`; then check readiness (T-4), failing with `not_ready` and the failing precondition lines; then `UPDATE ... SET state = 'in_progress', owner = ?, claimed_at = ? WHERE ... AND state = 'open'`. The state check must come first: readiness requires `open`, so checking it first would give the losing thread of a race `not_ready` instead of `already_claimed`.
 - **Operator items:** `claim`, `release` and `done` on an item with `kind: operator` refuse any actor other than `operator` with `operator_only`, so an agent session told to work through `ready` can't pick up the cutover.
 - **`done <id> --handoff -`** and **`release <id> --handoff -`:** read the handoff from stdin (or `--handoff-file <path>`). Required whenever a non-`operator` actor finishes or releases a `task` (standalone or planned); optional for `operator` items and when the `operator` actor runs `done` or `release`. Reject empty or whitespace-only text when given. Warn, but don't reject, when template headings are missing. Store the handoff as a note (kind `handoff`, subkind `done` or `release`). `release` returns the item to `open` and clears the owner. `done` records that the session finished; whether the item is accepted is derived from its checks (T-4), so with no checks it is accepted at once.
 - **Handoff template headings:** `Summary`, `What changed`, `Verification`, `Deviations from spec`, `Not done`, `Follow-ups created`, `Gotchas`. Under `Verification`, one line per acceptance criterion: the command or check, its result, or `skipped` with the reason. It reports what was actually run, not what should pass. (T-25 adds recorded runs, which are the evidence; this section is the agent's account.)
 - **`note <id> [--kind progress|finding|gap|assumption] (-|<text>)`**, default kind `progress`. An `assumption` note records a question the agent couldn't settle and the assumption it went ahead on. A `gap` note records something missing that stopped the work, before a `release`. `plan report` (T-21) collects both for the operator.
-- **`triage <id>... (ready|backlog|shaping|cancelled)`** accepts several IDs at once. `cancelled` sets the state to `cancelled`.
+- **`triage <id>... (ready|backlog)`** accepts several IDs at once and only changes `triage` (never `state`).
+- **`cancel <id>... [--reason <text>]`** is the single verb to cancel one or more items (`state = 'cancelled'`). `--reason` is optional on standalone backlog items and required once an item is started (`in_progress`/`done`) or belongs to an active plan (recording an override reason when given).
 
 #### Acceptance criteria
 
@@ -337,32 +342,31 @@ track: core
 
 What an agent actually reads (5.5). After this package, `show` and `prompt` are the interface.
 
-- **`show <id>`** builds the slice. Bootstrap sections, in this order:
+- **`show <id>`** builds the context slice (sections 1 to 7, without agent protocol boilerplate, so it stays clean for both humans inspecting a task and mid-session agents re-reading it):
   1. the item: ID, title, summary, kind, state, triage, its checks and their status, risk and its reason (if high), model class, spec, acceptance criteria;
   2. plan header: the plan ID and store version (`PLAN-1 v3`), goal, constraints, non-goals and success criteria, each capped at about 1,500 characters with a pointer to `shogen plan show`;
   3. readiness lines from T-4;
   4. direct upstream items, each with its state, whether it is accepted (and which check is pending if not), and its latest handoff;
   5. earlier `release` handoffs on this item;
   6. notes on this item;
-  7. pointers (ID and title only): downstream, plan siblings, transitive upstream beyond the direct ones, and in-progress items independent of this one (so the agent knows another session may be working nearby);
-  8. the protocol (claim, note, commit, done or release with a handoff), with the handoff template inline.
+  7. pointers (ID and title only): downstream, plan siblings, transitive upstream beyond the direct ones, and in-progress items independent of this one (so the agent knows another session may be working nearby).
 
-  For an operator item, section 8 is replaced by one line saying it is the operator's to complete. Omit sections that are empty, except readiness and protocol. Later packages add sections (overrides and findings first, then declared verification from T-25) without reordering these.
+  Omit sections that are empty, except readiness. Later packages add sections (overrides and findings first, then declared verification from T-25) without reordering these.
+- **`prompt <id>`** is what a fresh agent session starts from: a short preamble (you are picking up `<id>` in project `<p>`; Shogen is the source of truth for this work; claim first; don't create plan, notes, todo or eval Markdown files in the repo), followed by the `show <id>` context slice, followed by section 8: the generated protocol (claim, note, commit, done or release with a handoff) with the handoff template inline. For an operator item, section 8 is replaced by one line saying it is the operator's to complete.
 - **The protocol text is generated** and names only commands that exist in this build. It names the agent's own verbs only; choosing the next item is the operator's or the runner's job, so it doesn't mention `next`. It includes:
   - **Keep going:** when you hit a question you can't settle, record it and the assumption you're proceeding on with `shogen note <id> --kind assumption`, then continue. Don't stop to wait for the operator, and don't add gates. If something missing truly stops the work, record a `gap` note and release with a handoff.
   - **Verification:** report what you actually ran, one line per acceptance criterion. For a high-risk item, name the exact commands and anything you checked by hand. (Once T-25 lands, the protocol also says to commit and then run `shogen verify <id>` before `done`.)
-- **`prompt <id>`** is a short preamble followed by the slice. The preamble says: you are picking up `<id>` in project `<p>`; Shogen is the source of truth for this work; claim first; don't create plan, notes, todo or eval Markdown files in the repo.
-- **`--json`** returns the slice as structured sections plus `size_chars`, the input for success measure 6.
-- **Slice snapshot at claim:** once this package lands, `claim` builds the item's slice and stores its text, sha256 and `size_chars` in the `claimed` event's payload. That is the record of what the session actually saw, for success measures 5 to 7, for explaining a run (UC16) and for comparing against `gap` notes, even after the store moves on. `show` and `prompt` stay read-only, so previewing a prompt writes nothing. A verb to display a stored snapshot comes later.
+- **`--json`** returns the slice (or prompt) as structured sections plus `size_chars`, the input for success measure 6.
+- **Prompt snapshot at claim:** once this package lands, `claim` builds the item's `prompt` (preamble + slice + protocol) and stores its text, sha256 and `size_chars` in the `claimed` event's payload. That is the record of what the session actually saw, for success measures 5 to 7, for explaining a run (UC16) and for comparing against `gap` notes, even after the store moves on. `show` and `prompt` stay read-only, so previewing a prompt writes nothing. A verb to display a stored snapshot comes later.
 - **Parallelism views,** built on T-4's waves and independence: the `plan import` dry run (preflight and diff) and `plan show` group items by wave (`wave 3: T-4, T-6`), with gates and high-risk items shown at their wave. `show <id> --independent` lists everything that can run alongside an item. Seeing the waves and gates before `--apply` is how the operator checks a plan's shape.
 - Finalize the no-argument `shogen` usage text (agent-oriented, about 20 lines).
 
 #### Acceptance criteria
 
-- Snapshot tests (text and JSON) cover `show` and `prompt` for three fixture items: one fresh, one with upstream handoffs and an earlier release handoff, and one high-risk item (its protocol includes the detailed-verification line).
+- Snapshot tests (text and JSON) cover `show` (no protocol) and `prompt` (with preamble and protocol) for three fixture items: one fresh, one with upstream handoffs and an earlier release handoff, and one high-risk item (its prompt protocol includes the detailed-verification line).
 - Importing this document (dry run) groups items into the same waves as the table under "Reference: parallelism in this plan".
 - The protocol snapshot contains no command that the CLI doesn't have (a test runs `--help` for each command named).
-- `claim` stores a slice snapshot whose sha256 matches the slice `show --json` builds for the same item just before the claim; `prompt` and `show` write no rows.
+- `claim` stores a prompt snapshot whose sha256 matches `prompt --json` for the same item just before the claim; `prompt` and `show` write no rows.
 - Operator check (Stage 0 exit test): paste `shogen prompt T-8` into a session on a cheap model and see whether it starts correctly without opening any repo docs.
 
 ### OP-1: Cutover
@@ -415,7 +419,7 @@ UC3, and the first thing you'll need when refining this plan (5.11). Match packa
 - **Stale base:** when the file's `base` is behind the latest version, warn before applying and list what changed in the versions in between, so a stale revision can't silently undo newer changes. A re-import with no `base` warns and is treated as written against the latest version.
 - **New items** in a revised plan may use `new-<n>` keys in their heading and in `depends` refs within the file (`### new-1: Title`, `depends: [new-1]`; `kind` defaults to `task`, allocating `T-n`, or `OP-n` when `kind: operator`). Apply allocates real IDs and prints the mapping. Existing items keep their IDs.
 - **Check changes** show in the diff: an item gaining or losing a check (or, once T-25 exists, changing its `verify` commands) lists the items whose readiness changes because of it.
-- **`plan export <plan>` (stdout):** renders the plan's latest stored version as valid, re-importable plan Markdown with `base: <latest version>` and all store-allocated IDs (including items created via `new-<n>`), so deleting `docs/IMPLEMENTATION_PLAN.md` at cutover never strands the edit-and-reimport loop. (`export <id|plan> --to <path>` for writing files and single-item exports stays in T-13.)
+- **`plan export <plan>` (stdout):** renders the current plan from the structured store tables (not raw `plan_versions.source_text`, so allocated `new-<n>` IDs and `base: <latest version>` are always accurate) as valid, re-importable plan Markdown, so deleting `docs/IMPLEMENTATION_PLAN.md` at cutover never strands the edit-and-reimport loop. (`export <id|plan> --to <path>` for writing files and single-item exports stays in T-13.)
 
 #### Acceptance criteria
 
@@ -428,20 +432,20 @@ UC3, and the first thing you'll need when refining this plan (5.11). Match packa
 
 ```yaml
 id: T-9
-summary: "Operator verbs (approve a plan, reopen, close, cancel) and the plan-level operator check"
+summary: "Operator verbs (approve a plan, reopen, close) and the plan-level operator check"
 model: standard
 depends: [OP-1]
 track: core
 triage: ready
 ```
 
-`approve <plan>`, `reopen --reason`, `close <id> --done|--cancel --reason`, `cancel --reason` (5.2, 5.3). Each is a row in the transition table. Overrides record an event with the reason and set a flag that `show` renders as an override section at the top of the slice.
+`approve <plan>`, `reopen --reason`, `close <id> --reason` (5.2, 5.3; `cancel` already lives in T-5). Each is a row in the transition table. Overrides record an event with the reason and set a flag that `show` renders as an override section at the top of the slice.
 
 - **Registers the `operator` check, for plans only** (T-4). It passes when every item in the plan currently evaluates as `accepted` or `cancelled`, and the plan has an `approved` event whose monotonic `events.id` is greater than the max `events.id` of state-changing events on the plan's items (comparing `events.id`, not wall-clock timestamps, works with read-time git checks like `merged` and avoids same-millisecond ties). There is no item-level approval: an item you want to check gets a checkpoint (PLAN-2), which carries across runs until reached.
 - **`approve <plan>`** records that event, usually after reading `plan report`. Only the `operator` actor can run it (`operator_only`). It refuses while items are open, in progress or not yet accepted, and lists them.
 - **Plan defaults from here on:** new plans get `checks: [operator]` (approved as a whole once every item is accepted) unless they say otherwise. Plans imported earlier keep the checks they were imported with.
 - **`reopen --reason`** returns a done item to `open` and stores the reason as a `rejection` note. Rejection and override notes share the section at the top of the slice, so the next session sees first why the work came back. If the criteria were wrong, correct them in the plan and re-import.
-- **`close --done --reason`** is for work that happened elsewhere: it sets `done` and waives any remaining checks with the same reason. `close --cancel --reason` and `cancel --reason` cancel.
+- **`close <id> --reason`** is for work that happened elsewhere: it sets `done` and waives any remaining checks with the same reason. (To cancel an item, use `cancel`.)
 
 #### Acceptance criteria
 
@@ -527,7 +531,7 @@ summary: "Code review packages, validated findings, the code-review check, and r
 model: advanced
 depends: [T-9, T-11]
 track: code-review
-triage: shaping
+triage: backlog
 ```
 
 Code review is a check (5.7): `code-review` in an item's `checks`. `done` on such an item creates a code review record `REV-n` in its own `reviews` table (not `items`, so `ready`, `next`, `plan progress` and `item_checks` never have to filter review packages) linked to the reviewed item. A code review can be automated (a reviewer agent; OP-2 proves the prompt by hand, and the runner dispatches it from Stage 2) or manual (the operator, or the `/review` command, reviews the diff). Either way findings go through `findings submit REV-n -`, which validates JSON against the findings schema and returns readable errors. No dispatch code in this package.
@@ -545,7 +549,7 @@ summary: "Cancel a plan's unstarted items in one command"
 model: lightweight
 depends: [T-9]
 track: core
-triage: shaping
+triage: backlog
 ```
 
 (5.3) `plan cancel-remaining <plan> --reason`: cancels unstarted items, lists in-progress ones for a decision, leaves done items alone.
@@ -664,7 +668,7 @@ summary: "Run the code reviewer by hand on both harnesses before any dispatch co
 kind: operator
 depends: [T-17]
 track: code-review
-triage: shaping
+triage: backlog
 ```
 
 Run the reviewer by hand with each harness's headless command (Claude Code `-p`; OpenCode `run --agent`). Prove the reviewer prompt and the `findings submit` loop before any dispatch code is written. Record each run's outcome as a note.
@@ -722,7 +726,7 @@ track: core
 triage: backlog
 ```
 
-`export <id|plan> --to <path>`: writes Markdown to a file with a header saying it is a snapshot as of a date and that current state lives in Shogen (extending T-8's stdout `plan export <plan>` to files and single items). A plan export is valid plan format: it writes `base: <latest version>` into the plan metadata, plus the success criteria, the plan's checks, item checks and merge target, and each item's checks, `verify` and risk keys, so export, revise and re-import carries the version. This is the only verb that writes outside `SHOGEN_HOME`.
+`export <id|plan> --to <path>`: writes Markdown to a file with a header saying it is a snapshot as of a date and that current state lives in Shogen. T-8's stdout `plan export <plan>` already handles the plan edit-and-reimport loop (and shell redirection); this package adds explicit `--to <path>` file exports for single items, PR bodies (Stage 2), ADRs and references (Stage 4). This is the only verb that writes outside `SHOGEN_HOME`.
 
 #### Acceptance criteria
 
@@ -855,7 +859,7 @@ The importer's rules. Stage 0 decision; revisit after the first real use. Once T
   - `checks` (a list of check names; overrides the plan's `item_checks`). Kinds: `commit` and `merged` (T-11), `code-review` (T-17), `verify` (T-25). A name this build doesn't implement is an error. `operator` is a plan check only (the end-of-plan approval); on an item it is an error, since stopping to review an item is the operator's call (a checkpoint);
   - `verify` (T-25): a list of commands Shogen runs and records as evidence; declaring it adds the `verify` check;
   - `risk` (`high`, the only value; omit for normal risk) and `risk_reason` (required with `risk`: one line, such as "touches auth");
-  - `track`; `triage` (`ready` | `backlog` | `shaping`, default `ready`);
+  - `track`; `triage` (`ready` | `backlog`, default `ready`);
   - `model` (`lightweight` | `standard` | `advanced` | `frontier`, optional: the recommended implementer class, see "Reference: model classes").
 
   `touches` arrives with the runner (PLAN-2). Unknown keys or values are an error. Defaults are resolved at import and stored with each item.
@@ -953,7 +957,7 @@ CREATE TABLE items (
   spec                TEXT NOT NULL DEFAULT '',
   criteria            TEXT NOT NULL DEFAULT '',
   state               TEXT NOT NULL,         -- open|in_progress|done|cancelled (accepted is derived)
-  triage              TEXT NOT NULL,         -- ready|backlog|shaping (untriaged returns with T-12)
+  triage              TEXT NOT NULL,         -- ready|backlog (untriaged returns with T-12)
   checks              TEXT NOT NULL DEFAULT '[]',    -- JSON array of check names (resolved at creation)
   risk                TEXT,                  -- high; NULL = normal
   risk_reason         TEXT,                  -- required when risk is set (validator)

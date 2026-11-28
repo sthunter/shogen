@@ -87,16 +87,12 @@ impl Named for State {
 pub enum Triage {
     Ready,
     Backlog,
-    Shaping,
 }
 
 impl Named for Triage {
     const WHAT: &'static str = "triage";
-    const TABLE: &'static [(&'static str, Triage)] = &[
-        ("ready", Triage::Ready),
-        ("backlog", Triage::Backlog),
-        ("shaping", Triage::Shaping),
-    ];
+    const TABLE: &'static [(&'static str, Triage)] =
+        &[("ready", Triage::Ready), ("backlog", Triage::Backlog)];
 }
 
 /// How much checking an item gets beyond the normal amount. Set only by plan import.
@@ -228,6 +224,7 @@ mod tests {
         assert!(ItemKind::parse("todo").is_err());
         assert!(State::parse("accepted").is_err());
         assert!(State::parse("superseded").is_err());
+        assert!(Triage::parse("shaping").is_err());
         assert!(Triage::parse("untriaged").is_err());
     }
 

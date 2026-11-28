@@ -69,7 +69,7 @@ Ordering between plans (`after`) is a plan key read by the runner, not an edge (
 
 ### 5.5 Context slice
 
-**Built:** T-7 (section order, generated protocol, snapshot at claim).
+**Built:** T-7 (`show` context sections 1–7, `prompt` preamble + generated protocol, snapshot at claim).
 
 **The reasoning:**
 - Implementers get the slice pushed, because cheaper models follow injected context more reliably than an instruction to fetch it.
@@ -145,7 +145,7 @@ Ordering between plans (`after`) is a plan key read by the runner, not an edge (
 
 ### 5.12 Inbox and triage
 
-**Built:** the `triage` verb (T-5). `add` creates items in `backlog` (T-22), so nothing an agent captures is dispatched until the operator triages it as ready. Imported items default to `ready`, and the plan's draft status gates them until activation. Only `ready` items enter the ready computation; `shaping` items show in the attention queue with their age.
+**Built:** the `triage` verb (T-5). `add` creates items in `backlog` (T-22), so nothing an agent captures is dispatched until the operator triages it as ready. Imported items default to `ready`, and the plan's draft status gates them until activation. Only `ready` items enter the ready computation.
 
 **Later (T-12):** capture with provenance (`add --from`), an untriaged state and an Inbox column, `default_project`.
 
@@ -158,7 +158,7 @@ Ordering between plans (`after`) is a plan key read by the runner, not an edge (
   - **Event log hygiene:** deferral events are edge-triggered—record a deferral event only when an item's deferral reason *changes*, never on every `--watch` poll. Snapshot loading skips heavy payloads (claim slices, verify tails).
 - **Two stored controls, and a pause** (they replace revision 5's undefined manual and auto modes, and holds):
   - **Auto, per plan:** the operator's selection, on or off, switchable at any time. On, the runner keeps dispatching the plan's ready items; off, it dispatches nothing new, and sessions already running finish. A newly activated plan starts with the operator's last selection in the project (off the first time), and a plan keeps its own selection across runs and restarts. With auto off, `step` dispatches one ready item.
-  - **Checkpoints:** a row in the store, on an item ("after this is accepted") or on the gap between two waves of a plan ("once this wave is accepted"). The operator sets or clears them at any time, before or during a run, and they carry across runs. A checkpoint fires when its item, or the last item of its wave, becomes accepted, and then clears itself. **Wave checkpoint rules:** a checkpoint at `wave:N` acts as a dispatch barrier for all items in `wave > N` until it fires and is resumed (otherwise independent branches in wave `N+1` would outrun a slow item in wave `N`), and wave completion ignores `backlog`, `shaping` and `cancelled` items so dormant items never block a checkpoint from firing.
+  - **Checkpoints:** a row in the store, on an item ("after this is accepted") or on the gap between two waves of a plan ("once this wave is accepted"). The operator sets or clears them at any time, before or during a run, and they carry across runs. A checkpoint fires when its item, or the last item of its wave, becomes accepted, and then clears itself. **Wave checkpoint rules:** a checkpoint at `wave:N` acts as a dispatch barrier for all items in `wave > N` until it fires and is resumed (otherwise independent branches in wave `N+1` would outrun a slow item in wave `N`), and wave completion ignores `backlog` and `cancelled` items so dormant items never block a checkpoint from firing.
   - **Paused:** a checkpoint firing pauses the plan's auto mode without changing the operator's selection. Nothing new is dispatched until the operator resumes (or switches auto off and on again).
 
   A fully autonomous run is auto on with no checkpoints. Every change to these controls is an event, and all of them are inputs to every decision, so `why` can say "not dispatched: PLAN-2 paused (checkpoint after T-9 reached 14:02)". CLI: `shogen checkpoint <id> | <plan> wave:<n> [--clear]`, `shogen auto <plan> on|off`, `shogen resume <plan>`, `shogen step <plan>`.

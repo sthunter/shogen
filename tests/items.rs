@@ -167,12 +167,6 @@ fn unknown_targets_are_rejected_and_nothing_is_written() {
     );
     assert_eq!(v["error"]["details"]["id"], "T-99");
 
-    let (code, v) = run(&w, "alpha", &["add", "x", "--plan", "PLAN-1"]);
-    assert_eq!(
-        (code, v["error"]["code"].as_str()),
-        (5, Some("unknown_target"))
-    );
-
     let (code, v) = run(&w, "alpha", &["edit", "T-1", "--add-depends", "T-99"]);
     assert_eq!(
         (code, v["error"]["code"].as_str()),
@@ -207,39 +201,13 @@ fn edges_do_not_cross_projects() {
 }
 
 #[test]
-fn plan_edges_get_increasing_positions() {
-    let w = world_with(&["alpha"]);
-    w.sql(
-        "INSERT INTO plans (project_id, id, title, status, created_at, updated_at)
-         VALUES ((SELECT id FROM projects WHERE name = 'alpha'), 'PLAN-1', 'p', 'draft', 't', 't');",
-    );
-    let (_, one) = run(&w, "alpha", &["add", "one", "--plan", "PLAN-1"]);
-    let (_, two) = run(&w, "alpha", &["add", "two", "--plan", "PLAN-1"]);
-    assert_eq!(one["plan"], json!({"id": "PLAN-1", "ord": 1}));
-    assert_eq!(two["plan"], json!({"id": "PLAN-1", "ord": 2}));
-
-    let (_, raw) = run(&w, "alpha", &["show", "T-2", "--raw"]);
-    assert_eq!(raw["edges_out"][0]["type"], "plan");
-    assert_eq!(raw["edges_out"][0]["attrs"], json!({"ord": 2}));
-    let (code, v) = run(&w, "alpha", &["add", "bad", "--plan", "T-1"]);
-    assert_eq!((code, v["error"]["code"].as_str()), (2, Some("bad_ref")));
-}
-
-#[test]
 fn events_written_per_command() {
     let w = world_with(&["alpha"]);
-    w.sql(
-        "INSERT INTO plans (project_id, id, title, status, created_at, updated_at)
-         VALUES ((SELECT id FROM projects WHERE name = 'alpha'), 'PLAN-1', 'p', 'draft', 't', 't');",
-    );
     // (what we do, events it should write)
     let steps: Vec<(Vec<&str>, i64)> = vec![
-        (vec!["add", "one"], 1),                         // created
+        (vec!["add", "one"], 1),                                       // created
         (vec!["add", "two", "--depends", "T-1,T-1"], 2), // created + one edge (repeat is a no-op)
-        (
-            vec!["add", "three", "--depends", "T-1,T-2", "--plan", "PLAN-1"],
-            4,
-        ), // created + 2 depends + plan
+        (vec!["add", "three", "--depends", "T-1,T-2"], 3), // created + 2 depends
         (vec!["edit", "T-3", "--title", "Three"], 1),    // edited
         (vec!["edit", "T-3", "--title", "Three"], 0),    // unchanged
         (vec!["edit", "T-3", "--summary", "x", "--track", "core"], 1), // one edited event for all fields
@@ -277,7 +245,6 @@ fn events_written_per_command() {
         w.event_kinds("alpha", "T-3"),
         [
             "created",
-            "edge_added",
             "edge_added",
             "edge_added",
             "edited",
@@ -476,12 +443,14 @@ fn removed_flags_are_usage_errors() {
     for args in [
         vec!["add", "x", "--kind", "wp"],
         vec!["add", "x", "--kind", "todo"],
+        vec!["add", "x", "--plan", "PLAN-1"],
         vec!["add", "x", "--priority", "1"],
         vec!["add", "x", "--tag", "x"],
         vec!["edit", "T-1", "--priority", "1"],
         vec!["edit", "T-1", "--tag", "x"],
         vec!["edit", "T-1", "--untag", "x"],
         vec!["list", "--tag", "x"],
+        vec!["list", "--triage", "shaping"],
     ] {
         let (code, v) = run(&w, "alpha", &args);
         assert_eq!(
@@ -629,9 +598,7 @@ fn list_filters_compose() {
     run(
         &w,
         "alpha",
-        &[
-            "add", "one", "--track", "core", "--model", "standard", "--plan", "PLAN-1",
-        ],
+        &["add", "one", "--track", "core", "--model", "standard"],
     ); // T-1
     run(
         &w,
@@ -641,15 +608,17 @@ fn list_filters_compose() {
     run(
         &w,
         "alpha",
-        &[
-            "add", "three", "--kind", "operator", "--track", "site", "--plan", "PLAN-1",
-        ],
+        &["add", "three", "--kind", "operator", "--track", "site"],
     ); // OP-1
     run(&w, "alpha", &["add", "four"]); // T-3
     w.sql(
         "UPDATE items SET state = 'done', triage = 'ready' WHERE id = 'T-2';
          UPDATE items SET triage = 'ready' WHERE id = 'T-1';
-         UPDATE items SET triage = 'backlog' WHERE id = 'OP-1';",
+         UPDATE items SET triage = 'backlog' WHERE id = 'OP-1';
+         INSERT INTO edges (project_id, from_id, to_id, type, attrs, created_at)
+         VALUES
+           ((SELECT id FROM projects WHERE name = 'alpha'), 'T-1', 'PLAN-1', 'plan', '{\"ord\":1}', 't'),
+           ((SELECT id FROM projects WHERE name = 'alpha'), 'OP-1', 'PLAN-1', 'plan', '{\"ord\":2}', 't');",
     );
 
     let list = |args: &[&str]| {
@@ -732,8 +701,6 @@ fn show_raw_json_snapshot() {
             "- first\n- second",
             "--depends",
             "T-1",
-            "--plan",
-            "PLAN-1",
             "--track",
             "core",
             "--summary",
@@ -742,6 +709,10 @@ fn show_raw_json_snapshot() {
             "standard",
         ],
     ); // T-2
+    w.sql(
+        "INSERT INTO edges (project_id, from_id, to_id, type, attrs, created_at)
+         VALUES ((SELECT id FROM projects WHERE name = 'alpha'), 'T-2', 'PLAN-1', 'plan', '{\"ord\":1}', 't');",
+    );
     run(&w, "alpha", &["add", "downstream", "--depends", "T-2"]); // T-3
 
     let (code, mut v) = run(&w, "alpha", &["show", "T-2", "--raw"]);

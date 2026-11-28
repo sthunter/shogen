@@ -60,7 +60,7 @@ CREATE TABLE items (
   spec                TEXT NOT NULL DEFAULT '',
   criteria            TEXT NOT NULL DEFAULT '',
   state               TEXT NOT NULL,         -- open|in_progress|done|cancelled (accepted is derived)
-  triage              TEXT NOT NULL,         -- ready|backlog|shaping (untriaged returns with WP-12)
+  triage              TEXT NOT NULL,         -- ready|backlog (untriaged returns with T-12)
   checks              TEXT NOT NULL DEFAULT '[]',    -- JSON array of check names (resolved at creation)
   risk                TEXT,                  -- high; NULL = normal
   risk_reason         TEXT,                  -- required when risk is set (validator)
