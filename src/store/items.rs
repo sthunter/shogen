@@ -119,7 +119,7 @@ pub fn find_item(conn: &Connection, project_id: i64, id: &ItemId) -> Result<Opti
     raw.map(RawItem::into_item).transpose()
 }
 
-/// Every item in the project, sorted by ID (`WP-2` before `WP-10`).
+/// Every item in the project, sorted by ID (`T-2` before `T-10`).
 pub fn all_items(conn: &Connection, project_id: i64) -> Result<Vec<Item>, Error> {
     let mut stmt = conn.prepare(&format!(
         "SELECT {ITEM_COLS} FROM items WHERE project_id = ?1"
@@ -297,17 +297,17 @@ mod tests {
         let conn = store.conn();
         let (a, b) = (pids[0], pids[1]);
         let got: Vec<String> = [
-            (a, Prefix::Wp),
-            (a, Prefix::Wp),
             (a, Prefix::T),
-            (b, Prefix::Wp),
-            (a, Prefix::Wp),
+            (a, Prefix::T),
+            (a, Prefix::Op),
+            (b, Prefix::T),
+            (a, Prefix::T),
             (a, Prefix::Plan),
         ]
         .iter()
         .map(|(p, prefix)| allocate_id(conn, *p, *prefix).unwrap().to_string())
         .collect();
-        assert_eq!(got, ["WP-1", "WP-2", "T-1", "WP-1", "WP-3", "PLAN-1"]);
+        assert_eq!(got, ["T-1", "T-2", "OP-1", "T-1", "T-3", "PLAN-1"]);
     }
 
     #[test]
@@ -315,17 +315,17 @@ mod tests {
         let (_dir, store, pids) = store_with_projects(&["a"]);
         let conn = store.conn();
         let now = time::now();
-        let new = NewItem::new(ItemKind::WorkPackage, "imported");
+        let new = NewItem::new(ItemKind::Task, "imported");
 
-        insert_item(conn, pids[0], &id("WP-40"), &new, &now).unwrap();
-        assert_eq!(allocate_id(conn, pids[0], Prefix::Wp).unwrap(), id("WP-41"));
+        insert_item(conn, pids[0], &id("T-40"), &new, &now).unwrap();
+        assert_eq!(allocate_id(conn, pids[0], Prefix::T).unwrap(), id("T-41"));
 
         // A smaller literal ID never lowers the counter.
-        insert_item(conn, pids[0], &id("WP-5"), &new, &now).unwrap();
-        assert_eq!(allocate_id(conn, pids[0], Prefix::Wp).unwrap(), id("WP-42"));
+        insert_item(conn, pids[0], &id("T-5"), &new, &now).unwrap();
+        assert_eq!(allocate_id(conn, pids[0], Prefix::T).unwrap(), id("T-42"));
 
         // Other prefixes are untouched.
-        assert_eq!(allocate_id(conn, pids[0], Prefix::T).unwrap(), id("T-1"));
+        assert_eq!(allocate_id(conn, pids[0], Prefix::Op).unwrap(), id("OP-1"));
     }
 
     #[test]
@@ -333,20 +333,20 @@ mod tests {
         let (_dir, store, pids) = store_with_projects(&["a"]);
         let conn = store.conn();
         let now = time::now();
-        let new = NewItem::new(ItemKind::WorkPackage, "huge");
+        let new = NewItem::new(ItemKind::Task, "huge");
 
-        let err = insert_item(conn, pids[0], &id("WP-4294967295"), &new, &now).unwrap_err();
+        let err = insert_item(conn, pids[0], &id("T-4294967295"), &new, &now).unwrap_err();
         assert_eq!(err.code(), "invalid_value");
 
-        // Counter is unchanged: the next allocation is still WP-1.
-        assert_eq!(allocate_id(conn, pids[0], Prefix::Wp).unwrap(), id("WP-1"));
+        // Counter is unchanged: the next allocation is still T-1.
+        assert_eq!(allocate_id(conn, pids[0], Prefix::T).unwrap(), id("T-1"));
     }
 
     #[test]
     fn insert_then_find_round_trips_every_field() {
         let (_dir, store, pids) = store_with_projects(&["a"]);
         let conn = store.conn();
-        let mut new = NewItem::new(ItemKind::WorkPackage, "Title");
+        let mut new = NewItem::new(ItemKind::Task, "Title");
         new.spec = "spec text".into();
         new.criteria = "- one".into();
         new.track = Some("core".into());
@@ -355,8 +355,8 @@ mod tests {
         new.model_class = Some(ModelClass::Advanced);
 
         let inserted =
-            insert_item(conn, pids[0], &id("WP-1"), &new, "2026-11-24T00:00:00.000Z").unwrap();
-        let found = find_item(conn, pids[0], &id("WP-1")).unwrap().unwrap();
+            insert_item(conn, pids[0], &id("T-1"), &new, "2026-11-24T00:00:00.000Z").unwrap();
+        let found = find_item(conn, pids[0], &id("T-1")).unwrap().unwrap();
         assert_eq!(inserted.title, found.title);
         assert_eq!(found.state, State::Open);
         assert_eq!(found.triage, Triage::Backlog);
@@ -366,6 +366,6 @@ mod tests {
         assert_eq!(found.model_class, Some(ModelClass::Advanced));
         assert_eq!(found.created_at, "2026-11-24T00:00:00.000Z");
         // Other projects don't see it.
-        assert!(find_item(conn, pids[0] + 1, &id("WP-1")).unwrap().is_none());
+        assert!(find_item(conn, pids[0] + 1, &id("T-1")).unwrap().is_none());
     }
 }

@@ -1,4 +1,4 @@
-//! What `shogen` with no arguments prints. Placeholder text; WP-7 finalizes it.
+//! What `shogen` with no arguments prints. Placeholder text; T-7 finalizes it.
 
 use serde::Serialize;
 use shogen::output::Render;

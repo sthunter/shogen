@@ -31,8 +31,8 @@ pub struct ActorArg {
 pub struct AddArgs {
     /// The item's title.
     pub title: String,
-    /// What to create: a todo (T-n), a work package (WP-n) or an operator task (T-n, operator only).
-    #[arg(long, default_value = "todo", value_parser = PossibleValuesParser::new(["todo", "wp", "operator"]))]
+    /// What to create: a task (T-n) or an operator item (OP-n, operator only).
+    #[arg(long, default_value = "task", value_parser = names::<ItemKind>())]
     pub kind: String,
     /// One line describing the item, at most 120 characters.
     #[arg(long, value_name = "TEXT")]
@@ -46,9 +46,6 @@ pub struct AddArgs {
     /// Items this one depends on, by ID (it waits until each is accepted). Comma-separated or repeated.
     #[arg(long, value_delimiter = ',', value_name = "REF")]
     pub depends: Vec<String>,
-    /// The plan this item belongs to.
-    #[arg(long, value_name = "PLAN-n")]
-    pub plan: Option<String>,
     #[arg(long)]
     pub track: Option<String>,
     /// The recommended implementer class.
@@ -152,13 +149,8 @@ fn parse_opt<T: Named>(value: &Option<String>) -> Result<Option<T>, Error> {
 
 pub fn add(store: &mut Store, ctx: &Ctx<'_>, args: &AddArgs) -> Result<String, Error> {
     let project = ctx.resolve(store)?.project;
-    let kind = match args.kind.as_str() {
-        "wp" => ItemKind::WorkPackage,
-        "operator" => ItemKind::Operator,
-        _ => ItemKind::Todo,
-    };
+    let kind = ItemKind::parse(&args.kind)?;
     let depends = parse_all(&args.depends, ItemId::parse_item)?;
-    let plan = args.plan.as_deref().map(ItemId::parse_plan).transpose()?;
     let model = parse_opt::<ModelClass>(&args.model)?;
 
     let mut stdin = Stdin::default();
@@ -179,7 +171,6 @@ pub fn add(store: &mut Store, ctx: &Ctx<'_>, args: &AddArgs) -> Result<String, E
             spec,
             criteria,
             depends,
-            plan,
             track: args.track.clone(),
             model,
         },
@@ -189,7 +180,6 @@ pub fn add(store: &mut Store, ctx: &Ctx<'_>, args: &AddArgs) -> Result<String, E
         &AddResult {
             item: added.item,
             depends: added.depends,
-            plan: added.plan.map(|(id, ord)| PlanLink { id, ord }),
         },
         ctx.json,
     )
@@ -262,13 +252,6 @@ pub struct AddResult {
     pub item: Item,
     /// The dependency edges written.
     pub depends: Vec<ItemId>,
-    pub plan: Option<PlanLink>,
-}
-
-#[derive(Debug, Serialize)]
-pub struct PlanLink {
-    pub id: ItemId,
-    pub ord: i64,
 }
 
 impl Render for AddResult {
@@ -284,9 +267,6 @@ impl Render for AddResult {
         )];
         for dep in &self.depends {
             lines.push(format!("  depends on {dep}"));
-        }
-        if let Some(plan) = &self.plan {
-            lines.push(format!("  in plan {} (position {})", plan.id, plan.ord));
         }
         lines.join("\n")
     }

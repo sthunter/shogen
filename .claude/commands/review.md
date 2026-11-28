@@ -7,7 +7,7 @@ allowed-tools: Read, Grep, Glob, Write, Bash(git branch:*), Bash(git log:*), Bas
 
 Arguments: `$ARGUMENTS`. Launch a review; don't do it yourself, and don't switch branches. The only file you may write is the prompt file in step 3, under `$TMPDIR/shogen-reviews/`; never edit anything in the repo.
 
-1. **Find the package.** Use the ID in `$ARGUMENTS` if given; otherwise the `wp/<ID>-<slug>` branch from `git branch --show-current`; otherwise the ID on the first line of `HANDOFF.md`. Find its branch (`git branch --list 'wp/<ID>-*'`). If it's already merged, use the range `<merge>^1..<merge>` from `git log main --merges --grep "Merge <ID>:"`. Otherwise use `main...<branch>`. Stop and say so if nothing matches.
+1. **Find the task.** Use the ID in `$ARGUMENTS` if given; otherwise the `task/<ID>-<slug>` (or legacy `wp/<ID>-<slug>`) branch from `git branch --show-current`; otherwise the ID on the first line of `HANDOFF.md`. Find its branch (`git branch --list 'task/<ID>-*' 'wp/<ID>-*'`). If it's already merged, use the range `<merge>^1..<merge>` from `git log main --merges --grep "Merge <ID>:"`. Otherwise use `main...<branch>`. Stop and say so if nothing matches.
 2. **Read the spec.** Pull the package's spec and acceptance criteria from `docs/IMPLEMENTATION_PLAN.md` and `HANDOFF.md`, and put them into the review prompt.
 3. **Launch.** If `review-<ID>` already exists (`tmux has-session -t review-<ID>`), stop and tell the operator to run `tmux kill-session -t review-<ID>` first. Create `$TMPDIR/shogen-reviews/`, write the prompt (below) to `<ID>.prompt.txt` there, and start:
 

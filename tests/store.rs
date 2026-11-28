@@ -1,4 +1,4 @@
-//! Library-level store tests. No WP-1 command opens the store, so these call
+//! Library-level store tests. No T-1 command opens the store, so these call
 //! `Store::open` directly with a temp home.
 
 use std::path::Path;

@@ -254,7 +254,7 @@ mod tests {
         ItemId::parse(s).unwrap()
     }
 
-    /// Two projects. Project 1 has WP-1..WP-3; project 2 has WP-1 and WP-9.
+    /// Two projects. Project 1 has T-1..T-3; project 2 has T-1 and T-9.
     fn setup() -> (TempDir, Store, i64, i64) {
         let dir = TempDir::new().unwrap();
         let mut store = Store::open(dir.path()).unwrap();
@@ -266,11 +266,11 @@ mod tests {
             .unwrap()
             .value
             .id;
-        let new = NewItem::new(ItemKind::WorkPackage, "x");
-        for n in ["WP-1", "WP-2", "WP-3"] {
+        let new = NewItem::new(ItemKind::Task, "x");
+        for n in ["T-1", "T-2", "T-3"] {
             items::insert_item(store.conn(), a, &id(n), &new, NOW).unwrap();
         }
-        for n in ["WP-1", "WP-9"] {
+        for n in ["T-1", "T-9"] {
             items::insert_item(store.conn(), b, &id(n), &new, NOW).unwrap();
         }
         (dir, store, a, b)
@@ -293,12 +293,12 @@ mod tests {
         let (_dir, store, a, _b) = setup();
         let conn = store.conn();
         // Doesn't exist anywhere.
-        let err = depends(conn, a, "WP-1", "WP-99").unwrap_err();
+        let err = depends(conn, a, "T-1", "T-99").unwrap_err();
         assert_eq!(err.code(), "unknown_target");
-        // WP-9 exists, but only in project b.
-        let err = depends(conn, a, "WP-1", "WP-9").unwrap_err();
+        // T-9 exists, but only in project b.
+        let err = depends(conn, a, "T-1", "T-9").unwrap_err();
         assert_eq!(err.code(), "unknown_target");
-        let err = depends(conn, a, "WP-9", "WP-1").unwrap_err();
+        let err = depends(conn, a, "T-9", "T-1").unwrap_err();
         assert_eq!(err.code(), "unknown_target");
     }
 
@@ -307,14 +307,14 @@ mod tests {
         let (_dir, store, a, _b) = setup();
         let conn = store.conn();
         assert_eq!(
-            depends(conn, a, "WP-1", "WP-1").unwrap_err().code(),
+            depends(conn, a, "T-1", "T-1").unwrap_err().code(),
             "self_edge"
         );
         // depends must go item -> item.
         let err = add_edge(
             conn,
             a,
-            &id("WP-1"),
+            &id("T-1"),
             &id("PLAN-1"),
             EdgeType::Depends,
             &json!({}),
@@ -326,8 +326,8 @@ mod tests {
         let err = add_edge(
             conn,
             a,
-            &id("WP-1"),
-            &id("WP-2"),
+            &id("T-1"),
+            &id("T-2"),
             EdgeType::Plan,
             &json!({}),
             NOW,
@@ -340,31 +340,25 @@ mod tests {
     fn cycle_error_carries_the_full_path() {
         let (_dir, store, a, _b) = setup();
         let conn = store.conn();
-        assert!(depends(conn, a, "WP-1", "WP-2").unwrap());
-        assert!(depends(conn, a, "WP-2", "WP-3").unwrap());
-        let err = depends(conn, a, "WP-3", "WP-1").unwrap_err();
+        assert!(depends(conn, a, "T-1", "T-2").unwrap());
+        assert!(depends(conn, a, "T-2", "T-3").unwrap());
+        let err = depends(conn, a, "T-3", "T-1").unwrap_err();
         assert_eq!(err.code(), "cycle");
-        assert_eq!(
-            err.to_string(),
-            "dependency cycle: WP-3 → WP-1 → WP-2 → WP-3"
-        );
-        assert_eq!(
-            err.details()["path"],
-            json!(["WP-3", "WP-1", "WP-2", "WP-3"])
-        );
+        assert_eq!(err.to_string(), "dependency cycle: T-3 → T-1 → T-2 → T-3");
+        assert_eq!(err.details()["path"], json!(["T-3", "T-1", "T-2", "T-3"]));
     }
 
     #[test]
     fn same_edge_twice_is_a_no_op_and_changed_attrs_conflict() {
         let (_dir, store, a, _b) = setup();
         let conn = store.conn();
-        assert!(depends(conn, a, "WP-1", "WP-2").unwrap());
-        assert!(!depends(conn, a, "WP-1", "WP-2").unwrap());
+        assert!(depends(conn, a, "T-1", "T-2").unwrap());
+        assert!(!depends(conn, a, "T-1", "T-2").unwrap());
         let err = add_edge(
             conn,
             a,
-            &id("WP-1"),
-            &id("WP-2"),
+            &id("T-1"),
+            &id("T-2"),
             EdgeType::Depends,
             &json!({"extra": 1}),
             NOW,
@@ -388,7 +382,7 @@ mod tests {
         let first = add_edge(
             conn,
             a,
-            &id("WP-1"),
+            &id("T-1"),
             &id("PLAN-1"),
             EdgeType::Plan,
             &json!({"ord": 1}),
@@ -398,7 +392,7 @@ mod tests {
         let err = add_edge(
             conn,
             a,
-            &id("WP-1"),
+            &id("T-1"),
             &id("PLAN-2"),
             EdgeType::Plan,
             &json!({"ord": 1}),
@@ -408,7 +402,7 @@ mod tests {
         assert_eq!(err.code(), "edge_exists");
         assert_eq!(next_plan_ord(conn, a, &id("PLAN-1")).unwrap(), 2);
 
-        assert!(remove_edge(conn, a, &id("WP-1"), &id("PLAN-1"), EdgeType::Plan).unwrap());
-        assert!(!remove_edge(conn, a, &id("WP-1"), &id("PLAN-1"), EdgeType::Plan).unwrap());
+        assert!(remove_edge(conn, a, &id("T-1"), &id("PLAN-1"), EdgeType::Plan).unwrap());
+        assert!(!remove_edge(conn, a, &id("T-1"), &id("PLAN-1"), EdgeType::Plan).unwrap());
     }
 }

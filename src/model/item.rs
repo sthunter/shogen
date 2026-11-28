@@ -41,27 +41,24 @@ pub trait Named: Copy + PartialEq + 'static {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ItemKind {
-    WorkPackage,
-    Todo,
+    /// Agent-executable work, standalone or inside a plan.
+    Task,
     /// A task only the operator does, such as the cutover.
     Operator,
 }
 
 impl Named for ItemKind {
     const WHAT: &'static str = "kind";
-    const TABLE: &'static [(&'static str, ItemKind)] = &[
-        ("work_package", ItemKind::WorkPackage),
-        ("todo", ItemKind::Todo),
-        ("operator", ItemKind::Operator),
-    ];
+    const TABLE: &'static [(&'static str, ItemKind)] =
+        &[("task", ItemKind::Task), ("operator", ItemKind::Operator)];
 }
 
 impl ItemKind {
-    /// Work packages are `WP-n`; todos and operator items are `T-n`.
+    /// Tasks are `T-n`; operator items are `OP-n`.
     pub fn prefix(self) -> Prefix {
         match self {
-            ItemKind::WorkPackage => Prefix::Wp,
-            ItemKind::Todo | ItemKind::Operator => Prefix::T,
+            ItemKind::Task => Prefix::T,
+            ItemKind::Operator => Prefix::Op,
         }
     }
 }
@@ -90,16 +87,12 @@ impl Named for State {
 pub enum Triage {
     Ready,
     Backlog,
-    Shaping,
 }
 
 impl Named for Triage {
     const WHAT: &'static str = "triage";
-    const TABLE: &'static [(&'static str, Triage)] = &[
-        ("ready", Triage::Ready),
-        ("backlog", Triage::Backlog),
-        ("shaping", Triage::Shaping),
-    ];
+    const TABLE: &'static [(&'static str, Triage)] =
+        &[("ready", Triage::Ready), ("backlog", Triage::Backlog)];
 }
 
 /// How much checking an item gets beyond the normal amount. Set only by plan import.
@@ -226,8 +219,12 @@ mod tests {
 
     #[test]
     fn removed_names_are_gone() {
+        assert!(ItemKind::parse("work_package").is_err());
+        assert!(ItemKind::parse("wp").is_err());
+        assert!(ItemKind::parse("todo").is_err());
         assert!(State::parse("accepted").is_err());
         assert!(State::parse("superseded").is_err());
+        assert!(Triage::parse("shaping").is_err());
         assert!(Triage::parse("untriaged").is_err());
     }
 
@@ -247,7 +244,7 @@ mod tests {
 
     #[test]
     fn new_items_are_backlog_with_no_checks() {
-        for kind in [ItemKind::WorkPackage, ItemKind::Todo, ItemKind::Operator] {
+        for kind in [ItemKind::Task, ItemKind::Operator] {
             let item = NewItem::new(kind, "x");
             assert_eq!(item.triage, Triage::Backlog);
             assert!(item.checks.is_empty());
@@ -255,9 +252,8 @@ mod tests {
     }
 
     #[test]
-    fn operator_items_use_the_t_prefix() {
-        assert_eq!(ItemKind::Operator.prefix(), Prefix::T);
-        assert_eq!(ItemKind::Todo.prefix(), Prefix::T);
-        assert_eq!(ItemKind::WorkPackage.prefix(), Prefix::Wp);
+    fn kinds_map_to_distinct_prefixes() {
+        assert_eq!(ItemKind::Task.prefix(), Prefix::T);
+        assert_eq!(ItemKind::Operator.prefix(), Prefix::Op);
     }
 }

@@ -45,7 +45,7 @@ impl NodeKind {
     pub fn of(id: &ItemId) -> NodeKind {
         match id.prefix {
             Prefix::Plan => NodeKind::Plan,
-            Prefix::Wp | Prefix::T => NodeKind::Item,
+            Prefix::T | Prefix::Op => NodeKind::Item,
         }
     }
 }
@@ -129,14 +129,14 @@ mod tests {
             want: Option<&'static [&'static str]>,
         }
         let cases = [
-            Case { name: "empty graph", existing: &[], add: ("WP-1", "WP-2"), want: None },
-            Case { name: "two-cycle", existing: &[("WP-2", "WP-1")], add: ("WP-1", "WP-2"), want: Some(&["WP-1", "WP-2", "WP-1"]) },
-            Case { name: "three-cycle", existing: &[("WP-2", "WP-3"), ("WP-3", "WP-1")], add: ("WP-1", "WP-2"), want: Some(&["WP-1", "WP-2", "WP-3", "WP-1"]) },
-            Case { name: "diamond is fine", existing: &[("WP-2", "WP-1"), ("WP-3", "WP-1"), ("WP-4", "WP-2")], add: ("WP-4", "WP-3"), want: None },
-            Case { name: "long chain closes", existing: &[("WP-2", "WP-3"), ("WP-3", "WP-4"), ("WP-4", "WP-5"), ("WP-5", "WP-1")], add: ("WP-1", "WP-2"), want: Some(&["WP-1", "WP-2", "WP-3", "WP-4", "WP-5", "WP-1"]) },
-            Case { name: "unrelated cycle elsewhere is not ours", existing: &[("WP-8", "WP-9"), ("WP-9", "WP-8")], add: ("WP-1", "WP-2"), want: None },
-            Case { name: "dead ends are skipped", existing: &[("WP-2", "WP-7"), ("WP-2", "WP-3"), ("WP-3", "WP-1")], add: ("WP-1", "WP-2"), want: Some(&["WP-1", "WP-2", "WP-3", "WP-1"]) },
-            Case { name: "self edge reports itself", existing: &[], add: ("WP-1", "WP-1"), want: Some(&["WP-1", "WP-1"]) },
+            Case { name: "empty graph", existing: &[], add: ("T-1", "T-2"), want: None },
+            Case { name: "two-cycle", existing: &[("T-2", "T-1")], add: ("T-1", "T-2"), want: Some(&["T-1", "T-2", "T-1"]) },
+            Case { name: "three-cycle", existing: &[("T-2", "T-3"), ("T-3", "T-1")], add: ("T-1", "T-2"), want: Some(&["T-1", "T-2", "T-3", "T-1"]) },
+            Case { name: "diamond is fine", existing: &[("T-2", "T-1"), ("T-3", "T-1"), ("T-4", "T-2")], add: ("T-4", "T-3"), want: None },
+            Case { name: "long chain closes", existing: &[("T-2", "T-3"), ("T-3", "T-4"), ("T-4", "T-5"), ("T-5", "T-1")], add: ("T-1", "T-2"), want: Some(&["T-1", "T-2", "T-3", "T-4", "T-5", "T-1"]) },
+            Case { name: "unrelated cycle elsewhere is not ours", existing: &[("T-8", "T-9"), ("T-9", "T-8")], add: ("T-1", "T-2"), want: None },
+            Case { name: "dead ends are skipped", existing: &[("T-2", "T-7"), ("T-2", "T-3"), ("T-3", "T-1")], add: ("T-1", "T-2"), want: Some(&["T-1", "T-2", "T-3", "T-1"]) },
+            Case { name: "self edge reports itself", existing: &[], add: ("T-1", "T-1"), want: Some(&["T-1", "T-1"]) },
         ];
         for case in cases {
             let existing = edges(case.existing);

@@ -7,18 +7,18 @@ Local-first planning and plan-execution assistant for one operator running AI co
 
 ## How work is tracked
 
-<!-- BOOTSTRAP: delete this section at cutover (T-1) -->
+<!-- BOOTSTRAP: delete this section at cutover (OP-1) -->
 ### Bootstrap mode (until cutover)
 
 Shogen can't track itself yet. The plan is `docs/IMPLEMENTATION_PLAN.md`.
 
-- You will be given one package (WP-n). Read its spec and criteria, the plan's Goal/Constraints/Non-goals, and the specs of its `depends` packages. Don't read ahead into unrelated packages.
-- Work on a branch named `wp/<id>-<short-slug>`, e.g. `wp/WP-3-items-edges`, cut from `main` (not from another WP branch).
+- You will be given one task (`T-n`). Read its spec and criteria, the plan's Goal/Constraints/Non-goals, and the specs of its `depends` tasks. Don't read ahead into unrelated tasks.
+- Work on a branch named `task/<id>-<short-slug>`, e.g. `task/T-4-derived-state`, cut from `main` (not from another task branch).
 - **Don't edit the plan file.** If the spec is wrong or incomplete, do the sensible thing, then record it under "Deviations from spec". If it's a real design question, stop and ask.
 - Finish with a handoff (template below) as your final message, and put the same text in the body of your last commit message.
-- End your final message with one extra line after the handoff: `Next: <id> (<model class>, <current model name>)`, e.g. `Next: WP-3 (standard, Claude Sonnet 5.5)`. It's the next package by the `/next` rule (lowest-numbered not yet landed, counting this one as landed, with its `depends` satisfied), with its `model` class mapped to a model via the plan's "Reference: model classes". For T-1, write `Next: T-1 (operator task, no model)`. This line is shown to the operator only: don't put it in `HANDOFF.md` or the commit message.
-- Also write that handoff to `HANDOFF.md` at the repo root, **overwriting** whatever is there (never append). Start it with a line naming the package, branch and your model ID, e.g. `# WP-2 handoff (branch wp/WP-2-projects, model claude-sonnet-5-5)`. If you stop partway (context running out, blocked), still write it, saying so in "Not done". `HANDOFF.md` is git-ignored: don't commit it. It's how the operator passes your handoff to the next session, and the one Markdown file allowed in the repo before cutover.
-- At the start of a session, read `HANDOFF.md` if it exists: it's the previous package's handoff.
+- End your final message with one extra line after the handoff: `Next: <id> (<model class>, <current model name>)`, e.g. `Next: T-5 (advanced, Claude Opus 5.5)`. It's the next task by the `/next` rule (lowest-numbered not yet landed, counting this one as landed, with its `depends` satisfied), with its `model` class mapped to a model via the plan's "Reference: model classes". For OP-1, write `Next: OP-1 (operator task, no model)`. This line is shown to the operator only: don't put it in `HANDOFF.md` or the commit message.
+- Also write that handoff to `HANDOFF.md` at the repo root, **overwriting** whatever is there (never append). Start it with a line naming the task, branch and your model ID, e.g. `# T-4 handoff (branch task/T-4-derived-state, model claude-opus-5-5)`. If you stop partway (context running out, blocked), still write it, saying so in "Not done". `HANDOFF.md` is git-ignored: don't commit it. It's how the operator passes your handoff to the next session, and the one Markdown file allowed in the repo before cutover.
+- At the start of a session, read `HANDOFF.md` if it exists: it's the previous task's handoff.
 <!-- /BOOTSTRAP -->
 
 ### Shogen workflow (after cutover)
@@ -30,7 +30,7 @@ The installed `shogen` on PATH is the tracker and the source of truth for this w
 3. Record findings as you go: `shogen note <id> --kind finding "..."`. Capture unrelated ideas with `shogen add "..."` instead of acting on them.
 4. Commit, then `shogen done <id> --handoff -` with the handoff on stdin. If you're stopping partway (context running out, blocked), use `shogen release <id> --handoff -`.
 - **Never** create plan, notes, todo or eval Markdown files in the repo. That's what Shogen replaces.
-- **Never** run operator verbs (`accept`, `close`, `hold`, `waive`, `cancel`, `triage`, `plan import --apply`, `plan activate`) unless the operator asks you to.
+- **Never** run operator verbs (`approve`, `close`, `reopen`, `waive`, `cancel`, `triage`, `plan import --apply`, `plan activate`) unless the operator asks you to.
 
 ### Handoff template
 
@@ -111,7 +111,7 @@ Rules:
 - Rust edition 2024. `thiserror` in the library, `anyhow` only in `main.rs`.
 - **Agreed dependencies:** clap (derive), rusqlite (bundled), serde, serde_json, a maintained serde YAML fork, pulldown-cmark, thiserror, anyhow, jiff, dirs, toml, sha2. Dev: assert_cmd, predicates, tempfile, insta. **Ask before adding anything else.**
 - **Times:** stored as RFC 3339 UTC text with milliseconds; rendered relative ("3h ago") in text output and absolute in JSON.
-- **IDs:** project-scoped, `WP-<n>`, `T-<n>`, `PLAN-<n>`. A dependency ref is a bare item ID (`WP-3`): every dependency waits for its upstream to be accepted, and any `@` suffix is a `bad_ref`. The same in CLI flags, plan files and JSON.
+- **IDs:** project-scoped, `T-<n>` (tasks), `OP-<n>` (operator items), `PLAN-<n>` (plans). A dependency ref is a bare item ID (`T-3`, `OP-1`): every dependency waits for its upstream to be accepted, and any `@` suffix is a `bad_ref`. The same in CLI flags, plan files and JSON.
 - **Tests:** unit tests next to the code for `model/` and `derive/` (table-driven); integration tests in `tests/` drive the real binary against a temp home; real temp git repos for anything touching `project/`.
-- **Commits:** small and focused; start the subject line with the package ID (`WP-3: add cycle check for depends edges`).
+- **Commits:** small and focused; start the subject line with the task ID (`T-4: add check registry and readiness`).
 - **Git:** commit on your own branch only. Don't push, merge, rebase or touch `main`; the operator does that.

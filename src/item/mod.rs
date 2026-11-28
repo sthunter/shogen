@@ -22,18 +22,15 @@ pub struct AddRequest {
     pub spec: String,
     pub criteria: String,
     pub depends: Vec<ItemId>,
-    pub plan: Option<ItemId>,
     pub track: Option<String>,
     pub model: Option<ModelClass>,
 }
 
-/// What `add` wrote: the item, plus the edges that were created.
+/// What `add` wrote: the item, plus the dependency edges that were created.
 #[derive(Debug)]
 pub struct Added {
     pub item: Item,
     pub depends: Vec<ItemId>,
-    /// The plan and the `ord` the item got in it.
-    pub plan: Option<(ItemId, i64)>,
 }
 
 /// The operator is the only actor that may create operator items: they hold up
@@ -42,7 +39,7 @@ pub const OPERATOR: &str = "operator";
 
 /// The checks a new item starts with, resolved now and stored as is, so a
 /// later package that adds a check kind never changes existing items.
-/// Empty until WP-11 adds the project's default checks.
+/// Empty until T-11 adds the project's default checks.
 fn default_checks(_project: &Project) -> Vec<String> {
     Vec::new()
 }
@@ -91,28 +88,7 @@ pub fn add(
             }
         }
 
-        let mut plan = None;
-        if let Some(plan_id) = &req.plan {
-            let ord = edges::next_plan_ord(tx, project.id, plan_id)?;
-            let attrs = json!({ "ord": ord });
-            if edges::add_edge(tx, project.id, &id, plan_id, EdgeType::Plan, &attrs, &now)? {
-                events::insert(
-                    tx,
-                    project.id,
-                    Some(&id.to_string()),
-                    "edge_added",
-                    actor,
-                    &json!({ "type": "plan", "to": plan_id, "attrs": attrs }),
-                    &now,
-                )?;
-                plan = Some((plan_id.clone(), ord));
-            }
-        }
-        Ok(Added {
-            item,
-            depends,
-            plan,
-        })
+        Ok(Added { item, depends })
     })
 }
 
@@ -425,7 +401,7 @@ mod tests {
     fn item(id: &str, f: impl FnOnce(&mut Item)) -> Item {
         let mut it = Item {
             id: ItemId::parse(id).unwrap(),
-            kind: ItemKind::Todo,
+            kind: ItemKind::Task,
             title: id.to_string(),
             summary: None,
             spec: String::new(),
