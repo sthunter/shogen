@@ -3,6 +3,8 @@
 //! Every verb runs its checks, updates and event writes inside one
 //! `BEGIN IMMEDIATE` transaction (`Store::write`), and takes an explicit
 //! `now: Timestamp` so the library never reads the wall clock or env vars.
+//! Role, state and requirement checks all go through [`transitions::validate`],
+//! driven by the data table in `model::transitions`.
 
 use jiff::Timestamp;
 use rusqlite::Connection;
@@ -12,11 +14,9 @@ use serde_json::json;
 use crate::derive::checks::Registry;
 use crate::derive::evaluate;
 use crate::error::Error;
-use crate::item::OPERATOR;
-use crate::model::note::handoff_warnings;
-use crate::model::transitions::{self, Verb};
+use crate::model::transitions::{self, Requirement, TransitionCtx, Verb};
 use crate::model::{
-    HandoffSubkind, Item, ItemId, ItemKind, Named, Note, NoteKind, Project, State, Triage, time,
+    HandoffSubkind, Item, ItemId, Named, Note, NoteKind, Project, State, Triage, time,
 };
 use crate::store::{Store, events, items, notes, snapshot};
 
@@ -32,14 +32,11 @@ pub struct Claimed {
 
 /// Claim an open, ready item inside one `BEGIN IMMEDIATE` transaction.
 ///
-/// Check order is load-bearing:
+/// Check order is enforced by [`transitions::validate`] before readiness:
 /// 1. item exists (`item_not_found`);
-/// 2. operator items require the `operator` actor (`operator_only`);
-/// 3. if `in_progress`, fail with `already_claimed` (naming owner and claim
-///    time) — checked BEFORE readiness so the loser of a claim race gets
-///    `already_claimed` rather than `not_ready`;
-/// 4. any other non-`open` state fails with `invalid_transition`;
-/// 5. readiness is evaluated against the transaction's snapshot (`not_ready`).
+/// 2. role (`operator_only` for operator items);
+/// 3. state (`already_claimed` if `in_progress`, else `invalid_transition`);
+/// 4. readiness evaluated against the transaction's snapshot (`not_ready`).
 pub fn claim(
     store: &mut Store,
     project: &Project,
@@ -51,16 +48,17 @@ pub fn claim(
     let now_str = time::format(now);
     store.write(|tx| {
         let item = find_item_or_err(tx, project.id, id)?;
-        require_operator_for_operator_item(&item, "claim", actor)?;
-
-        if item.state == State::InProgress {
-            return Err(Error::AlreadyClaimed {
-                id: id.to_string(),
-                owner: item.owner,
-                claimed_at: item.claimed_at,
-            });
-        }
-        transitions::check(Verb::Claim, item.state, id)?;
+        let validated = transitions::validate(
+            Verb::Claim,
+            &TransitionCtx {
+                item: &item,
+                actor,
+                active_plan: None,
+                handoff: None,
+                reason: None,
+            },
+        )?;
+        let next_state = validated.transition.to.unwrap_or(item.state);
 
         let snap = snapshot::load_snapshot_in_tx(tx, project)?;
         let eval = evaluate(&snap, registry, now);
@@ -98,7 +96,7 @@ pub fn claim(
 
         Ok(Claimed {
             id: id.clone(),
-            state: State::InProgress,
+            state: next_state,
             owner: actor.to_string(),
             claimed_at: now_str,
         })
@@ -128,17 +126,24 @@ pub fn release(
     let now_str = time::format(now);
     store.write(|tx| {
         let item = find_item_or_err(tx, project.id, id)?;
-        require_operator_for_operator_item(&item, "release", actor)?;
-        transitions::check(Verb::Release, item.state, id)?;
-
-        let (body, warnings) = prepare_handoff(&item, Verb::Release, handoff, actor)?;
+        let validated = transitions::validate(
+            Verb::Release,
+            &TransitionCtx {
+                item: &item,
+                actor,
+                active_plan: None,
+                handoff,
+                reason: None,
+            },
+        )?;
+        let next_state = validated.transition.to.unwrap_or(item.state);
 
         if !items::release_item(tx, project.id, id, &now_str)? {
             return Err(Error::StoreCorrupt {
                 message: format!("release {id} updated no row"),
             });
         }
-        let note_id = match body {
+        let note_id = match validated.handoff {
             Some(text) => Some(
                 notes::insert_note(
                     tx,
@@ -170,9 +175,9 @@ pub fn release(
 
         Ok(Released {
             id: id.clone(),
-            state: State::Open,
+            state: next_state,
             note_id,
-            warnings,
+            warnings: validated.warnings,
         })
     })
 }
@@ -203,17 +208,24 @@ pub fn done(
     let now_str = time::format(now);
     store.write(|tx| {
         let item = find_item_or_err(tx, project.id, id)?;
-        require_operator_for_operator_item(&item, "complete", actor)?;
-        transitions::check(Verb::Done, item.state, id)?;
-
-        let (body, warnings) = prepare_handoff(&item, Verb::Done, handoff, actor)?;
+        let validated = transitions::validate(
+            Verb::Done,
+            &TransitionCtx {
+                item: &item,
+                actor,
+                active_plan: None,
+                handoff,
+                reason: None,
+            },
+        )?;
+        let next_state = validated.transition.to.unwrap_or(item.state);
 
         if !items::complete_item(tx, project.id, id, &now_str)? {
             return Err(Error::StoreCorrupt {
                 message: format!("done {id} updated no row"),
             });
         }
-        let note_id = match body {
+        let note_id = match validated.handoff {
             Some(text) => Some(
                 notes::insert_note(
                     tx,
@@ -250,10 +262,10 @@ pub fn done(
 
         Ok(Completed {
             id: id.clone(),
-            state: State::Done,
+            state: next_state,
             accepted,
             note_id,
-            warnings,
+            warnings: validated.warnings,
         })
     })
 }
@@ -342,7 +354,16 @@ pub fn triage(
         let mut results = Vec::with_capacity(unique.len());
         for id in &unique {
             let item = find_item_or_err(tx, project.id, id)?;
-            transitions::check(Verb::Triage, item.state, id)?;
+            transitions::validate(
+                Verb::Triage,
+                &TransitionCtx {
+                    item: &item,
+                    actor,
+                    active_plan: None,
+                    handoff: None,
+                    reason: None,
+                },
+            )?;
             if item.triage == target {
                 results.push(TriagedItem {
                     id: id.clone(),
@@ -392,9 +413,7 @@ pub struct Cancelled {
 
 /// Cancel one or more items in one atomic transaction.
 ///
-/// `--reason` is optional for standalone open items (backlog or ready) and
-/// open items in draft plans, and required when an item is started
-/// (`in_progress` or `done`) or sits in an `active` plan.
+/// Requirement rules come from [`transitions::validate`] (`ReasonWhenActiveOrStarted`).
 pub fn cancel(
     store: &mut Store,
     project: &Project,
@@ -409,50 +428,39 @@ pub fn cancel(
             message: "pass at least one item ID".to_string(),
         });
     }
-    let reason = match reason {
-        Some(raw) => {
-            let trimmed = raw.trim();
-            if trimmed.is_empty() {
-                return Err(Error::InvalidValue {
-                    field: "reason".to_string(),
-                    message: "reason cannot be empty".to_string(),
-                });
-            }
-            Some(trimmed.to_string())
-        }
-        None => None,
-    };
 
+    let needs_active_plan =
+        transitions::row(Verb::Cancel).requires == Requirement::ReasonWhenActiveOrStarted;
     let now_str = time::format(now);
     store.write(|tx| {
         let mut results = Vec::with_capacity(unique.len());
+        let mut normalized_reason = None;
         for id in &unique {
             let item = find_item_or_err(tx, project.id, id)?;
-            transitions::check(Verb::Cancel, item.state, id)?;
-
-            if reason.is_none() {
-                if matches!(item.state, State::InProgress | State::Done) {
-                    return Err(Error::ReasonRequired {
-                        id: id.to_string(),
-                        verb: Verb::Cancel.as_str(),
-                        why: format!("item is {}", item.state.as_str()),
-                    });
-                }
-                if let Some(plan_id) = items::active_plan_of_item(tx, project.id, id)? {
-                    return Err(Error::ReasonRequired {
-                        id: id.to_string(),
-                        verb: Verb::Cancel.as_str(),
-                        why: format!("item is in active plan {plan_id}"),
-                    });
-                }
-            }
+            let active_plan = if needs_active_plan {
+                items::active_plan_of_item(tx, project.id, id)?
+            } else {
+                None
+            };
+            let validated = transitions::validate(
+                Verb::Cancel,
+                &TransitionCtx {
+                    item: &item,
+                    actor,
+                    active_plan: active_plan.as_ref(),
+                    handoff: None,
+                    reason,
+                },
+            )?;
+            let next_state = validated.transition.to.unwrap_or(item.state);
+            normalized_reason = validated.reason;
 
             if !items::cancel_item(tx, project.id, id, &now_str)? {
                 return Err(Error::StoreCorrupt {
                     message: format!("cancel {id} updated no row"),
                 });
             }
-            let payload = match &reason {
+            let payload = match &normalized_reason {
                 Some(r) => json!({ "from": item.state.as_str(), "reason": r }),
                 None => json!({ "from": item.state.as_str() }),
             };
@@ -467,12 +475,12 @@ pub fn cancel(
             )?;
             results.push(CancelledItem {
                 id: id.clone(),
-                state: State::Cancelled,
+                state: next_state,
             });
         }
         Ok(Cancelled {
             items: results,
-            reason,
+            reason: normalized_reason,
         })
     })
 }
@@ -482,53 +490,6 @@ pub fn cancel(
 fn find_item_or_err(conn: &Connection, project_id: i64, id: &ItemId) -> Result<Item, Error> {
     items::find_item(conn, project_id, id)?
         .ok_or_else(|| Error::ItemNotFound { id: id.to_string() })
-}
-
-fn require_operator_for_operator_item(
-    item: &Item,
-    verb_word: &str,
-    actor: &str,
-) -> Result<(), Error> {
-    if item.kind == ItemKind::Operator && actor != OPERATOR {
-        return Err(Error::OperatorOnly {
-            action: format!("{verb_word} {}", item.id),
-            actor: actor.to_string(),
-        });
-    }
-    Ok(())
-}
-
-/// Validate and normalize an optional handoff for `done` or `release`.
-///
-/// - When given, empty or whitespace-only text is always rejected (`empty_handoff`).
-/// - When omitted, non-`operator` actors on `task` items fail with `handoff_required`;
-///   `operator` actors and `operator` items may omit it.
-/// - Missing template headings produce warnings, never an error.
-fn prepare_handoff(
-    item: &Item,
-    verb: Verb,
-    handoff: Option<&str>,
-    actor: &str,
-) -> Result<(Option<String>, Vec<String>), Error> {
-    match handoff {
-        Some(raw) => {
-            let body = raw.trim_end();
-            if body.trim().is_empty() {
-                return Err(Error::EmptyHandoff);
-            }
-            let warnings = handoff_warnings(body);
-            Ok((Some(body.to_string()), warnings))
-        }
-        None => {
-            if item.kind == ItemKind::Task && actor != OPERATOR {
-                return Err(Error::HandoffRequired {
-                    id: item.id.to_string(),
-                    verb: verb.as_str(),
-                });
-            }
-            Ok((None, Vec::new()))
-        }
-    }
 }
 
 /// Deduplicate IDs while preserving their original order.

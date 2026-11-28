@@ -38,7 +38,7 @@ pub struct Added {
 
 /// The operator is the only actor that may create operator items: they hold up
 /// the items that depend on them, and only the operator creates gates.
-pub const OPERATOR: &str = "operator";
+pub use crate::model::OPERATOR;
 
 /// The checks a new item starts with, resolved now and stored as is, so a
 /// later package that adds a check kind never changes existing items.

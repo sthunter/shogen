@@ -14,4 +14,4 @@ pub use item::{Edge, Item, ItemKind, ModelClass, Named, NewItem, Risk, State, Tr
 pub use note::{HANDOFF_HEADINGS, HandoffSubkind, Note, NoteKind};
 pub use plan::{Plan, PlanStatus};
 pub use project::{Dir, Project, ProjectName, Repo, slugify};
-pub use transitions::{Requirement, Role, Transition, Verb};
+pub use transitions::{OPERATOR, Requirement, Role, Transition, TransitionCtx, Validated, Verb};

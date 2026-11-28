@@ -442,9 +442,29 @@ fn note_records_all_user_kinds_and_supports_stdin() {
     assert_eq!(code, 5);
     assert_eq!(v["error"]["code"], "invalid_value");
 
+    // Inline note bodies starting with '-' work alongside flags.
+    let (code, v) = run_json(
+        &w,
+        Some("agent-1"),
+        None,
+        &["note", "T-1", "-5 tests still failing after rebase"],
+    );
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(v["note"]["body"], "-5 tests still failing after rebase");
+
+    let (code, v) = run_json(
+        &w,
+        Some("agent-1"),
+        None,
+        &["note", "T-1", "--kind", "finding", "--json output is wrong"],
+    );
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(v["note"]["kind"], "finding");
+    assert_eq!(v["note"]["body"], "--json output is wrong");
+
     assert_eq!(
         w.event_kinds("alpha", "T-1"),
-        ["created", "note", "note", "note", "note"]
+        ["created", "note", "note", "note", "note", "note", "note"]
     );
 }
 

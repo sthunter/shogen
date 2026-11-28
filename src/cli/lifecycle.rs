@@ -74,7 +74,7 @@ pub struct NoteArgs {
     )]
     pub kind: String,
     /// Note text, or `-` to read it from stdin.
-    #[arg(value_name = "TEXT|-")]
+    #[arg(value_name = "TEXT|-", allow_hyphen_values = true)]
     pub body: String,
     #[command(flatten)]
     pub actor: ActorArg,
