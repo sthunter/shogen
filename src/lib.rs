@@ -4,6 +4,7 @@
 //! crate. Nothing here may depend on clap or a terminal crate.
 
 pub mod config;
+pub mod derive;
 pub mod error;
 pub mod item;
 pub mod model;

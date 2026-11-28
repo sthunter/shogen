@@ -6,6 +6,7 @@ pub mod home;
 pub mod items;
 mod migrate;
 pub mod projects;
+pub mod snapshot;
 
 use std::path::Path;
 use std::time::Duration;
