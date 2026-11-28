@@ -31,8 +31,8 @@ pub struct ActorArg {
 pub struct AddArgs {
     /// The item's title.
     pub title: String,
-    /// What to create: a todo (T-n), a work package (WP-n) or an operator task (T-n, operator only).
-    #[arg(long, default_value = "todo", value_parser = PossibleValuesParser::new(["todo", "wp", "operator"]))]
+    /// What to create: a task (T-n) or an operator item (OP-n, operator only).
+    #[arg(long, default_value = "task", value_parser = names::<ItemKind>())]
     pub kind: String,
     /// One line describing the item, at most 120 characters.
     #[arg(long, value_name = "TEXT")]
@@ -152,11 +152,7 @@ fn parse_opt<T: Named>(value: &Option<String>) -> Result<Option<T>, Error> {
 
 pub fn add(store: &mut Store, ctx: &Ctx<'_>, args: &AddArgs) -> Result<String, Error> {
     let project = ctx.resolve(store)?.project;
-    let kind = match args.kind.as_str() {
-        "wp" => ItemKind::WorkPackage,
-        "operator" => ItemKind::Operator,
-        _ => ItemKind::Todo,
-    };
+    let kind = ItemKind::parse(&args.kind)?;
     let depends = parse_all(&args.depends, ItemId::parse_item)?;
     let plan = args.plan.as_deref().map(ItemId::parse_plan).transpose()?;
     let model = parse_opt::<ModelClass>(&args.model)?;

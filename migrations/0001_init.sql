@@ -24,7 +24,7 @@ CREATE TABLE plans (
   project_id       INTEGER NOT NULL REFERENCES projects(id),
   id               TEXT NOT NULL,            -- PLAN-1
   title            TEXT NOT NULL,
-  status           TEXT NOT NULL,            -- draft|active|completed
+  status           TEXT NOT NULL,            -- draft|active (awaiting_approval and complete are derived)
   checks           TEXT NOT NULL DEFAULT '[]',    -- JSON array: the plan's own checks (resolved at import)
   item_checks      TEXT NOT NULL DEFAULT '[]',    -- JSON array: default checks for its items (resolved at import)
   merge_target     TEXT,                     -- branch for the merged check; NULL = main
@@ -53,8 +53,8 @@ CREATE TABLE plan_versions (
 
 CREATE TABLE items (
   project_id          INTEGER NOT NULL REFERENCES projects(id),
-  id                  TEXT NOT NULL,         -- WP-12, T-3
-  kind                TEXT NOT NULL,         -- work_package|todo|operator
+  id                  TEXT NOT NULL,         -- T-12, OP-1
+  kind                TEXT NOT NULL,         -- task|operator
   title               TEXT NOT NULL,
   summary             TEXT,                  -- one line, at most 120 characters; NULL = none
   spec                TEXT NOT NULL DEFAULT '',
@@ -93,7 +93,7 @@ CREATE TABLE notes (
   id          INTEGER PRIMARY KEY,
   project_id  INTEGER NOT NULL,
   item_id     TEXT NOT NULL,
-  kind        TEXT NOT NULL,                 -- handoff|progress|finding|gap|rejection
+  kind        TEXT NOT NULL,                 -- handoff|progress|finding|gap|assumption|rejection
   subkind     TEXT,                          -- handoff: done|release
   body        TEXT NOT NULL,
   author      TEXT NOT NULL,
@@ -114,7 +114,7 @@ CREATE INDEX events_by_subject ON events(project_id, subject_id, id);
 
 CREATE TABLE id_counters (
   project_id  INTEGER NOT NULL REFERENCES projects(id),
-  prefix      TEXT NOT NULL,                 -- WP|T|PLAN
+  prefix      TEXT NOT NULL,                 -- T|OP|PLAN
   next        INTEGER NOT NULL,
   PRIMARY KEY (project_id, prefix)
 );

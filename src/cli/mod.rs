@@ -43,7 +43,7 @@ pub enum Command {
     /// Manage projects, repos and directories.
     #[command(subcommand)]
     Project(project::ProjectCommand),
-    /// Add an item (a todo by default).
+    /// Add a task (or an operator item).
     Add(item::AddArgs),
     /// Change an item.
     Edit(item::EditArgs),

@@ -42,7 +42,7 @@ pub const OPERATOR: &str = "operator";
 
 /// The checks a new item starts with, resolved now and stored as is, so a
 /// later package that adds a check kind never changes existing items.
-/// Empty until WP-11 adds the project's default checks.
+/// Empty until T-11 adds the project's default checks.
 fn default_checks(_project: &Project) -> Vec<String> {
     Vec::new()
 }
@@ -425,7 +425,7 @@ mod tests {
     fn item(id: &str, f: impl FnOnce(&mut Item)) -> Item {
         let mut it = Item {
             id: ItemId::parse(id).unwrap(),
-            kind: ItemKind::Todo,
+            kind: ItemKind::Task,
             title: id.to_string(),
             summary: None,
             spec: String::new(),
