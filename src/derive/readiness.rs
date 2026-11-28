@@ -22,7 +22,8 @@ pub enum Problem {
     None,
     /// An upstream is not accepted yet. Waiting is normal (Upcoming).
     Waiting,
-    /// Something is wrong and won't fix itself: a cancelled upstream (Blocked).
+    /// Something is wrong and won't fix itself: a cancelled upstream, or one
+    /// missing from the store (Blocked).
     Wrong,
     /// Anything else: not open, not triaged ready, plan not active.
     Other,
@@ -117,7 +118,9 @@ fn upstream(
     checks: &BTreeMap<ItemId, Vec<CheckOutcome>>,
 ) -> Precondition {
     let Some(item) = snapshot.item(up) else {
-        return Precondition::fails(Problem::Other, format!("{up} not found"));
+        // The edge validator never lets this in, so a damaged store is the
+        // only cause: something is wrong, so the dependent shows as Blocked.
+        return Precondition::fails(Problem::Wrong, format!("{up} upstream not found"));
     };
     let outcomes = checks.get(up).map(Vec::as_slice).unwrap_or_default();
     if is_accepted(item, outcomes) {
@@ -212,6 +215,8 @@ mod tests {
             ("draft plan", Fx::new().plan("PLAN-1", PlanStatus::Draft, &[]).item("T-1", |_| {}).in_plan("T-1", "PLAN-1", 1), "T-1", false, &["plan PLAN-1 is draft, not active"], Placement::Backlog),
             ("active plan", Fx::new().plan("PLAN-1", PlanStatus::Active, &[]).item("T-1", |_| {}).in_plan("T-1", "PLAN-1", 1), "T-1", true, &[], READY),
             ("cancelled upstream", chain().state("T-1", Cancelled).item("T-2", |_| {}), "T-2", false, &["T-1 upstream cancelled"], BLOCKED),
+            ("draft plan beats a cancelled upstream", Fx::new().plan("PLAN-1", PlanStatus::Draft, &[]).state("T-1", Cancelled).item("T-2", |_| {}).in_plan("T-2", "PLAN-1", 1).dep("T-2", "T-1"), "T-2", false, &["plan PLAN-1 is draft, not active", "T-1 upstream cancelled"], Placement::Backlog),
+            ("missing upstream is blocked", Fx::new().item("T-2", |_| {}).dep("T-2", "T-1"), "T-2", false, &["T-1 upstream not found"], BLOCKED),
             ("cancelled beats waiting", Fx::new().state("T-1", Cancelled).item("T-3", |_| {}).item("T-4", |_| {}).dep("T-4", "T-1").dep("T-4", "T-3"), "T-4", false, &["T-1 upstream cancelled", "T-3 not done (open)"], BLOCKED),
             ("backlog item", Fx::new().item("T-1", |i| i.triage = Triage::Backlog), "T-1", false, &["triage is backlog, not ready"], Placement::Backlog),
             ("backlog with waiting upstream is still backlog", chain().item("T-1", |_| {}).item("T-2", |i| i.triage = Triage::Backlog), "T-2", false, &["triage is backlog, not ready", "T-1 not done (open)"], Placement::Backlog),
@@ -225,6 +230,38 @@ mod tests {
             assert_eq!(got_failing, failing, "{name}: failing preconditions");
             assert_eq!(got_placement, placement, "{name}: placement");
         }
+    }
+
+    /// One fixture, two moments: while the upstream is done with a pending
+    /// check it is Checking and its dependent is Upcoming; once the check
+    /// passes the upstream is Accepted and the dependent is Ready.
+    #[test]
+    fn pending_check_upstream_is_checking_while_dependent_waits() {
+        let fx = || {
+            Fx::new()
+                .item("T-1", |i| {
+                    i.state = State::Done;
+                    i.checks = vec!["tests".into()];
+                })
+                .item("T-2", |_| {})
+                .dep("T-2", "T-1")
+        };
+        let placements = |fx: Fx| {
+            let snap = fx.build();
+            let eval = evaluate(&snap, &test_registry(), now());
+            (
+                eval.item(&id("T-1")).unwrap().placement,
+                eval.item(&id("T-2")).unwrap().placement,
+            )
+        };
+        assert_eq!(
+            placements(fx()),
+            (Placement::Column(Column::AwaitingChecks), UPCOMING)
+        );
+        assert_eq!(
+            placements(fx().event("T-1", "tests_passed", json!({}))),
+            (Placement::Column(Column::Accepted), READY)
+        );
     }
 
     #[test]

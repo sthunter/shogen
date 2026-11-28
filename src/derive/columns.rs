@@ -105,14 +105,16 @@ pub fn placement(item: &Item, readiness: &Readiness, checks: &[CheckOutcome]) ->
                 .filter(|p| !p.ok)
                 .map(|p| p.problem)
                 .collect();
-            if failing.contains(&Problem::Wrong) {
-                Placement::Column(Column::Blocked)
-            } else if failing.iter().all(|p| *p == Problem::Waiting) {
-                Placement::Column(Column::AwaitingUpstream)
-            } else {
+            if failing.contains(&Problem::Other) {
                 // Open and triaged ready, but not on the board yet: its plan
-                // is a draft (or missing). Listed with the backlog.
+                // is a draft (or missing). Listed with the backlog, whatever
+                // its upstreams look like, until the plan is activated.
                 Placement::Backlog
+            } else if failing.contains(&Problem::Wrong) {
+                Placement::Column(Column::Blocked)
+            } else {
+                // Every failing precondition is an upstream not yet accepted.
+                Placement::Column(Column::AwaitingUpstream)
             }
         }
     }
