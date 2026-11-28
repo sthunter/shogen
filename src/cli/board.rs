@@ -1,0 +1,297 @@
+//! `ready`, `next` and `status`: clap definitions, result types and text
+//! rendering over the library's derived state.
+
+use clap::Args;
+use jiff::Timestamp;
+use serde::Serialize;
+use shogen::Error;
+use shogen::derive::checks::Registry;
+use shogen::derive::columns::Column;
+use shogen::derive::order::{self, Pick};
+use shogen::derive::status::{Line, StatusReport, status};
+use shogen::derive::{Evaluation, Snapshot, evaluate};
+use shogen::model::{ItemId, ItemKind, Project, time};
+use shogen::output::Render;
+use shogen::store::Store;
+use shogen::store::snapshot::load_snapshot;
+
+use super::{Ctx, emit};
+
+#[derive(Debug, Args)]
+pub struct ReadyArgs {
+    /// Only items in this plan.
+    #[arg(long, value_name = "PLAN-n")]
+    pub plan: Option<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct NextArgs {
+    /// Prefer ready items that depend directly on this one.
+    #[arg(long, value_name = "ID")]
+    pub after: Option<String>,
+}
+
+/// The current time, read once per command. Debug builds take `SHOGEN_NOW`
+/// (RFC 3339) instead when it is set, so tests can pin ages; release builds
+/// always use the clock.
+fn now() -> Result<Timestamp, Error> {
+    #[cfg(debug_assertions)]
+    if let Some(text) = std::env::var("SHOGEN_NOW").ok().filter(|s| !s.is_empty()) {
+        return text.parse().map_err(|e| Error::Usage {
+            message: format!("SHOGEN_NOW is not an RFC 3339 time: {e}"),
+        });
+    }
+    Ok(Timestamp::now())
+}
+
+/// Load the project's snapshot and evaluate it with this build's checks.
+fn derive(store: &Store, project: &Project) -> Result<(Snapshot, Evaluation), Error> {
+    let snapshot = load_snapshot(store.conn(), project)?;
+    let eval = evaluate(&snapshot, &Registry::builtin(), now()?);
+    Ok((snapshot, eval))
+}
+
+/// An item as `ready` and `next` show it: its line plus its plan.
+#[derive(Debug, Serialize)]
+pub struct Row {
+    #[serde(flatten)]
+    pub line: Line,
+    pub plan: Option<ItemId>,
+}
+
+impl Row {
+    fn of(snapshot: &Snapshot, id: &ItemId) -> Option<Row> {
+        let item = snapshot.item(id)?;
+        Some(Row {
+            line: Line::of(item),
+            plan: snapshot.plan_of.get(id).map(|slot| slot.plan.clone()),
+        })
+    }
+}
+
+/// `T-4  Title — summary`, with the ID padded to `id_width`.
+fn title_line(line: &Line, id_width: usize, marker: &str) -> String {
+    let mut text = format!("{:<id_width$}  {}{marker}", line.id.to_string(), line.title);
+    if let Some(summary) = &line.summary {
+        text.push_str(" — ");
+        text.push_str(summary);
+    }
+    text
+}
+
+fn id_width<'a>(lines: impl Iterator<Item = &'a Line>) -> usize {
+    lines.map(|l| l.id.to_string().len()).max().unwrap_or(0)
+}
+
+const NOTHING_READY: &str = "Nothing is ready.";
+
+// --------------------------------------------------------------------- ready
+
+pub fn ready(store: &Store, ctx: &Ctx<'_>, args: &ReadyArgs) -> Result<String, Error> {
+    let project = ctx.resolve(store)?.project;
+    let plan = args.plan.as_deref().map(ItemId::parse_plan).transpose()?;
+    let (snapshot, eval) = derive(store, &project)?;
+    let items = order::ready_items(&eval, &snapshot, plan.as_ref())
+        .iter()
+        .filter_map(|id| Row::of(&snapshot, id))
+        .collect();
+    emit(&ReadyResult { items }, ctx.json)
+}
+
+#[derive(Debug, Serialize)]
+pub struct ReadyResult {
+    pub items: Vec<Row>,
+}
+
+impl Render for ReadyResult {
+    fn render_text(&self) -> String {
+        if self.items.is_empty() {
+            return NOTHING_READY.to_string();
+        }
+        let width = id_width(self.items.iter().map(|r| &r.line));
+        self.items
+            .iter()
+            .map(|r| {
+                let marker = if r.line.kind == ItemKind::Operator {
+                    " (operator)"
+                } else {
+                    ""
+                };
+                title_line(&r.line, width, marker)
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+}
+
+// ---------------------------------------------------------------------- next
+
+pub fn next(store: &Store, ctx: &Ctx<'_>, args: &NextArgs) -> Result<String, Error> {
+    let project = ctx.resolve(store)?.project;
+    let after = args.after.as_deref().map(ItemId::parse_item).transpose()?;
+    let (snapshot, eval) = derive(store, &project)?;
+    let result = match order::next(&eval, &snapshot, after.as_ref())? {
+        Some(Pick { id, reason }) => NextResult {
+            item: Row::of(&snapshot, &id),
+            reason: Some(reason),
+        },
+        None => NextResult {
+            item: None,
+            reason: None,
+        },
+    };
+    emit(&result, ctx.json)
+}
+
+#[derive(Debug, Serialize)]
+pub struct NextResult {
+    /// `null` when nothing is ready.
+    pub item: Option<Row>,
+    pub reason: Option<String>,
+}
+
+impl Render for NextResult {
+    fn render_text(&self) -> String {
+        match &self.item {
+            None => NOTHING_READY.to_string(),
+            Some(row) => format!(
+                "{}\nwhy: {}",
+                title_line(&row.line, 0, ""),
+                self.reason.as_deref().unwrap_or("")
+            ),
+        }
+    }
+}
+
+// -------------------------------------------------------------------- status
+
+pub const NO_PROJECT: &str = "No Shogen project for this directory.";
+
+pub fn status_cmd(store: &Store, ctx: &Ctx<'_>) -> Result<String, Error> {
+    // Outside any project, status succeeds and says so, so agents can
+    // ignore Shogen cleanly. A project named explicitly that doesn't exist
+    // is still an error.
+    let project = match ctx.resolve(store) {
+        Ok(resolved) => resolved.project,
+        Err(Error::NoProject) => return emit(&NoProject::new(), ctx.json),
+        Err(e) => return Err(e),
+    };
+    let (snapshot, eval) = derive(store, &project)?;
+    emit(&Status(status(&eval, &snapshot)), ctx.json)
+}
+
+#[derive(Debug, Serialize)]
+pub struct NoProject {
+    pub project: Option<String>,
+    pub message: &'static str,
+}
+
+impl NoProject {
+    fn new() -> NoProject {
+        NoProject {
+            project: None,
+            message: NO_PROJECT,
+        }
+    }
+}
+
+impl Render for NoProject {
+    fn render_text(&self) -> String {
+        self.message.to_string()
+    }
+}
+
+/// `transparent` makes the JSON the report itself.
+#[derive(Debug, Serialize)]
+#[serde(transparent)]
+pub struct Status(pub StatusReport);
+
+impl Render for Status {
+    fn render_text(&self) -> String {
+        let r = &self.0;
+        let mut out = vec![format!("Project: {}", r.project)];
+
+        let mut counts: Vec<String> = Column::ALL
+            .iter()
+            .map(|c| format!("{} {}", c.label(), r.columns.get(*c)))
+            .collect();
+        counts.push(format!("Backlog {}", r.columns.backlog));
+        out.push(counts.join(" · "));
+
+        let needs = &r.needs_you;
+        if needs.is_empty() {
+            out.push("Needs you: nothing".to_string());
+        } else {
+            out.push("Needs you:".to_string());
+            let width = needs
+                .operator_items
+                .iter()
+                .map(|l| l.id.to_string().len())
+                .chain(
+                    needs
+                        .plans_awaiting_approval
+                        .iter()
+                        .map(|p| p.id.to_string().len()),
+                )
+                .chain(
+                    needs
+                        .check_failed
+                        .iter()
+                        .map(|f| f.item.id.to_string().len()),
+                )
+                .max()
+                .unwrap_or(0);
+            for line in &needs.operator_items {
+                out.push(format!(
+                    "  {}  (operator item ready)",
+                    title_line(line, width, "")
+                ));
+            }
+            for plan in &needs.plans_awaiting_approval {
+                out.push(format!(
+                    "  {:<width$}  {}  (awaiting approval)",
+                    plan.id.to_string(),
+                    plan.title
+                ));
+            }
+            for failed in &needs.check_failed {
+                out.push(format!(
+                    "  {}  (check failed: {})",
+                    title_line(&failed.item, width, ""),
+                    failed.failed.join(", ")
+                ));
+            }
+        }
+
+        if r.in_progress.is_empty() {
+            out.push("In progress: none".to_string());
+        } else {
+            out.push("In progress:".to_string());
+            let width = id_width(r.in_progress.iter().map(|p| &p.item));
+            for p in &r.in_progress {
+                let age = |t: &Option<String>| {
+                    t.as_deref()
+                        .map_or("-".to_string(), |t| time::relative(t, r.now))
+                };
+                out.push(format!(
+                    "  {}  ({}, claimed {}, last event {})",
+                    title_line(&p.item, width, ""),
+                    p.owner.as_deref().unwrap_or("no owner"),
+                    age(&p.claimed_at),
+                    age(&p.last_event_at)
+                ));
+            }
+        }
+
+        if r.next.is_empty() {
+            out.push(format!("Next: {NOTHING_READY}"));
+        } else {
+            out.push("Next:".to_string());
+            let width = id_width(r.next.iter());
+            for line in &r.next {
+                out.push(format!("  {}", title_line(line, width, "")));
+            }
+        }
+        out.join("\n")
+    }
+}
