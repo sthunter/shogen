@@ -1,0 +1,67 @@
+---
+source: tests/board.rs
+expression: value
+---
+{
+  "as_of": "2026-11-28T12:00:00.000Z",
+  "columns": {
+    "accepted": 2,
+    "awaiting_checks": 1,
+    "awaiting_upstream": 1,
+    "backlog": 2,
+    "blocked": 1,
+    "cancelled": 1,
+    "check_failed": 0,
+    "in_progress": 1,
+    "ready": 4
+  },
+  "in_progress": [
+    {
+      "claimed_at": "2026-11-28T09:00:00.000Z",
+      "id": "T-3",
+      "kind": "task",
+      "last_event_at": "2026-11-28T11:55:00.000Z",
+      "owner": "agent-7",
+      "summary": "readiness and columns",
+      "title": "Derived state"
+    }
+  ],
+  "needs_you": {
+    "check_failed": [],
+    "operator_items": [
+      {
+        "id": "OP-1",
+        "kind": "operator",
+        "summary": "import the plan",
+        "title": "Cutover"
+      }
+    ],
+    "plans_awaiting_approval": [
+      {
+        "id": "PLAN-1",
+        "title": "Groundwork"
+      }
+    ]
+  },
+  "next": [
+    {
+      "id": "T-5",
+      "kind": "task",
+      "summary": "create-only import",
+      "title": "Plan import"
+    },
+    {
+      "id": "T-6",
+      "kind": "task",
+      "summary": null,
+      "title": "Backup"
+    },
+    {
+      "id": "T-12",
+      "kind": "task",
+      "summary": null,
+      "title": "Follow-up"
+    }
+  ],
+  "project": "alpha"
+}

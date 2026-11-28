@@ -1,0 +1,8 @@
+---
+source: tests/board.rs
+expression: text
+---
+T-5   Plan import — create-only import
+OP-1  Cutover (operator) — import the plan
+T-6   Backup
+T-12  Follow-up

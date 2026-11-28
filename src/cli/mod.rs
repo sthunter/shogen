@@ -1,6 +1,7 @@
 //! Argument definitions and text rendering only: no SQL, no business rules.
 //! This module belongs to the binary, so the library never sees clap.
 
+pub mod board;
 pub mod item;
 pub mod project;
 pub mod usage;
@@ -51,6 +52,12 @@ pub enum Command {
     List(item::ListArgs),
     /// Show an item.
     Show(item::ShowArgs),
+    /// List ready items, in the order `next` picks them.
+    Ready(board::ReadyArgs),
+    /// Pick the next ready task, and say why.
+    Next(board::NextArgs),
+    /// The project at a glance: columns, what needs you, work in progress, what's next.
+    Status,
 }
 
 /// What the commands need besides the store.
@@ -104,6 +111,9 @@ pub fn dispatch(cli: &Cli, command: &Command, home: &Path) -> Result<String, Err
         Command::Edit(args) => item::edit(&mut store, &ctx, args),
         Command::List(args) => item::list(&store, &ctx, args),
         Command::Show(args) => item::show(&store, &ctx, args),
+        Command::Ready(args) => board::ready(&store, &ctx, args),
+        Command::Next(args) => board::next(&store, &ctx, args),
+        Command::Status => board::status_cmd(&store, &ctx),
     }
 }
 
