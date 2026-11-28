@@ -267,6 +267,109 @@ pub fn plan_of_items(conn: &Connection, project_id: i64) -> Result<HashMap<ItemI
     Ok(out)
 }
 
+/// Transition an `open` item to `in_progress`, setting `owner` and `claimed_at`.
+/// Returns `true` if the row matched `state = 'open'` and was updated.
+pub fn claim_item(
+    conn: &Connection,
+    project_id: i64,
+    id: &ItemId,
+    owner: &str,
+    now: &str,
+) -> Result<bool, Error> {
+    let changed = conn.execute(
+        "UPDATE items SET state = 'in_progress', owner = ?3, claimed_at = ?4, updated_at = ?4
+         WHERE project_id = ?1 AND id = ?2 AND state = 'open'",
+        params![project_id, id.to_string(), owner, now],
+    )?;
+    Ok(changed == 1)
+}
+
+/// Return an `in_progress` item to `open` and clear its `owner` and `claimed_at`.
+pub fn release_item(
+    conn: &Connection,
+    project_id: i64,
+    id: &ItemId,
+    now: &str,
+) -> Result<bool, Error> {
+    let changed = conn.execute(
+        "UPDATE items SET state = 'open', owner = NULL, claimed_at = NULL, updated_at = ?3
+         WHERE project_id = ?1 AND id = ?2 AND state = 'in_progress'",
+        params![project_id, id.to_string(), now],
+    )?;
+    Ok(changed == 1)
+}
+
+/// Mark an `in_progress` item `done`, keeping `owner` and `claimed_at`.
+pub fn complete_item(
+    conn: &Connection,
+    project_id: i64,
+    id: &ItemId,
+    now: &str,
+) -> Result<bool, Error> {
+    let changed = conn.execute(
+        "UPDATE items SET state = 'done', updated_at = ?3
+         WHERE project_id = ?1 AND id = ?2 AND state = 'in_progress'",
+        params![project_id, id.to_string(), now],
+    )?;
+    Ok(changed == 1)
+}
+
+/// Change an `open` item's `triage`, leaving `state` alone.
+pub fn set_triage(
+    conn: &Connection,
+    project_id: i64,
+    id: &ItemId,
+    triage: Triage,
+    now: &str,
+) -> Result<bool, Error> {
+    let changed = conn.execute(
+        "UPDATE items SET triage = ?3, updated_at = ?4
+         WHERE project_id = ?1 AND id = ?2 AND state = 'open'",
+        params![project_id, id.to_string(), triage.as_str(), now],
+    )?;
+    Ok(changed == 1)
+}
+
+/// Mark a non-cancelled item `cancelled`.
+pub fn cancel_item(
+    conn: &Connection,
+    project_id: i64,
+    id: &ItemId,
+    now: &str,
+) -> Result<bool, Error> {
+    let changed = conn.execute(
+        "UPDATE items SET state = 'cancelled', updated_at = ?3
+         WHERE project_id = ?1 AND id = ?2 AND state != 'cancelled'",
+        params![project_id, id.to_string(), now],
+    )?;
+    Ok(changed == 1)
+}
+
+/// If `id` belongs to an `active` plan, return that plan's ID.
+pub fn active_plan_of_item(
+    conn: &Connection,
+    project_id: i64,
+    id: &ItemId,
+) -> Result<Option<ItemId>, Error> {
+    let plan: Option<String> = conn
+        .query_row(
+            "SELECT p.id
+             FROM edges e
+             JOIN plans p ON p.project_id = e.project_id AND p.id = e.to_id
+             WHERE e.project_id = ?1 AND e.from_id = ?2 AND e.type = 'plan' AND p.status = 'active'",
+            params![project_id, id.to_string()],
+            |r| r.get(0),
+        )
+        .optional()?;
+    plan.as_deref()
+        .map(|s| {
+            ItemId::parse(s).map_err(|e| Error::StoreCorrupt {
+                message: e.to_string(),
+            })
+        })
+        .transpose()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

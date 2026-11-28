@@ -1,5 +1,8 @@
-//! Item operations: add, edit, list and the raw view. The CLI and, later,
-//! the board call these; nothing here knows about clap or terminals.
+//! Item operations: add, edit, list, the raw view and lifecycle verbs. The
+//! CLI and, later, the board call these; nothing here knows about clap or
+//! terminals.
+
+pub mod lifecycle;
 
 use std::collections::HashMap;
 
@@ -35,7 +38,7 @@ pub struct Added {
 
 /// The operator is the only actor that may create operator items: they hold up
 /// the items that depend on them, and only the operator creates gates.
-pub const OPERATOR: &str = "operator";
+pub use crate::model::OPERATOR;
 
 /// The checks a new item starts with, resolved now and stored as is, so a
 /// later package that adds a check kind never changes existing items.
@@ -54,6 +57,7 @@ pub fn add(
 ) -> Result<Added, Error> {
     if req.kind == ItemKind::Operator && actor != OPERATOR {
         return Err(Error::OperatorOnly {
+            action: "create an operator item".to_string(),
             actor: actor.to_string(),
         });
     }

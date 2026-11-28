@@ -3,12 +3,14 @@
 
 pub mod board;
 pub mod item;
+pub mod lifecycle;
 pub mod project;
 pub mod usage;
 
 use std::path::{Path, PathBuf};
 
 use clap::{Parser, Subcommand};
+use jiff::Timestamp;
 use serde::Serialize;
 use shogen::Error;
 use shogen::output::{Render, to_json};
@@ -58,6 +60,18 @@ pub enum Command {
     Next(board::NextArgs),
     /// The project at a glance: columns, what needs you, work in progress, what's next.
     Status,
+    /// Claim a ready item to start work on it.
+    Claim(lifecycle::ClaimArgs),
+    /// Release an in-progress item back to open, with a handoff.
+    Release(lifecycle::ReleaseArgs),
+    /// Mark an in-progress item done, with a handoff.
+    Done(lifecycle::DoneArgs),
+    /// Attach a progress, finding, gap or assumption note to an item.
+    Note(lifecycle::NoteArgs),
+    /// Set triage (`ready` or `backlog`) on one or more open items.
+    Triage(lifecycle::TriageArgs),
+    /// Cancel one or more items.
+    Cancel(lifecycle::CancelArgs),
 }
 
 /// What the commands need besides the store.
@@ -71,6 +85,19 @@ impl Ctx<'_> {
     /// Who is acting: the command's `--as`, else `SHOGEN_SESSION`, else `operator`.
     pub fn actor(&self, flag: Option<&str>) -> String {
         resolve_actor(flag, std::env::var("SHOGEN_SESSION").ok().as_deref())
+    }
+
+    /// The current time, read once per command. Debug builds take `SHOGEN_NOW`
+    /// (RFC 3339) instead when it is set, so tests can pin timestamps and ages;
+    /// release builds always use the clock.
+    pub fn now(&self) -> Result<Timestamp, Error> {
+        #[cfg(debug_assertions)]
+        if let Some(text) = std::env::var("SHOGEN_NOW").ok().filter(|s| !s.is_empty()) {
+            return text.parse().map_err(|e| Error::Usage {
+                message: format!("SHOGEN_NOW is not an RFC 3339 time: {e}"),
+            });
+        }
+        Ok(Timestamp::now())
     }
 
     /// The project for commands that act on "the current project".
@@ -114,6 +141,12 @@ pub fn dispatch(cli: &Cli, command: &Command, home: &Path) -> Result<String, Err
         Command::Ready(args) => board::ready(&store, &ctx, args),
         Command::Next(args) => board::next(&store, &ctx, args),
         Command::Status => board::status_cmd(&store, &ctx),
+        Command::Claim(args) => lifecycle::claim(&mut store, &ctx, args),
+        Command::Release(args) => lifecycle::release(&mut store, &ctx, args),
+        Command::Done(args) => lifecycle::done(&mut store, &ctx, args),
+        Command::Note(args) => lifecycle::note(&mut store, &ctx, args),
+        Command::Triage(args) => lifecycle::triage(&mut store, &ctx, args),
+        Command::Cancel(args) => lifecycle::cancel(&mut store, &ctx, args),
     }
 }
 
