@@ -11,7 +11,7 @@ The operator has reviewed the work package on the current branch and wants it la
 
 Run cargo with `PATH=/opt/homebrew/opt/rustup/bin:$PATH` if `cargo` isn't found. Run tests with `INSTA_UPDATE=no` so no snapshots get written.
 
-1. **Find the branch.** `git branch --show-current` must match `wp/<ID>-<slug>` (e.g. `wp/WP-2-projects` gives ID `WP-2`). Otherwise stop, say which branch you're on, and list the `wp/*` branches not yet merged into `main` so the operator can switch.
+1. **Find the branch.** `git branch --show-current` must match `task/<ID>-<slug>` or legacy `wp/<ID>-<slug>` (e.g. `task/T-4-derived-state` gives ID `T-4`). Otherwise stop, say which branch you're on, and list the `task/*` and `wp/*` branches not yet merged into `main` so the operator can switch.
 2. **Clean tree.** `git status --porcelain` must show no tracked changes (untracked files like `.claude/` or `HANDOFF.md` are fine). Otherwise stop.
 3. **Check the branch.** Switch to it and run `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and `cargo test`. All must pass.
 4. **Gather trailers** (before switching branches):
