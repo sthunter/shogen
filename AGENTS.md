@@ -2,7 +2,7 @@
 
 Local-first planning and plan-execution assistant for one operator running AI coding agents. One SQLite store in `~/.shogen`, a CLI that agents and the operator both use, and later a TUI board. Rust.
 
-- Design reference: the scope document, which is kept outside this repo (the operator's personal instructions say where). `docs/IMPLEMENTATION_PLAN.md` wins where the two differ. Section numbers like (5.5) in the plan refer to the scope.
+- Design references: `docs/SCOPE.md` is the charter (goals, principles, use cases, stages, success measures) and `docs/DESIGN.md` holds the design notes. `docs/IMPLEMENTATION_PLAN.md` wins where they differ. In the plan, section numbers like (5.5) and "design 8" refer to the design notes; sections 1 to 3, 6, 7 and 9 and the success measures refer to the charter.
 - The operator is fluent in TypeScript and newer to Rust. Prefer plain, idiomatic code over clever abstractions (no macro-heavy designs, no trait towers, no premature generics). When an ownership or lifetime choice isn't obvious, explain it under Gotchas in your handoff.
 
 ## How work is tracked
