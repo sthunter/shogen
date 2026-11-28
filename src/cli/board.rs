@@ -2,7 +2,6 @@
 //! rendering over the library's derived state.
 
 use clap::Args;
-use jiff::Timestamp;
 use serde::Serialize;
 use shogen::Error;
 use shogen::derive::checks::Registry;
@@ -31,23 +30,14 @@ pub struct NextArgs {
     pub after: Option<String>,
 }
 
-/// The current time, read once per command. Debug builds take `SHOGEN_NOW`
-/// (RFC 3339) instead when it is set, so tests can pin ages; release builds
-/// always use the clock.
-fn now() -> Result<Timestamp, Error> {
-    #[cfg(debug_assertions)]
-    if let Some(text) = std::env::var("SHOGEN_NOW").ok().filter(|s| !s.is_empty()) {
-        return text.parse().map_err(|e| Error::Usage {
-            message: format!("SHOGEN_NOW is not an RFC 3339 time: {e}"),
-        });
-    }
-    Ok(Timestamp::now())
-}
-
 /// Load the project's snapshot and evaluate it with this build's checks.
-fn derive(store: &Store, project: &Project) -> Result<(Snapshot, Evaluation), Error> {
+fn derive(
+    store: &Store,
+    ctx: &Ctx<'_>,
+    project: &Project,
+) -> Result<(Snapshot, Evaluation), Error> {
     let snapshot = load_snapshot(store.conn(), project)?;
-    let eval = evaluate(&snapshot, &Registry::builtin(), now()?);
+    let eval = evaluate(&snapshot, &Registry::builtin(), ctx.now()?);
     Ok((snapshot, eval))
 }
 
@@ -90,7 +80,7 @@ const NOTHING_READY: &str = "Nothing is ready.";
 pub fn ready(store: &Store, ctx: &Ctx<'_>, args: &ReadyArgs) -> Result<String, Error> {
     let project = ctx.resolve(store)?.project;
     let plan = args.plan.as_deref().map(ItemId::parse_plan).transpose()?;
-    let (snapshot, eval) = derive(store, &project)?;
+    let (snapshot, eval) = derive(store, ctx, &project)?;
     let items = order::ready_items(&eval, &snapshot, plan.as_ref())
         .iter()
         .filter_map(|id| Row::of(&snapshot, id))
@@ -129,7 +119,7 @@ impl Render for ReadyResult {
 pub fn next(store: &Store, ctx: &Ctx<'_>, args: &NextArgs) -> Result<String, Error> {
     let project = ctx.resolve(store)?.project;
     let after = args.after.as_deref().map(ItemId::parse_item).transpose()?;
-    let (snapshot, eval) = derive(store, &project)?;
+    let (snapshot, eval) = derive(store, ctx, &project)?;
     let result = match order::next(&eval, &snapshot, after.as_ref())? {
         Some(Pick { id, reason }) => NextResult {
             item: Row::of(&snapshot, &id),
@@ -176,7 +166,7 @@ pub fn status_cmd(store: &Store, ctx: &Ctx<'_>) -> Result<String, Error> {
         Err(Error::NoProject) => return emit(&NoProject::new(), ctx.json),
         Err(e) => return Err(e),
     };
-    let (snapshot, eval) = derive(store, &project)?;
+    let (snapshot, eval) = derive(store, ctx, &project)?;
     emit(&Status(status(&eval, &snapshot)), ctx.json)
 }
 
