@@ -111,7 +111,7 @@ Rules:
 - Rust edition 2024. `thiserror` in the library, `anyhow` only in `main.rs`.
 - **Agreed dependencies:** clap (derive), rusqlite (bundled), serde, serde_json, a maintained serde YAML fork, pulldown-cmark, thiserror, anyhow, jiff, dirs, toml, sha2. Dev: assert_cmd, predicates, tempfile, insta. **Ask before adding anything else.**
 - **Times:** stored as RFC 3339 UTC text with milliseconds; rendered relative ("3h ago") in text output and absolute in JSON.
-- **IDs:** project-scoped, `WP-<n>`, `T-<n>`, `PLAN-<n>`. Dependency refs are `WP-3` (until done) or `WP-3@accepted`, the same in CLI flags, plan files and JSON.
+- **IDs:** project-scoped, `WP-<n>`, `T-<n>`, `PLAN-<n>`. A dependency ref is a bare item ID (`WP-3`): every dependency waits for its upstream to be accepted, and any `@` suffix is a `bad_ref`. The same in CLI flags, plan files and JSON.
 - **Tests:** unit tests next to the code for `model/` and `derive/` (table-driven); integration tests in `tests/` drive the real binary against a temp home; real temp git repos for anything touching `project/`.
 - **Commits:** small and focused; start the subject line with the package ID (`WP-3: add cycle check for depends edges`).
 - **Git:** commit on your own branch only. Don't push, merge, rebase or touch `main`; the operator does that.
