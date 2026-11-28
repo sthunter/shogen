@@ -1,4 +1,4 @@
-//! IDs and dependency references: `WP-3`, `T-12`, `PLAN-1`, `WP-3@accepted`.
+//! IDs: `WP-3`, `T-12`, `PLAN-1`. A dependency reference is a bare item ID.
 
 use std::fmt;
 
@@ -44,6 +44,11 @@ impl ItemId {
             text: s.to_string(),
             reason: reason.to_string(),
         };
+        if s.contains('@') {
+            return Err(bad(
+                "a dependency is a bare ID: it waits until the upstream is accepted",
+            ));
+        }
         let (prefix, num) = s
             .split_once('-')
             .ok_or_else(|| bad("expected an ID like WP-3, T-3 or PLAN-1"))?;
@@ -99,65 +104,6 @@ impl Serialize for ItemId {
     }
 }
 
-/// When a dependency stops blocking.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Until {
-    Done,
-    Accepted,
-}
-
-impl Until {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Until::Done => "done",
-            Until::Accepted => "accepted",
-        }
-    }
-}
-
-/// A dependency reference: `WP-3` (until done) or `WP-3@accepted`. The same
-/// spelling is used in CLI flags, plan files and JSON.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DepRef {
-    pub id: ItemId,
-    pub until: Until,
-}
-
-impl DepRef {
-    pub fn parse(s: &str) -> Result<DepRef, Error> {
-        let (id, until) = match s.split_once('@') {
-            None => (s, Until::Done),
-            Some((id, "done")) => (id, Until::Done),
-            Some((id, "accepted")) => (id, Until::Accepted),
-            Some(_) => {
-                return Err(Error::BadRef {
-                    text: s.to_string(),
-                    reason: "after '@' write done or accepted".to_string(),
-                });
-            }
-        };
-        Ok(DepRef {
-            id: ItemId::parse_item(id)?,
-            until,
-        })
-    }
-}
-
-impl fmt::Display for DepRef {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self.until {
-            Until::Done => write!(f, "{}", self.id),
-            Until::Accepted => write!(f, "{}@accepted", self.id),
-        }
-    }
-}
-
-impl Serialize for DepRef {
-    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        s.collect_str(self)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -199,34 +145,21 @@ mod tests {
     }
 
     #[test]
-    fn dep_ref_table() {
-        let cases = [
-            ("WP-3", Some(("WP-3", Until::Done))),
-            ("WP-3@done", Some(("WP-3", Until::Done))),
-            ("WP-3@accepted", Some(("WP-3", Until::Accepted))),
-            ("T-4@accepted", Some(("T-4", Until::Accepted))),
-            ("WP-3@", None),
-            ("WP-3@later", None),
-            ("PLAN-1", None),
-            ("nope", None),
-            ("@accepted", None),
-        ];
-        for (input, want) in cases {
-            let got = DepRef::parse(input)
-                .ok()
-                .map(|d| (d.id.to_string(), d.until));
-            let want = want.map(|(id, until)| (id.to_string(), until));
-            assert_eq!(got, want, "{input:?}");
+    fn dependency_refs_are_bare_ids() {
+        for ok in ["WP-3", "T-4"] {
+            assert_eq!(ItemId::parse_item(ok).unwrap().to_string(), ok);
         }
-    }
-
-    #[test]
-    fn dep_ref_displays_in_its_input_spelling() {
-        for s in ["WP-3", "WP-3@accepted"] {
-            assert_eq!(DepRef::parse(s).unwrap().to_string(), s);
+        for bad in [
+            "WP-3@accepted",
+            "WP-3@done",
+            "WP-3@",
+            "@accepted",
+            "PLAN-1",
+            "nope",
+        ] {
+            let err = ItemId::parse_item(bad).unwrap_err();
+            assert_eq!(err.code(), "bad_ref", "{bad:?}");
         }
-        // `@done` is the same as the bare form, so it displays bare.
-        assert_eq!(DepRef::parse("WP-3@done").unwrap().to_string(), "WP-3");
     }
 
     #[test]

@@ -1,0 +1,14 @@
+---
+source: tests/items.rs
+assertion_line: 418
+expression: "run(&w, \"alpha\", &[\"edit\", \"T-1\", \"--title\", \"x\"]).1"
+---
+{
+  "error": {
+    "code": "plan_owned",
+    "details": {
+      "id": "T-1"
+    },
+    "message": "T-1 came from a plan, so it changes only through the plan: edit the plan file and re-import"
+  }
+}

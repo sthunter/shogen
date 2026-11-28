@@ -6,8 +6,6 @@ pub mod item;
 pub mod project;
 pub mod time;
 
-pub use id::{DepRef, ItemId, Prefix, Until};
-pub use item::{
-    AcceptanceMode, Edge, Item, ItemKind, ModelClass, Named, NewItem, ReviewMode, State, Triage,
-};
+pub use id::{ItemId, Prefix};
+pub use item::{Edge, Item, ItemKind, ModelClass, Named, NewItem, Risk, State, Triage};
 pub use project::{Dir, Project, ProjectName, Repo, slugify};

@@ -9,7 +9,7 @@ use jiff::Timestamp;
 use serde::Serialize;
 use shogen::Error;
 use shogen::item::{self, AddRequest, EditRequest, ListFilter, RawItem};
-use shogen::model::{DepRef, Edge, Item, ItemId, ItemKind, ModelClass, Named, State, Triage, time};
+use shogen::model::{Edge, Item, ItemId, ItemKind, ModelClass, Named, State, Triage, time};
 use shogen::output::Render;
 use shogen::store::Store;
 
@@ -31,16 +31,19 @@ pub struct ActorArg {
 pub struct AddArgs {
     /// The item's title.
     pub title: String,
-    /// What to create: a todo (T-n) or a work package (WP-n).
-    #[arg(long, default_value = "todo", value_parser = PossibleValuesParser::new(["todo", "wp"]))]
+    /// What to create: a todo (T-n), a work package (WP-n) or an operator task (T-n, operator only).
+    #[arg(long, default_value = "todo", value_parser = PossibleValuesParser::new(["todo", "wp", "operator"]))]
     pub kind: String,
+    /// One line describing the item, at most 120 characters.
+    #[arg(long, value_name = "TEXT")]
+    pub summary: Option<String>,
     /// The spec text, or `-` to read it from stdin.
     #[arg(long, value_name = "TEXT|-", allow_hyphen_values = true)]
     pub spec: Option<String>,
     /// The acceptance criteria, or `-` to read them from stdin.
     #[arg(long, value_name = "TEXT|-", allow_hyphen_values = true)]
     pub criteria: Option<String>,
-    /// Items this one depends on: `WP-3` (until done) or `WP-3@accepted`. Comma-separated or repeated.
+    /// Items this one depends on, by ID (it waits until each is accepted). Comma-separated or repeated.
     #[arg(long, value_delimiter = ',', value_name = "REF")]
     pub depends: Vec<String>,
     /// The plan this item belongs to.
@@ -48,11 +51,6 @@ pub struct AddArgs {
     pub plan: Option<String>,
     #[arg(long)]
     pub track: Option<String>,
-    /// A tag; repeat for several.
-    #[arg(long = "tag", value_name = "TAG")]
-    pub tags: Vec<String>,
-    #[arg(long, default_value_t = 0, allow_negative_numbers = true)]
-    pub priority: i64,
     /// The recommended implementer class.
     #[arg(long, value_parser = names::<ModelClass>())]
     pub model: Option<String>,
@@ -65,6 +63,9 @@ pub struct EditArgs {
     pub id: String,
     #[arg(long)]
     pub title: Option<String>,
+    /// New one-line summary (at most 120 characters); an empty value clears it.
+    #[arg(long, value_name = "TEXT")]
+    pub summary: Option<String>,
     /// New spec text, or `-` to read it from stdin.
     #[arg(long, value_name = "TEXT|-", allow_hyphen_values = true)]
     pub spec: Option<String>,
@@ -74,17 +75,9 @@ pub struct EditArgs {
     /// New track; an empty value clears it.
     #[arg(long)]
     pub track: Option<String>,
-    /// Add a tag; repeat for several.
-    #[arg(long = "tag", value_name = "TAG")]
-    pub tags: Vec<String>,
-    /// Remove a tag; repeat for several.
-    #[arg(long = "untag", value_name = "TAG")]
-    pub untags: Vec<String>,
-    #[arg(long, allow_negative_numbers = true)]
-    pub priority: Option<i64>,
     #[arg(long, value_parser = names::<ModelClass>())]
     pub model: Option<String>,
-    /// Add dependencies: `WP-3` or `WP-3@accepted`. Comma-separated or repeated.
+    /// Add dependencies by item ID. Comma-separated or repeated.
     #[arg(long, value_delimiter = ',', value_name = "REF")]
     pub add_depends: Vec<String>,
     /// Remove dependencies by item ID. Comma-separated or repeated.
@@ -104,9 +97,6 @@ pub struct ListArgs {
     pub plan: Option<String>,
     #[arg(long)]
     pub track: Option<String>,
-    /// Only items with this tag; repeat to require several.
-    #[arg(long = "tag", value_name = "TAG")]
-    pub tags: Vec<String>,
     #[arg(long, value_parser = names::<ModelClass>())]
     pub model: Option<String>,
 }
@@ -164,9 +154,10 @@ pub fn add(store: &mut Store, ctx: &Ctx<'_>, args: &AddArgs) -> Result<String, E
     let project = ctx.resolve(store)?.project;
     let kind = match args.kind.as_str() {
         "wp" => ItemKind::WorkPackage,
+        "operator" => ItemKind::Operator,
         _ => ItemKind::Todo,
     };
-    let depends = parse_all(&args.depends, DepRef::parse)?;
+    let depends = parse_all(&args.depends, ItemId::parse_item)?;
     let plan = args.plan.as_deref().map(ItemId::parse_plan).transpose()?;
     let model = parse_opt::<ModelClass>(&args.model)?;
 
@@ -184,13 +175,12 @@ pub fn add(store: &mut Store, ctx: &Ctx<'_>, args: &AddArgs) -> Result<String, E
         AddRequest {
             kind,
             title: args.title.clone(),
+            summary: args.summary.clone(),
             spec,
             criteria,
             depends,
             plan,
             track: args.track.clone(),
-            tags: args.tags.clone(),
-            priority: args.priority,
             model,
         },
         &ctx.actor(args.actor.actor.as_deref()),
@@ -208,7 +198,7 @@ pub fn add(store: &mut Store, ctx: &Ctx<'_>, args: &AddArgs) -> Result<String, E
 pub fn edit(store: &mut Store, ctx: &Ctx<'_>, args: &EditArgs) -> Result<String, Error> {
     let project = ctx.resolve(store)?.project;
     let id = ItemId::parse_item(&args.id)?;
-    let add_depends = parse_all(&args.add_depends, DepRef::parse)?;
+    let add_depends = parse_all(&args.add_depends, ItemId::parse_item)?;
     let remove_depends = parse_all(&args.remove_depends, ItemId::parse_item)?;
     let model = parse_opt::<ModelClass>(&args.model)?;
 
@@ -222,12 +212,10 @@ pub fn edit(store: &mut Store, ctx: &Ctx<'_>, args: &EditArgs) -> Result<String,
         &id,
         EditRequest {
             title: args.title.clone(),
+            summary: args.summary.clone(),
             spec,
             criteria,
             track: args.track.clone(),
-            tags_add: args.tags.clone(),
-            tags_remove: args.untags.clone(),
-            priority: args.priority,
             model,
             add_depends,
             remove_depends,
@@ -253,7 +241,6 @@ pub fn list(store: &Store, ctx: &Ctx<'_>, args: &ListArgs) -> Result<String, Err
         triage: parse_opt::<Triage>(&args.triage)?,
         plan: args.plan.as_deref().map(ItemId::parse_plan).transpose()?,
         track: args.track.clone(),
-        tags: args.tags.clone(),
         model: parse_opt::<ModelClass>(&args.model)?,
     };
     let items = item::list(store, &project, &filter)?;
@@ -274,7 +261,7 @@ pub fn show(store: &Store, ctx: &Ctx<'_>, args: &ShowArgs) -> Result<String, Err
 pub struct AddResult {
     pub item: Item,
     /// The dependency edges written.
-    pub depends: Vec<DepRef>,
+    pub depends: Vec<ItemId>,
     pub plan: Option<PlanLink>,
 }
 
@@ -311,7 +298,7 @@ pub struct EditResult {
     pub changed: bool,
     /// Fields whose value changed.
     pub fields: Vec<&'static str>,
-    pub depends_added: Vec<DepRef>,
+    pub depends_added: Vec<ItemId>,
     pub depends_removed: Vec<ItemId>,
 }
 
@@ -347,9 +334,8 @@ pub struct ListRow {
     pub state: State,
     pub triage: Triage,
     pub title: String,
+    pub summary: Option<String>,
     pub track: Option<String>,
-    pub tags: Vec<String>,
-    pub priority: i64,
     pub model: Option<ModelClass>,
 }
 
@@ -361,9 +347,8 @@ impl ListRow {
             state: item.state,
             triage: item.triage,
             title: item.title,
+            summary: item.summary,
             track: item.track,
-            tags: item.tags,
-            priority: item.priority,
             model: item.model_class,
         }
     }
@@ -374,7 +359,36 @@ impl Render for ListResult {
         if self.items.is_empty() {
             return "no items".to_string();
         }
-        let rows: Vec<[String; 5]> = self
+        self.render_table(terminal_width())
+    }
+}
+
+/// The width to fit `list` into: the `COLUMNS` variable when the shell
+/// exports it, else 80. (No terminal crate, so no direct query.)
+fn terminal_width() -> usize {
+    std::env::var("COLUMNS")
+        .ok()
+        .and_then(|v| v.trim().parse::<usize>().ok())
+        .filter(|w| *w > 0)
+        .unwrap_or(80)
+}
+
+/// Cut `text` to at most `max` characters, ending in `…` when it was cut.
+fn truncate(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_string();
+    }
+    let kept: String = text.chars().take(max.saturating_sub(1)).collect();
+    format!("{kept}…")
+}
+
+impl ListResult {
+    /// Columns: ID, STATE, TRIAGE, TITLE (with the summary after it), TRACK.
+    /// Only summaries are cut to fit `width`; titles are never cut, so a very
+    /// narrow terminal simply wraps.
+    fn render_table(&self, width: usize) -> String {
+        let len = |s: &str| s.chars().count();
+        let cells: Vec<[String; 4]> = self
             .items
             .iter()
             .map(|i| {
@@ -382,37 +396,54 @@ impl Render for ListResult {
                     i.id.to_string(),
                     i.state.as_str().to_string(),
                     i.triage.as_str().to_string(),
-                    i.title.clone(),
                     i.track.clone().unwrap_or_else(|| "-".to_string()),
                 ]
             })
             .collect();
-        let header = ["ID", "STATE", "TRIAGE", "TITLE", "TRACK"].map(String::from);
-        // Pad every column but the last to its widest cell.
-        let mut widths = [0usize; 4];
-        for row in std::iter::once(&header).chain(rows.iter()) {
-            for (w, cell) in widths.iter_mut().zip(row.iter()) {
-                *w = (*w).max(cell.chars().count());
+        let header = ["ID", "STATE", "TRIAGE", "TRACK"].map(String::from);
+        // Widths of the ID, STATE, TRIAGE and TRACK columns.
+        let mut w = [0usize; 4];
+        for row in std::iter::once(&header).chain(cells.iter()) {
+            for (w, cell) in w.iter_mut().zip(row.iter()) {
+                *w = (*w).max(len(cell));
             }
         }
-        std::iter::once(&header)
-            .chain(rows.iter())
-            .map(|row| {
-                format!(
-                    "{:<w0$}  {:<w1$}  {:<w2$}  {:<w3$}  {}",
-                    row[0],
-                    row[1],
-                    row[2],
-                    row[3],
-                    row[4],
-                    w0 = widths[0],
-                    w1 = widths[1],
-                    w2 = widths[2],
-                    w3 = widths[3],
-                )
+        // What is left for the title column once the others and the
+        // two-space gaps between the five columns are taken out.
+        let title_budget = width.saturating_sub(w[0] + w[1] + w[2] + w[3] + 4 * 2);
+
+        let titles: Vec<String> = self
+            .items
+            .iter()
+            .map(|i| {
+                let Some(summary) = &i.summary else {
+                    return i.title.clone();
+                };
+                let sep = " — ";
+                let room = title_budget.saturating_sub(len(&i.title) + len(sep));
+                if room >= 2 {
+                    format!("{}{sep}{}", i.title, truncate(summary, room))
+                } else {
+                    i.title.clone()
+                }
             })
-            .collect::<Vec<_>>()
-            .join("\n")
+            .collect();
+        let title_w = titles.iter().map(|t| len(t)).max().unwrap_or(0).max(5);
+
+        let line = |id: &str, state: &str, triage: &str, title: &str, track: &str| {
+            format!(
+                "{id:<w0$}  {state:<w1$}  {triage:<w2$}  {title:<tw$}  {track}",
+                w0 = w[0],
+                w1 = w[1],
+                w2 = w[2],
+                tw = title_w,
+            )
+        };
+        let mut lines = vec![line("ID", "STATE", "TRIAGE", "TITLE", "TRACK")];
+        for (row, title) in cells.iter().zip(&titles) {
+            lines.push(line(&row[0], &row[1], &row[2], title, &row[3]));
+        }
+        lines.join("\n")
     }
 }
 
@@ -428,6 +459,7 @@ impl Render for ShowRaw {
         let dash = |v: &Option<String>| v.clone().unwrap_or_else(|| "-".to_string());
         let mut lines = vec![
             format!("{}  {}", item.id, item.title),
+            format!("summary: {}", dash(&item.summary)),
             format!(
                 "kind: {}  state: {}  triage: {}",
                 item.kind.as_str(),
@@ -435,36 +467,28 @@ impl Render for ShowRaw {
                 item.triage.as_str()
             ),
             format!(
-                "review: {}  acceptance: {}  model: {}  priority: {}",
-                item.review_mode.as_str(),
-                item.acceptance_mode.as_str(),
+                "model: {}  track: {}  checks: {}",
                 item.model_class.map_or("-", |m| m.as_str()),
-                item.priority
-            ),
-            format!(
-                "track: {}  tags: {}",
                 dash(&item.track),
-                if item.tags.is_empty() {
+                if item.checks.is_empty() {
                     "-".to_string()
                 } else {
-                    item.tags.join(", ")
+                    item.checks.join(", ")
                 }
             ),
             format!(
-                "owner: {}  claimed: {}  done: {}",
+                "risk: {}  reason: {}",
+                item.risk.map_or("-", |r| r.as_str()),
+                dash(&item.risk_reason)
+            ),
+            format!(
+                "owner: {}  claimed: {}  from plan version: {}",
                 dash(&item.owner),
                 item.claimed_at
                     .as_deref()
                     .map_or("-".to_string(), |t| time::relative(t, now)),
-                item.done_at
-                    .as_deref()
-                    .map_or("-".to_string(), |t| time::relative(t, now)),
-            ),
-            format!(
-                "from plan version: {}  locally edited: {}",
                 item.source_plan_version
                     .map_or("-".to_string(), |v| v.to_string()),
-                item.locally_edited
             ),
             format!(
                 "created {}, updated {}",

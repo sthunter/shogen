@@ -1,0 +1,8 @@
+---
+source: tests/items.rs
+assertion_line: 562
+expression: narrow
+---
+ID   STATE  TRIAGE   TITLE                   TRACK
+T-1  open   backlog  title — a summary tha…  -
+T-2  open   backlog  no summary here         -

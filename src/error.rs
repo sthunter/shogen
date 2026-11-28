@@ -124,6 +124,14 @@ pub enum Error {
         to: String,
     },
 
+    #[error("only the operator can create an operator item (acting as {actor})")]
+    OperatorOnly { actor: String },
+
+    #[error(
+        "{id} came from a plan, so it changes only through the plan: edit the plan file and re-import"
+    )]
+    PlanOwned { id: String },
+
     #[error("nothing to edit: pass at least one change flag")]
     NothingToEdit,
 
@@ -161,6 +169,8 @@ impl Error {
             Error::Cycle { .. } => "cycle",
             Error::EdgeKindNotAllowed { .. } => "edge_kind_not_allowed",
             Error::EdgeExists { .. } => "edge_exists",
+            Error::OperatorOnly { .. } => "operator_only",
+            Error::PlanOwned { .. } => "plan_owned",
             Error::NothingToEdit => "nothing_to_edit",
             Error::StoreCorrupt { .. } => "store_corrupt",
         }
@@ -174,7 +184,9 @@ impl Error {
             Error::StoreIo { .. } => ErrorKind::Internal,
             Error::Db(_) => ErrorKind::Internal,
             Error::MigrationFailed { .. } => ErrorKind::Internal,
-            Error::StoreTooNew { .. } => ErrorKind::Refused,
+            Error::StoreTooNew { .. } | Error::OperatorOnly { .. } | Error::PlanOwned { .. } => {
+                ErrorKind::Refused
+            }
             Error::Json(_) => ErrorKind::Internal,
             Error::NoProject | Error::ProjectNotFound { .. } => ErrorKind::NotFound,
             Error::InvalidName { .. }
@@ -218,9 +230,13 @@ impl Error {
             }
             Error::BadRef { text, .. } => json!({ "text": text }),
             Error::InvalidValue { field, .. } => json!({ "field": field }),
-            Error::ItemNotFound { id } | Error::UnknownTarget { id } | Error::SelfEdge { id } => {
+            Error::ItemNotFound { id }
+            | Error::UnknownTarget { id }
+            | Error::SelfEdge { id }
+            | Error::PlanOwned { id } => {
                 json!({ "id": id })
             }
+            Error::OperatorOnly { actor } => json!({ "actor": actor }),
             Error::Cycle { path } => json!({ "path": path }),
             Error::EdgeKindNotAllowed {
                 edge_type,
