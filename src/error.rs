@@ -8,6 +8,8 @@ use std::path::PathBuf;
 
 use serde_json::{Value, json};
 
+use crate::plan::Problem;
+
 /// Broad failure category. The binary maps each kind to a process exit code;
 /// the library never deals in exit codes directly.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -170,6 +172,15 @@ pub enum Error {
         why: String,
     },
 
+    #[error("{id} already exists in this project; re-importing a plan arrives with T-8")]
+    ReimportUnsupported { id: String },
+
+    #[error("plan not found: {id}")]
+    PlanNotFound { id: String },
+
+    #[error("the plan has {} validation error(s):\n{}", errors.len(), format_problems(errors))]
+    PlanInvalid { errors: Vec<Problem> },
+
     #[error("nothing to edit: pass at least one change flag")]
     NothingToEdit,
 
@@ -215,6 +226,9 @@ impl Error {
             Error::EmptyHandoff => "empty_handoff",
             Error::HandoffRequired { .. } => "handoff_required",
             Error::ReasonRequired { .. } => "reason_required",
+            Error::ReimportUnsupported { .. } => "reimport_unsupported",
+            Error::PlanNotFound { .. } => "plan_not_found",
+            Error::PlanInvalid { .. } => "plan_invalid",
             Error::NothingToEdit => "nothing_to_edit",
             Error::StoreCorrupt { .. } => "store_corrupt",
         }
@@ -233,7 +247,10 @@ impl Error {
             | Error::PlanOwned { .. }
             | Error::AlreadyClaimed { .. }
             | Error::InvalidTransition { .. }
-            | Error::NotReady { .. } => ErrorKind::Refused,
+            | Error::NotReady { .. }
+            | Error::ReimportUnsupported { .. } => ErrorKind::Refused,
+            Error::PlanNotFound { .. } => ErrorKind::NotFound,
+            Error::PlanInvalid { .. } => ErrorKind::Validation,
             Error::Json(_) => ErrorKind::Internal,
             Error::NoProject | Error::ProjectNotFound { .. } => ErrorKind::NotFound,
             Error::InvalidName { .. }
@@ -283,7 +300,9 @@ impl Error {
             Error::ItemNotFound { id }
             | Error::UnknownTarget { id }
             | Error::SelfEdge { id }
-            | Error::PlanOwned { id } => {
+            | Error::PlanOwned { id }
+            | Error::ReimportUnsupported { id }
+            | Error::PlanNotFound { id } => {
                 json!({ "id": id })
             }
             Error::OperatorOnly { actor, .. } => json!({ "actor": actor }),
@@ -304,6 +323,7 @@ impl Error {
                 json!({ "id": id, "verb": verb, "why": why })
             }
             Error::Cycle { path } => json!({ "path": path }),
+            Error::PlanInvalid { errors } => json!({ "errors": errors }),
             Error::EdgeKindNotAllowed {
                 edge_type,
                 from,
@@ -326,6 +346,15 @@ impl Error {
             | Error::Json(_) => json!({}),
         }
     }
+}
+
+/// One problem per line: `  line 12: unknown_key: ...`.
+fn format_problems(problems: &[Problem]) -> String {
+    problems
+        .iter()
+        .map(|p| format!("  line {}: {}: {}", p.line, p.code, p.message))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn format_allowed(allowed: &[&str]) -> String {
@@ -381,6 +410,15 @@ mod tests {
                 reasons: vec!["triage is backlog, not ready".into()],
             },
             Error::EmptyHandoff,
+            Error::ReimportUnsupported {
+                id: "PLAN-1".into(),
+            },
+            Error::PlanNotFound {
+                id: "PLAN-9".into(),
+            },
+            Error::PlanInvalid {
+                errors: vec![Problem::new(3, "unknown_key", "x")],
+            },
             Error::HandoffRequired {
                 id: "T-1".into(),
                 verb: "done",

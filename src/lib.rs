@@ -9,6 +9,7 @@ pub mod error;
 pub mod item;
 pub mod model;
 pub mod output;
+pub mod plan;
 pub mod project;
 pub mod store;
 
