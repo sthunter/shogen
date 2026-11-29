@@ -164,6 +164,11 @@ pub struct NewItem {
     pub checks: Vec<String>,
     pub track: Option<String>,
     pub model_class: Option<ModelClass>,
+    /// Set only by plan import.
+    pub risk: Option<Risk>,
+    pub risk_reason: Option<String>,
+    /// The plan version the item came from; `None` for items created with `add`.
+    pub source_plan_version: Option<i64>,
 }
 
 impl NewItem {
@@ -180,6 +185,9 @@ impl NewItem {
             checks: Vec::new(),
             track: None,
             model_class: None,
+            risk: None,
+            risk_reason: None,
+            source_plan_version: None,
         }
     }
 }

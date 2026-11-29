@@ -4,6 +4,7 @@
 pub mod board;
 pub mod item;
 pub mod lifecycle;
+pub mod plan;
 pub mod project;
 pub mod usage;
 
@@ -72,6 +73,9 @@ pub enum Command {
     Triage(lifecycle::TriageArgs),
     /// Cancel one or more items.
     Cancel(lifecycle::CancelArgs),
+    /// Import, activate, list and show plans.
+    #[command(subcommand)]
+    Plan(plan::PlanCommand),
 }
 
 /// What the commands need besides the store.
@@ -147,6 +151,7 @@ pub fn dispatch(cli: &Cli, command: &Command, home: &Path) -> Result<String, Err
         Command::Note(args) => lifecycle::note(&mut store, &ctx, args),
         Command::Triage(args) => lifecycle::triage(&mut store, &ctx, args),
         Command::Cancel(args) => lifecycle::cancel(&mut store, &ctx, args),
+        Command::Plan(sub) => plan::run(&mut store, &ctx, sub),
     }
 }
 

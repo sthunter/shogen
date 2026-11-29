@@ -198,8 +198,9 @@ pub fn insert_item(
     let checks = serde_json::to_string(&new.checks)?;
     conn.execute(
         "INSERT INTO items (project_id, id, kind, title, summary, spec, criteria, state,
-            triage, checks, track, model_class, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'open', ?8, ?9, ?10, ?11, ?12, ?12)",
+            triage, checks, track, model_class, risk, risk_reason, source_plan_version,
+            created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'open', ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?15)",
         params![
             project_id,
             id.to_string(),
@@ -212,6 +213,9 @@ pub fn insert_item(
             checks,
             new.track,
             new.model_class.map(ModelClass::as_str),
+            new.risk.map(Risk::as_str),
+            new.risk_reason,
+            new.source_plan_version,
             now,
         ],
     )?;

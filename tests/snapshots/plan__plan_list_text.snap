@@ -1,0 +1,5 @@
+---
+source: tests/plan.rs
+expression: list
+---
+PLAN-2  active             v1   0/6 accepted  Gated

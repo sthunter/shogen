@@ -43,7 +43,7 @@ pub use crate::model::OPERATOR;
 /// The checks a new item starts with, resolved now and stored as is, so a
 /// later package that adds a check kind never changes existing items.
 /// Empty until T-11 adds the project's default checks.
-fn default_checks(_project: &Project) -> Vec<String> {
+pub(crate) fn default_checks(_project: &Project) -> Vec<String> {
     Vec::new()
 }
 
