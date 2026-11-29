@@ -108,3 +108,30 @@ pub fn notes_for_item(
     }
     Ok(out)
 }
+
+/// Every note on any of `item_ids`, oldest first.
+pub fn notes_for_items(
+    conn: &Connection,
+    project_id: i64,
+    item_ids: &[ItemId],
+) -> Result<Vec<Note>, Error> {
+    if item_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    // `?2, ?3, ...`: one placeholder per ID, so IDs are never spliced into SQL.
+    let placeholders: Vec<String> = (0..item_ids.len()).map(|i| format!("?{}", i + 2)).collect();
+    let sql = format!(
+        "SELECT id, item_id, kind, subkind, body, author, created_at
+         FROM notes WHERE project_id = ?1 AND item_id IN ({}) ORDER BY id",
+        placeholders.join(", ")
+    );
+    let mut values: Vec<rusqlite::types::Value> = vec![project_id.into()];
+    values.extend(item_ids.iter().map(|id| id.to_string().into()));
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map(rusqlite::params_from_iter(values), raw_note)?;
+    let mut out = Vec::new();
+    for raw in rows {
+        out.push(raw?.into_note()?);
+    }
+    Ok(out)
+}

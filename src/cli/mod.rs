@@ -6,6 +6,7 @@ pub mod item;
 pub mod lifecycle;
 pub mod plan;
 pub mod project;
+pub mod prompt;
 pub mod usage;
 
 use std::path::{Path, PathBuf};
@@ -53,8 +54,10 @@ pub enum Command {
     Edit(item::EditArgs),
     /// List items, optionally filtered.
     List(item::ListArgs),
-    /// Show an item.
+    /// Show an item's context: the item, its plan, readiness, upstream handoffs and notes.
     Show(item::ShowArgs),
+    /// Print the prompt an agent session starts from: context plus the protocol.
+    Prompt(prompt::PromptArgs),
     /// List ready items, in the order `next` picks them.
     Ready(board::ReadyArgs),
     /// Pick the next ready task, and say why.
@@ -142,6 +145,7 @@ pub fn dispatch(cli: &Cli, command: &Command, home: &Path) -> Result<String, Err
         Command::Edit(args) => item::edit(&mut store, &ctx, args),
         Command::List(args) => item::list(&store, &ctx, args),
         Command::Show(args) => item::show(&store, &ctx, args),
+        Command::Prompt(args) => prompt::prompt(&store, &ctx, args),
         Command::Ready(args) => board::ready(&store, &ctx, args),
         Command::Next(args) => board::next(&store, &ctx, args),
         Command::Status => board::status_cmd(&store, &ctx),

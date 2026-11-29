@@ -1,9 +1,8 @@
 ---
 source: tests/cli.rs
-assertion_line: 42
 expression: value
 ---
 {
-  "usage": "shogen: local plan tracker for AI coding agents.\n\nShogen is the source of truth for planned work in this project.\nCommands for agents (claim, note, done, release) arrive in later builds.\n\n  shogen --version    print the version\n  shogen --help       list options\n  --json              machine-readable output on any command\n",
+  "usage": "shogen: local plan tracker for AI coding agents.\n\nShogen is the source of truth for planned work in this project. Don't keep\nplans, notes or todo lists in Markdown files in the repo; record them here.\n\nStarting work on an item:\n  shogen prompt <id>                  your context and protocol; start here\n  shogen claim <id>                   claim it before you start\n  shogen show <id>                    re-read the context at any time\n  shogen note <id> --kind <kind> ...  progress, finding, assumption or gap\n  shogen done <id> --handoff -        finish, with the handoff on stdin\n  shogen release <id> --handoff -     stop early and hand it back\n\nLooking around:\n  shogen status                       the project at a glance\n  shogen list | ready                 items, or the ones that can start now\n  shogen plan list | plan show <id>   plans and their waves\n\nEvery command takes --json. shogen <command> --help explains each one.\n",
   "version": "[version]"
 }

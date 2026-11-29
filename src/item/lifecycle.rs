@@ -18,6 +18,7 @@ use crate::model::transitions::{self, Requirement, TransitionCtx, Verb};
 use crate::model::{
     HandoffSubkind, Item, ItemId, Named, Note, NoteKind, Project, State, Triage, time,
 };
+use crate::slice;
 use crate::store::{Store, events, items, notes, snapshot};
 
 // --------------------------------------------------------------------- claim
@@ -37,6 +38,10 @@ pub struct Claimed {
 /// 2. role (`operator_only` for operator items);
 /// 3. state (`already_claimed` if `in_progress`, else `invalid_transition`);
 /// 4. readiness evaluated against the transaction's snapshot (`not_ready`).
+///
+/// The `claimed` event stores the item's prompt (T-7) as it stood just
+/// before the claim, with its sha256 and size: the record of what the
+/// session saw. It is the same text `prompt <id>` prints at the same time.
 pub fn claim(
     store: &mut Store,
     project: &Project,
@@ -79,6 +84,10 @@ pub fn claim(
             });
         }
 
+        // Built before the state changes, so it matches `prompt` run just
+        // before the claim.
+        let prompt = slice::prompt_in_tx(tx, project, id, registry, now)?;
+
         if !items::claim_item(tx, project.id, id, actor, &now_str)? {
             return Err(Error::StoreCorrupt {
                 message: format!("claim {id} updated no row"),
@@ -90,7 +99,11 @@ pub fn claim(
             Some(&id.to_string()),
             "claimed",
             actor,
-            &json!({}),
+            &json!({
+                "prompt": prompt.text,
+                "sha256": prompt.sha256,
+                "size_chars": prompt.size_chars,
+            }),
             &now_str,
         )?;
 

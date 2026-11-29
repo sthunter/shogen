@@ -750,8 +750,16 @@ fn show_and_edit_report_bad_input_with_the_right_codes() {
         &["edit", "T-1", "--add-depends", "T-2@someday"],
     );
     assert_eq!((code, v["error"]["code"].as_str()), (2, Some("bad_ref")));
-    // Plain `show` (the context slice) doesn't exist yet.
+    // Plain `show` is the context slice (T-7), with the same not-found code.
     let (code, v) = run(&w, "alpha", &["show", "T-1"]);
+    assert_eq!((code, v["id"].as_str()), (0, Some("T-1")));
+    let (code, v) = run(&w, "alpha", &["show", "T-9"]);
+    assert_eq!(
+        (code, v["error"]["code"].as_str()),
+        (3, Some("item_not_found"))
+    );
+    // --raw and --independent are different views; asking for both is a usage error.
+    let (code, v) = run(&w, "alpha", &["show", "T-1", "--raw", "--independent"]);
     assert_eq!((code, v["error"]["code"].as_str()), (2, Some("usage")));
 }
 

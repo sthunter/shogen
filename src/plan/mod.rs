@@ -270,7 +270,8 @@ pub struct ImportRequest<'a> {
     pub now: Timestamp,
 }
 
-fn sha256_hex(text: &str) -> String {
+/// Lowercase hex sha256 of `text`: plan sources and prompt snapshots.
+pub(crate) fn sha256_hex(text: &str) -> String {
     let digest = Sha256::digest(text.as_bytes());
     digest.iter().map(|b| format!("{b:02x}")).collect()
 }
