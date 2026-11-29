@@ -1,0 +1,382 @@
+//! `plan import`, `plan activate`, `plan list` and `plan show`: clap
+//! definitions and text rendering over `shogen::plan`.
+
+use std::path::PathBuf;
+
+use clap::{Args, Subcommand};
+use jiff::Timestamp;
+use serde::Serialize;
+use shogen::Error;
+use shogen::derive::checks::Registry;
+use shogen::model::{ItemId, Named, time};
+use shogen::output::Render;
+use shogen::plan::{
+    self, Activated, ImportReport, ImportRequest, ItemSpec, PlanDetail, PlanSummary, Preflight,
+    Problem,
+};
+use shogen::store::Store;
+
+use super::item::ActorArg;
+use super::{Ctx, emit};
+
+#[derive(Debug, Subcommand)]
+pub enum PlanCommand {
+    /// Check a plan file and show what importing it would write; --apply writes it.
+    Import(ImportArgs),
+    /// Show the preflight, then make a draft plan active.
+    Activate(ActivateArgs),
+    /// List the project's plans with their progress.
+    List,
+    /// Show a plan's header, version, progress and items.
+    Show(ShowArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct ImportArgs {
+    /// The plan's Markdown file.
+    pub file: PathBuf,
+    /// Write the plan (without it, nothing is written).
+    #[arg(long)]
+    pub apply: bool,
+    #[command(flatten)]
+    pub actor: ActorArg,
+}
+
+#[derive(Debug, Args)]
+pub struct ActivateArgs {
+    /// Plan ID, such as PLAN-1.
+    pub id: String,
+    #[command(flatten)]
+    pub actor: ActorArg,
+}
+
+#[derive(Debug, Args)]
+pub struct ShowArgs {
+    /// Plan ID, such as PLAN-1.
+    pub id: String,
+}
+
+pub fn run(store: &mut Store, ctx: &Ctx<'_>, command: &PlanCommand) -> Result<String, Error> {
+    let project = ctx.resolve(store)?.project;
+    let registry = Registry::builtin();
+    match command {
+        PlanCommand::Import(args) => {
+            let actor = ctx.actor(args.actor.actor.as_deref());
+            let req = ImportRequest {
+                path: &args.file,
+                apply: args.apply,
+                actor: &actor,
+                now: ctx.now()?,
+            };
+            let report = plan::import(store, &project, &req, &registry)?;
+            emit(&Import(report), ctx.json)
+        }
+        PlanCommand::Activate(args) => {
+            let id = ItemId::parse_plan(&args.id)?;
+            let actor = ctx.actor(args.actor.actor.as_deref());
+            let activated = plan::activate(store, &project, &id, &actor, ctx.now()?)?;
+            emit(&Activate(activated), ctx.json)
+        }
+        PlanCommand::List => {
+            let plans = plan::list(store, &project, &registry, ctx.now()?)?;
+            emit(&List { plans }, ctx.json)
+        }
+        PlanCommand::Show(args) => {
+            let id = ItemId::parse_plan(&args.id)?;
+            let now = ctx.now()?;
+            let detail = plan::show(store, &project, &id, &registry, now)?;
+            emit(&Show { detail, now }, ctx.json)
+        }
+    }
+}
+
+// ----------------------------------------------------------------- helpers
+
+fn list_or_none(names: &[String]) -> String {
+    if names.is_empty() {
+        "none".to_string()
+    } else {
+        names.join(", ")
+    }
+}
+
+fn ids_or_none(ids: &[ItemId]) -> String {
+    if ids.is_empty() {
+        "none".to_string()
+    } else {
+        ids.iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+}
+
+/// Every line of `text`, indented; blank lines stay blank.
+fn indent(text: &str, by: &str) -> String {
+    text.lines()
+        .map(|l| {
+            if l.is_empty() {
+                String::new()
+            } else {
+                format!("{by}{l}")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn id_width<'a>(ids: impl Iterator<Item = &'a ItemId>) -> usize {
+    ids.map(|i| i.to_string().len()).max().unwrap_or(0)
+}
+
+/// `T-4  Title — summary`.
+fn title_line(id: &ItemId, width: usize, title: &str, summary: Option<&str>) -> String {
+    let mut line = format!("{:<width$}  {title}", id.to_string());
+    if let Some(summary) = summary {
+        line.push_str(" — ");
+        line.push_str(summary);
+    }
+    line
+}
+
+fn render_preflight(p: &Preflight, out: &mut Vec<String>) {
+    out.push("Preflight".to_string());
+    out.push(format!("  Plan checks: {}", list_or_none(&p.plan_checks)));
+    out.push(format!("  Item checks: {}", list_or_none(&p.item_checks)));
+    if p.custom_checks.is_empty() {
+        out.push("  Items with their own checks: none".to_string());
+    } else {
+        out.push("  Items with their own checks:".to_string());
+        for c in &p.custom_checks {
+            out.push(format!("    {}: {}", c.id, list_or_none(&c.checks)));
+        }
+    }
+    if p.operator_items.is_empty() {
+        out.push("  Operator items: none".to_string());
+    } else {
+        out.push("  Operator items:".to_string());
+        let width = id_width(p.operator_items.iter().map(|g| &g.id));
+        for gate in &p.operator_items {
+            out.push(format!(
+                "    {}",
+                title_line(&gate.id, width, &gate.title, None)
+            ));
+            out.push(format!(
+                "    {:width$}  waiting: {}",
+                "",
+                ids_or_none(&gate.waiting)
+            ));
+        }
+    }
+    if p.high_risk.is_empty() {
+        out.push("  High risk: none".to_string());
+    } else {
+        out.push("  High risk:".to_string());
+        let width = id_width(p.high_risk.iter().map(|h| &h.id));
+        for h in &p.high_risk {
+            out.push(format!("    {:<width$}  {}", h.id.to_string(), h.reason));
+        }
+    }
+    out.push(format!(
+        "  Base: {}",
+        p.base.map_or("none".to_string(), |b| format!("v{b}"))
+    ));
+    if p.success_criteria.is_empty() {
+        out.push("  Success criteria: none".to_string());
+    } else {
+        out.push("  Success criteria:".to_string());
+        out.push(indent(&p.success_criteria, "    "));
+    }
+}
+
+fn render_items(items: &[ItemSpec], out: &mut Vec<String>) {
+    out.push(format!("Items ({})", items.len()));
+    let width = id_width(items.iter().map(|i| &i.id));
+    for item in items {
+        out.push(format!(
+            "  {}",
+            title_line(&item.id, width, &item.title, item.summary.as_deref())
+        ));
+        let mut facts = vec![
+            item.kind.as_str().to_string(),
+            item.triage.as_str().to_string(),
+            format!("checks: {}", list_or_none(&item.checks)),
+            format!("depends: {}", ids_or_none(&item.depends)),
+        ];
+        if let Some(risk) = item.risk {
+            facts.push(format!("risk: {}", risk.as_str()));
+        }
+        out.push(format!("  {:width$}  {}", "", facts.join(", ")));
+    }
+}
+
+fn render_problems(title: &str, problems: &[Problem], out: &mut Vec<String>) {
+    out.push(format!("{title} ({})", problems.len()));
+    for p in problems {
+        out.push(format!("  line {}: {}: {}", p.line, p.code, p.message));
+    }
+}
+
+// -------------------------------------------------------------------- import
+
+#[derive(Debug, Serialize)]
+#[serde(transparent)]
+pub struct Import(pub ImportReport);
+
+impl Render for Import {
+    fn render_text(&self) -> String {
+        let r = &self.0;
+        let id = r
+            .plan
+            .id
+            .as_ref()
+            .map_or("(no id)".to_string(), ToString::to_string);
+        let mut out = vec![format!("{id}  {}", r.plan.title)];
+        out.push(match (r.applied, r.version) {
+            (true, Some(v)) => format!(
+                "Imported as version {v}, status draft. Activate it with: shogen plan activate {id}"
+            ),
+            _ if r.errors.is_empty() => {
+                "Dry run: nothing written. Re-run with --apply to import.".to_string()
+            }
+            _ => "Dry run: nothing written. Fix the errors below before --apply.".to_string(),
+        });
+        let short: String = r.source.sha256.chars().take(12).collect();
+        out.push(format!("Source: {} (sha256 {short})", r.source.path));
+        out.push(String::new());
+        render_preflight(&r.preflight, &mut out);
+        out.push(String::new());
+        render_items(&r.items, &mut out);
+        out.push(String::new());
+        if r.errors.is_empty() {
+            out.push("No errors.".to_string());
+        } else {
+            render_problems("Errors", &r.errors, &mut out);
+        }
+        if !r.warnings.is_empty() {
+            render_problems("Warnings", &r.warnings, &mut out);
+        }
+        out.join("\n")
+    }
+}
+
+// ------------------------------------------------------------------ activate
+
+#[derive(Debug, Serialize)]
+#[serde(transparent)]
+pub struct Activate(pub Activated);
+
+impl Render for Activate {
+    fn render_text(&self) -> String {
+        let mut out = Vec::new();
+        render_preflight(&self.0.preflight, &mut out);
+        out.push(String::new());
+        out.push(format!("Activated {}.", self.0.id));
+        out.join("\n")
+    }
+}
+
+// ---------------------------------------------------------------------- list
+
+#[derive(Debug, Serialize)]
+pub struct List {
+    pub plans: Vec<PlanSummary>,
+}
+
+fn version_text(v: Option<u32>) -> String {
+    v.map_or("-".to_string(), |v| format!("v{v}"))
+}
+
+impl Render for List {
+    fn render_text(&self) -> String {
+        if self.plans.is_empty() {
+            return "No plans.".to_string();
+        }
+        let width = id_width(self.plans.iter().map(|p| &p.id));
+        self.plans
+            .iter()
+            .map(|p| {
+                format!(
+                    "{:<width$}  {:<17}  {:<3}  {}/{} accepted  {}",
+                    p.id.to_string(),
+                    p.progress.label(),
+                    version_text(p.version),
+                    p.accepted,
+                    p.items,
+                    p.title
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+}
+
+// ---------------------------------------------------------------------- show
+
+#[derive(Debug, Serialize)]
+#[serde(transparent)]
+pub struct Show {
+    pub detail: PlanDetail,
+    /// For relative times in text.
+    #[serde(skip)]
+    pub now: Timestamp,
+}
+
+impl Render for Show {
+    fn render_text(&self) -> String {
+        let d = &self.detail;
+        let p = &d.plan;
+        let mut out = vec![format!("{}  {}", p.id, p.title)];
+        out.push(format!(
+            "Progress: {} ({} of {} items accepted, {} cancelled)",
+            d.progress.label(),
+            d.accepted,
+            d.items,
+            d.cancelled
+        ));
+        if let Some(v) = &d.latest_version {
+            out.push(format!(
+                "Version: v{}, imported {}",
+                v.version,
+                time::relative(&v.imported_at, self.now)
+            ));
+        }
+        out.push(format!("Plan checks: {}", list_or_none(&p.checks)));
+        out.push(format!("Item checks: {}", list_or_none(&p.item_checks)));
+        out.push(format!(
+            "Merge target: {}",
+            p.merge_target.as_deref().unwrap_or("main")
+        ));
+        if let Some(track) = &p.track {
+            out.push(format!("Track: {track}"));
+        }
+        for (name, text) in [
+            ("Goal", &p.goal),
+            ("Constraints", &p.constraints),
+            ("Non-goals", &p.non_goals),
+            ("Success criteria", &p.success_criteria),
+        ] {
+            if !text.is_empty() {
+                out.push(String::new());
+                out.push(format!("{name}:"));
+                out.push(indent(text, "  "));
+            }
+        }
+        out.push(String::new());
+        out.push(format!("Items ({})", d.rows.len()));
+        let width = id_width(d.rows.iter().map(|r| &r.id));
+        let label_width = d.rows.iter().map(|r| r.label.len()).max().unwrap_or(0);
+        for row in &d.rows {
+            out.push(format!(
+                "  {:<width$}  {:<label_width$}  {}",
+                row.id.to_string(),
+                row.label,
+                match &row.summary {
+                    Some(s) => format!("{} — {s}", row.title),
+                    None => row.title.clone(),
+                }
+            ));
+        }
+        out.join("\n")
+    }
+}
