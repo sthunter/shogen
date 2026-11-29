@@ -1,0 +1,75 @@
+---
+source: tests/slice.rs
+expression: show
+---
+# T-4: Risky
+
+Summary: A change that touches stored data
+Kind: task. State: open. Triage: ready. Model: advanced.
+Checks: none
+Risk: high (migrates real data)
+
+## Spec
+
+Migrate the rows.
+
+## Acceptance criteria
+
+- No row is lost.
+
+## Plan: PLAN-1 v1: Slice fixture
+
+### Goal
+
+Exercise the context slice: one fresh item, one with history, one high-risk item.
+
+### Constraints
+
+- No network.
+
+### Success criteria
+
+- An agent starts from `shogen prompt` alone.
+
+## Readiness: ready
+
+- [x] state is open
+- [x] triaged ready
+- [x] plan PLAN-1 is active
+- [x] T-2 accepted
+
+## Upstream
+
+### T-2: Upstream (done, accepted)
+
+Latest handoff (done, by agent-1, 3h ago):
+
+> ## Summary
+> Laid the groundwork.
+>
+> ## What changed
+> None
+>
+> ## Verification
+> None
+>
+> ## Deviations from spec
+> None
+>
+> ## Not done
+> None
+>
+> ## Follow-ups created
+> None
+>
+> ## Gotchas
+> None
+
+## Related items
+
+Downstream (these depend on this item):
+- OP-1: Sign off
+
+Others in the plan:
+- T-1: Fresh item
+- T-3: With history

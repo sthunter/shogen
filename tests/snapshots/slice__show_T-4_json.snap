@@ -1,0 +1,113 @@
+---
+source: tests/slice.rs
+expression: show_json
+---
+{
+  "id": "T-4",
+  "sections": [
+    {
+      "checks": [],
+      "criteria": "- No row is lost.",
+      "id": "T-4",
+      "key": "item",
+      "kind": "task",
+      "model": "advanced",
+      "risk": "high",
+      "risk_reason": "migrates real data",
+      "spec": "Migrate the rows.",
+      "state": "open",
+      "summary": "A change that touches stored data",
+      "title": "Risky",
+      "triage": "ready"
+    },
+    {
+      "constraints": {
+        "text": "- No network.",
+        "truncated": false
+      },
+      "goal": {
+        "text": "Exercise the context slice: one fresh item, one with history, one high-risk item.",
+        "truncated": false
+      },
+      "id": "PLAN-1",
+      "key": "plan",
+      "non_goals": {
+        "text": "",
+        "truncated": false
+      },
+      "success_criteria": {
+        "text": "- An agent starts from `shogen prompt` alone.",
+        "truncated": false
+      },
+      "title": "Slice fixture",
+      "version": 1
+    },
+    {
+      "key": "readiness",
+      "preconditions": [
+        {
+          "ok": true,
+          "text": "state is open"
+        },
+        {
+          "ok": true,
+          "text": "triaged ready"
+        },
+        {
+          "ok": true,
+          "text": "plan PLAN-1 is active"
+        },
+        {
+          "ok": true,
+          "text": "T-2 accepted"
+        }
+      ],
+      "ready": true
+    },
+    {
+      "items": [
+        {
+          "accepted": true,
+          "id": "T-2",
+          "latest_handoff": {
+            "author": "agent-1",
+            "body": "## Summary\nLaid the groundwork.\n\n## What changed\nNone\n\n## Verification\nNone\n\n## Deviations from spec\nNone\n\n## Not done\nNone\n\n## Follow-ups created\nNone\n\n## Gotchas\nNone",
+            "created_at": "2026-11-28T09:00:00.000Z",
+            "id": 1,
+            "item_id": "T-2",
+            "kind": "handoff",
+            "subkind": "done"
+          },
+          "open_checks": [],
+          "state": "done",
+          "title": "Upstream"
+        }
+      ],
+      "key": "upstream"
+    },
+    {
+      "downstream": [
+        {
+          "id": "OP-1",
+          "title": "Sign off"
+        }
+      ],
+      "in_progress_independent": [],
+      "key": "pointers",
+      "siblings": [
+        {
+          "id": "T-1",
+          "title": "Fresh item"
+        },
+        {
+          "id": "T-3",
+          "title": "With history"
+        }
+      ],
+      "upstream_transitive": []
+    }
+  ],
+  "sha256": "afb1af6d3cf51887dc816936951f49c8668c7ad0c7d6ce873461841d09e22121",
+  "size_chars": 1000,
+  "text": "# T-4: Risky\n\nSummary: A change that touches stored data\nKind: task. State: open. Triage: ready. Model: advanced.\nChecks: none\nRisk: high (migrates real data)\n\n## Spec\n\nMigrate the rows.\n\n## Acceptance criteria\n\n- No row is lost.\n\n## Plan: PLAN-1 v1: Slice fixture\n\n### Goal\n\nExercise the context slice: one fresh item, one with history, one high-risk item.\n\n### Constraints\n\n- No network.\n\n### Success criteria\n\n- An agent starts from `shogen prompt` alone.\n\n## Readiness: ready\n\n- [x] state is open\n- [x] triaged ready\n- [x] plan PLAN-1 is active\n- [x] T-2 accepted\n\n## Upstream\n\n### T-2: Upstream (done, accepted)\n\nLatest handoff (done, by agent-1, 3h ago):\n\n> ## Summary\n> Laid the groundwork.\n>\n> ## What changed\n> None\n>\n> ## Verification\n> None\n>\n> ## Deviations from spec\n> None\n>\n> ## Not done\n> None\n>\n> ## Follow-ups created\n> None\n>\n> ## Gotchas\n> None\n\n## Related items\n\nDownstream (these depend on this item):\n- OP-1: Sign off\n\nOthers in the plan:\n- T-1: Fresh item\n- T-3: With history\n"
+}

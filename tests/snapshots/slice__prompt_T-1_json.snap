@@ -1,0 +1,93 @@
+---
+source: tests/slice.rs
+expression: prompt_json
+---
+{
+  "id": "T-1",
+  "preamble": "You are picking up T-1 in project alpha. Shogen is the source of truth for this work: this prompt is your context, and the commands below are how you report back.\n\n- Claim it first: `shogen claim T-1`.\n- Don't create plan, notes, todo or eval Markdown files in the repo. Record what you learn in Shogen instead.",
+  "protocol": "## Protocol\n\n1. Claim: `shogen claim T-1`. If the claim fails, stop and report the error instead of starting work.\n2. Work from this prompt. Re-read the context at any time with `shogen show T-1`.\n3. Record as you go with `shogen note T-1 --kind <kind> \"<text>\"`:\n   - `progress`: where you are;\n   - `finding`: something you learned that the next session should know;\n   - `assumption`: a question you couldn't settle, and the assumption you went ahead on;\n   - `gap`: something missing that stops the work.\n4. Commit your work.\n5. Finish with `shogen done T-1 --handoff -`, with the handoff on stdin. If you have to stop before you're done, use `shogen release T-1 --handoff -` instead.\n\n**Keep going.** When you hit a question you can't settle, record it and the assumption you're proceeding on with `shogen note T-1 --kind assumption`, then continue. Don't stop to wait for the operator, and don't add gates. If something missing truly stops the work, record a `gap` note and release with a handoff.\n\n**Verification.** Under the handoff's Verification heading, report what you actually ran, one line per acceptance criterion: the command or check, its result, or `skipped` with the reason. Report what you ran, not what should pass.\n\n**Handoff template.** Every heading is required; write \"None\" rather than dropping one:\n\n```markdown\n## Summary\n## What changed\n## Verification\n## Deviations from spec\n## Not done\n## Follow-ups created\n## Gotchas\n```",
+  "sections": [
+    {
+      "checks": [],
+      "criteria": "- The thing exists.",
+      "id": "T-1",
+      "key": "item",
+      "kind": "task",
+      "model": "lightweight",
+      "risk": null,
+      "risk_reason": null,
+      "spec": "Write the thing.",
+      "state": "open",
+      "summary": "An item nothing has happened to yet",
+      "title": "Fresh item",
+      "triage": "ready"
+    },
+    {
+      "constraints": {
+        "text": "- No network.",
+        "truncated": false
+      },
+      "goal": {
+        "text": "Exercise the context slice: one fresh item, one with history, one high-risk item.",
+        "truncated": false
+      },
+      "id": "PLAN-1",
+      "key": "plan",
+      "non_goals": {
+        "text": "",
+        "truncated": false
+      },
+      "success_criteria": {
+        "text": "- An agent starts from `shogen prompt` alone.",
+        "truncated": false
+      },
+      "title": "Slice fixture",
+      "version": 1
+    },
+    {
+      "key": "readiness",
+      "preconditions": [
+        {
+          "ok": true,
+          "text": "state is open"
+        },
+        {
+          "ok": true,
+          "text": "triaged ready"
+        },
+        {
+          "ok": true,
+          "text": "plan PLAN-1 is active"
+        }
+      ],
+      "ready": true
+    },
+    {
+      "downstream": [],
+      "in_progress_independent": [],
+      "key": "pointers",
+      "siblings": [
+        {
+          "id": "T-2",
+          "title": "Upstream"
+        },
+        {
+          "id": "T-3",
+          "title": "With history"
+        },
+        {
+          "id": "T-4",
+          "title": "Risky"
+        },
+        {
+          "id": "OP-1",
+          "title": "Sign off"
+        }
+      ],
+      "upstream_transitive": []
+    }
+  ],
+  "sha256": "f777251bf1382938a9e0cfdc91eaabc5656d7a773736a2915476ad973451bb81",
+  "size_chars": 2402,
+  "text": "You are picking up T-1 in project alpha. Shogen is the source of truth for this work: this prompt is your context, and the commands below are how you report back.\n\n- Claim it first: `shogen claim T-1`.\n- Don't create plan, notes, todo or eval Markdown files in the repo. Record what you learn in Shogen instead.\n\n# T-1: Fresh item\n\nSummary: An item nothing has happened to yet\nKind: task. State: open. Triage: ready. Model: lightweight.\nChecks: none\n\n## Spec\n\nWrite the thing.\n\n## Acceptance criteria\n\n- The thing exists.\n\n## Plan: PLAN-1 v1: Slice fixture\n\n### Goal\n\nExercise the context slice: one fresh item, one with history, one high-risk item.\n\n### Constraints\n\n- No network.\n\n### Success criteria\n\n- An agent starts from `shogen prompt` alone.\n\n## Readiness: ready\n\n- [x] state is open\n- [x] triaged ready\n- [x] plan PLAN-1 is active\n\n## Related items\n\nOthers in the plan:\n- T-2: Upstream\n- T-3: With history\n- T-4: Risky\n- OP-1: Sign off\n\n## Protocol\n\n1. Claim: `shogen claim T-1`. If the claim fails, stop and report the error instead of starting work.\n2. Work from this prompt. Re-read the context at any time with `shogen show T-1`.\n3. Record as you go with `shogen note T-1 --kind <kind> \"<text>\"`:\n   - `progress`: where you are;\n   - `finding`: something you learned that the next session should know;\n   - `assumption`: a question you couldn't settle, and the assumption you went ahead on;\n   - `gap`: something missing that stops the work.\n4. Commit your work.\n5. Finish with `shogen done T-1 --handoff -`, with the handoff on stdin. If you have to stop before you're done, use `shogen release T-1 --handoff -` instead.\n\n**Keep going.** When you hit a question you can't settle, record it and the assumption you're proceeding on with `shogen note T-1 --kind assumption`, then continue. Don't stop to wait for the operator, and don't add gates. If something missing truly stops the work, record a `gap` note and release with a handoff.\n\n**Verification.** Under the handoff's Verification heading, report what you actually ran, one line per acceptance criterion: the command or check, its result, or `skipped` with the reason. Report what you ran, not what should pass.\n\n**Handoff template.** Every heading is required; write \"None\" rather than dropping one:\n\n```markdown\n## Summary\n## What changed\n## Verification\n## Deviations from spec\n## Not done\n## Follow-ups created\n## Gotchas\n```\n"
+}
