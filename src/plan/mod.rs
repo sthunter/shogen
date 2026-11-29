@@ -25,8 +25,8 @@ use crate::derive::{Snapshot, evaluate};
 use crate::error::Error;
 use crate::model::edges::EdgeType;
 use crate::model::{
-    Item, ItemId, ItemKind, ModelClass, NewItem, OPERATOR, PlanRecord, PlanStatus, PlanVersion,
-    Project, Risk, State, Triage, time,
+    Item, ItemId, ItemKind, ModelClass, Named, NewItem, OPERATOR, PlanRecord, PlanStatus,
+    PlanVersion, Project, Risk, State, Triage, plan_transition, plan_verbs_from, time,
 };
 use crate::store::snapshot::{load_snapshot, load_snapshot_in_tx};
 use crate::store::{Store, edges, events, items, plans};
@@ -528,14 +528,14 @@ pub fn activate(
     store.write(|tx| {
         let record = plans::find_plan(tx, project.id, id)?
             .ok_or_else(|| Error::PlanNotFound { id: id.to_string() })?;
-        if record.status == PlanStatus::Active {
-            return Err(Error::InvalidTransition {
-                id: id.to_string(),
-                verb: "activate",
-                state: "active",
-                allowed: Vec::new(),
-            });
-        }
+        let verb = "activate";
+        let refused = |state: PlanStatus| Error::InvalidTransition {
+            id: id.to_string(),
+            verb,
+            state: state.as_str(),
+            allowed: plan_verbs_from(state),
+        };
+        let to = plan_transition(verb, record.status).ok_or_else(|| refused(record.status))?;
         let version = plans::latest_version(tx, project.id, id)?;
         let snapshot = load_snapshot_in_tx(tx, project)?;
         let spec = PlanSpec {
@@ -543,7 +543,13 @@ pub fn activate(
             items: stored_items(&snapshot, id),
         };
         let now = time::format(now);
-        plans::activate_plan(tx, project.id, id, &now)?;
+        // Compare-and-set on the status just read. Inside `BEGIN IMMEDIATE`
+        // nothing else can change it in between, but if the row didn't match,
+        // write nothing rather than an `activated` event for a plan that
+        // isn't active.
+        if !plans::set_status(tx, project.id, id, record.status, to, &now)? {
+            return Err(refused(record.status));
+        }
         events::insert(
             tx,
             project.id,
@@ -555,7 +561,7 @@ pub fn activate(
         )?;
         Ok(Activated {
             id: id.clone(),
-            status: PlanStatus::Active,
+            status: to,
             preflight: preflight(&spec),
         })
     })

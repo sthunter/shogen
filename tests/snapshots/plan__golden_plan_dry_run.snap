@@ -6,6 +6,29 @@ PLAN-1  Shogen Stage 1: bootstrap and agent loop
 Dry run: nothing written. Re-run with --apply to import.
 Source: [work]/plan.md (sha256 1d2fef1e8954)
 
+Plan
+  Track: core
+  Merge target: main
+  Goal:
+    Get a local store and CLI good enough that Shogen tracks its own development, then finish the Stage 1 agent loop from inside Shogen. T-1 to T-7, plus T-22 (the changes from revisions 2 to 7 to the finished packages), are built the conventional way, with this file as the plan. OP-1 is the cutover: this file is imported, and every later session starts from `shogen prompt <id>`. Everything after OP-1 is deliberately coarse; it is refined inside Shogen as real use shows what matters.
+  Constraints:
+    - Shogen opens no network connections and links no networking or async runtime crates (no tokio, reqwest, hyper). Child processes such as `git` and declared verify commands are run with an argv list, never through a shell.
+    - Shogen writes only under `SHOGEN_HOME` (default `~/.shogen`). It writes nothing into any repo until the explicit `export` verb exists.
+    - One SQLite file. Every mutation and its event row are written in the same transaction.
+    - Derived state (accepted, ready, blocked, columns, next, plan progress) is computed on read, never stored. It is computed from a snapshot and an explicit current time; derived-state functions never read the clock.
+    - The library crate has no dependency on clap or any terminal library. The CLI parses arguments and renders results; it never writes SQL.
+    - Every command supports `--json`. JSON shapes are a contract and are snapshot-tested.
+    - Commands that create things are idempotent where the scope says so, and print exactly what they wrote.
+    - Debug builds never touch the real store (T-1).
+    - Agents never create gates. A gate is a check, declared in a plan and shown at preflight, or (from PLAN-2) a checkpoint, set by the operator. No item check waits on a person; the plan's own `operator` check is the end-of-plan approval.
+    - Items that came from a plan change only through the plan and a re-import. `edit` applies only to items created with `add`.
+  Non-goals:
+    - The TUI. Only the one-hour spike (T-27) happens during this plan.
+    - The runner: auto mode and checkpoints, worktrees, launchers, scopes, and verification, code review and remediation dispatch (Stage 2).
+    - Revision plans, `impact`, `context --planning` (Stage 4, on evidence).
+    - Re-import rules before cutover. Bootstrap import is create-only.
+    - `$EDITOR` round trips and interactive confirmations. Agents pass text on stdin.
+
 Preflight
   Plan checks: none
   Item checks: none

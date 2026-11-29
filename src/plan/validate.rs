@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use yaml_serde::Value;
 
-use super::keys::{self, Allowed, KeySpec, Scope};
+use super::keys::{self, Allowed, KeyDefault, KeySpec, Scope};
 use super::parse::{ParsedItem, ParsedPlan, YamlBlock};
 use super::{ItemSpec, PlanHeader, PlanSpec, Problem};
 use crate::derive::Snapshot;
@@ -52,8 +52,9 @@ impl Fields<'_> {
         }
     }
 
+    /// Whether the block wrote `key` at all (valid or not). Defaults don't count.
     fn has(&self, key: &str) -> bool {
-        self.block.key_lines.contains_key(key) || self.values.contains_key(key)
+        self.block.map.get(key).is_some()
     }
 
     fn line(&self, key: &str) -> usize {
@@ -158,8 +159,16 @@ fn shape(spec: &KeySpec, v: &Value) -> Result<Val, (&'static str, String)> {
     }
 }
 
-/// Shape-check every key in a block; unknown keys and bad shapes go to `problems`.
-fn fields<'a>(block: &'a YamlBlock, scope: Scope, problems: &mut Vec<Problem>) -> Fields<'a> {
+/// Shape-check every key in a block; unknown keys and bad shapes go to
+/// `problems`. Then, from the key table: every key with a `Value` default
+/// that is absent (or whose written value was rejected) gets that default,
+/// and, when `check_required`, every absent required key is a problem.
+fn fields<'a>(
+    block: &'a YamlBlock,
+    scope: Scope,
+    check_required: bool,
+    problems: &mut Vec<Problem>,
+) -> Fields<'a> {
     let mut values = BTreeMap::new();
     for (k, v) in &block.map {
         let Some(key) = k.as_str() else {
@@ -185,7 +194,37 @@ fn fields<'a>(block: &'a YamlBlock, scope: Scope, problems: &mut Vec<Problem>) -
             },
         }
     }
+
+    for spec in keys::KEYS.iter().filter(|k| k.scope == scope) {
+        let written = block.map.get(spec.key).is_some();
+        if let KeyDefault::Value(yaml) = spec.default {
+            if !values.contains_key(spec.key) {
+                // The table's defaults are valid (`table_defaults_pass_their_own_shape`).
+                if let Some(val) = yaml_serde::from_str::<Value>(yaml)
+                    .ok()
+                    .and_then(|v| shape(spec, &v).ok())
+                {
+                    values.insert(spec.key, val);
+                }
+            }
+        }
+        if check_required && spec.required && !written {
+            problems.push(Problem::new(
+                block.line,
+                missing_code(spec.key),
+                format!("the yaml block needs {}: {}", spec.key, spec.description),
+            ));
+        }
+    }
     Fields { block, values }
+}
+
+/// The problem code for a missing required key: `missing_id` for `id`.
+fn missing_code(key: &str) -> &'static str {
+    match key {
+        "id" => "missing_id",
+        _ => "missing_key",
+    }
 }
 
 /// The check names, deduplicated in order; unknown or misplaced ones are problems.
@@ -308,18 +347,12 @@ fn header(
     let Some(block) = &parsed.meta else {
         return header;
     };
-    let f = fields(block, Scope::Plan, problems);
-    match f.text("id") {
-        Some(text) => match ItemId::parse_plan(text) {
+    let f = fields(block, Scope::Plan, true, problems);
+    if let Some(text) = f.text("id") {
+        match ItemId::parse_plan(text) {
             Ok(id) => header.id = Some(id),
             Err(e) => problems.push(Problem::new(f.line("id"), "invalid_value", e.to_string())),
-        },
-        None if !f.has("id") => problems.push(Problem::new(
-            block.line,
-            "missing_id",
-            "the plan metadata needs an id, such as PLAN-1",
-        )),
-        None => {}
+        }
     }
     header.track = f.text("track").map(str::to_string);
     header.merge_target = f.text("merge_target").map(str::to_string);
@@ -352,22 +385,6 @@ fn item(
     } else {
         ItemKind::Task
     };
-    let mut spec = ItemSpec {
-        id: id.clone(),
-        kind: prefix_kind,
-        title: parsed.title.clone(),
-        summary: None,
-        spec: parsed.spec.clone(),
-        criteria: parsed.criteria.clone(),
-        depends: Vec::new(),
-        checks: default_checks.to_vec(),
-        triage: Triage::Ready,
-        risk: None,
-        risk_reason: None,
-        track: None,
-        model: None,
-        line: Some(parsed.heading_line),
-    };
     if parsed.title.is_empty() {
         problems.push(Problem::new(
             parsed.heading_line,
@@ -375,25 +392,51 @@ fn item(
             format!("{id} has no title after the colon"),
         ));
     }
-    // A missing or invalid block was already reported by the parser.
-    let Some(block) = &parsed.meta else {
-        return (spec, None);
+    // A missing or invalid block was already reported by the parser. The
+    // item still gets the table's defaults, from an empty block, so the
+    // dry run can show it.
+    let empty;
+    let (block, check_required) = match &parsed.meta {
+        Some(block) => (block, true),
+        None => {
+            empty = YamlBlock {
+                line: parsed.heading_line,
+                map: yaml_serde::Mapping::new(),
+                key_lines: BTreeMap::new(),
+            };
+            (&empty, false)
+        }
     };
-    let f = fields(block, Scope::Item, problems);
+    let f = fields(block, Scope::Item, check_required, problems);
 
-    match f.text("id") {
-        Some(text) if text != id.to_string() => problems.push(Problem::new(
-            f.line("id"),
-            "id_mismatch",
-            format!("the yaml id {text:?} doesn't match the heading ID {id}"),
-        )),
-        None if !f.has("id") => problems.push(Problem::new(
-            block.line,
-            "missing_id",
-            format!("the yaml block of {id} needs id: {id}"),
-        )),
-        _ => {}
+    if let Some(text) = f.text("id") {
+        if text != id.to_string() {
+            problems.push(Problem::new(
+                f.line("id"),
+                "id_mismatch",
+                format!("the yaml id {text:?} doesn't match the heading ID {id}"),
+            ));
+        }
     }
+    let mut spec = ItemSpec {
+        id: id.clone(),
+        kind: prefix_kind,
+        title: parsed.title.clone(),
+        summary: f.text("summary").map(str::to_string),
+        spec: parsed.spec.clone(),
+        criteria: parsed.criteria.clone(),
+        depends: Vec::new(),
+        // The `Rule` default for checks: the plan's item_checks.
+        checks: default_checks.to_vec(),
+        // `fields` always fills triage from the table's `Value` default, so
+        // the fallback is never used (`table_defaults_pass_their_own_shape`).
+        triage: named(f.text("triage")).unwrap_or(Triage::Ready),
+        risk: named::<Risk>(f.text("risk")),
+        risk_reason: f.text("risk_reason").map(str::to_string),
+        track: f.text("track").map(str::to_string),
+        model: named::<ModelClass>(f.text("model")),
+        line: Some(parsed.heading_line),
+    };
     if let Some(kind) = named::<ItemKind>(f.text("kind")) {
         if kind != prefix_kind {
             problems.push(Problem::new(
@@ -408,12 +451,6 @@ fn item(
             ));
         }
     }
-    spec.summary = f.text("summary").map(str::to_string);
-    spec.track = f.text("track").map(str::to_string);
-    spec.triage = named(f.text("triage")).unwrap_or(Triage::Ready);
-    spec.model = named::<ModelClass>(f.text("model"));
-    spec.risk = named::<Risk>(f.text("risk"));
-    spec.risk_reason = f.text("risk_reason").map(str::to_string);
     if f.has("risk") && !f.has("risk_reason") {
         problems.push(Problem::new(
             f.line("risk"),
@@ -628,6 +665,8 @@ mod tests {
             ("cycle in the file", plan(&(item("T-1", "depends: [T-2]\n") + &item("T-2", "depends: [T-1]\n"))), vec![(20, "cycle")]),
             ("summary too long", plan(&item("T-1", &format!("summary: \"{}\"\n", "x".repeat(121)))), vec![(11, "summary_invalid")]),
             ("summary spans lines", plan(&item("T-1", "summary: |\n  one\n  two\n")), vec![(11, "summary_invalid")]),
+            ("long risk_reason is fine", plan(&item("T-1", &format!("risk: high\nrisk_reason: \"{}\"\n", "x".repeat(300)))), vec![]),
+            ("risk_reason spans lines", plan(&item("T-1", "risk: high\nrisk_reason: |\n  one\n  two\n")), vec![(12, "invalid_value")]),
             ("summary of 120 is fine", plan(&item("T-1", &format!("summary: \"{}\"\n", "é".repeat(120)))), vec![]),
             ("missing yaml block", plan("### T-1: Title\n\nSpec.\n"), vec![(7, "missing_metadata")]),
             ("bad plan key", "# P\n\n```yaml\nid: PLAN-1\nreview_mode: none\n```\n".to_string(), vec![(5, "unknown_key")]),
@@ -665,6 +704,75 @@ mod tests {
         let source = plan(&(item("T-1", "depends: [T-51]\n") + &item("T-2", "depends: [T-1]\n")));
         let (_, got) = run(&source, &snap, &Registry::builtin());
         assert_eq!(got, [(20, "cycle")]);
+    }
+
+    #[test]
+    fn table_defaults_pass_their_own_shape() {
+        for spec in keys::KEYS {
+            if let KeyDefault::Value(yaml) = spec.default {
+                let value: Value = yaml_serde::from_str(yaml).unwrap();
+                assert!(shape(spec, &value).is_ok(), "{:?} {}", spec.scope, spec.key);
+            }
+        }
+    }
+
+    /// Every key's default, as the table describes it, is what validation
+    /// resolves when the key is absent. A new key fails here until it is
+    /// added, so `plan format` (T-23) can't print a default import doesn't use.
+    #[test]
+    fn every_default_matches_what_validation_does() {
+        let source = "# P\n\n```yaml\nid: PLAN-1\n```\n\n\
+            ### T-1: Task\n\n```yaml\nid: T-1\n```\n\n\
+            ### OP-1: Gate\n\n```yaml\nid: OP-1\n```\n";
+        let project_default = vec!["from-project".to_string()];
+        let registry = Registry::new(vec![CheckKind {
+            name: "from-project",
+            scope: CheckScope::Item,
+            eval: pass,
+        }]);
+        let (spec, problems) = validate(
+            &parse(source),
+            &empty_snapshot(),
+            &registry,
+            &project_default,
+        );
+        assert_eq!(problems, []);
+        let (h, task, op) = (&spec.header, &spec.items[0], &spec.items[1]);
+        for key in keys::KEYS {
+            match (key.scope, key.key, key.default) {
+                (_, "id", _) => assert!(key.required),
+                (Scope::Plan, "track", KeyDefault::Empty(_)) => assert_eq!(h.track, None),
+                (Scope::Plan, "checks", KeyDefault::Value("[]")) => assert!(h.checks.is_empty()),
+                (Scope::Plan, "item_checks", KeyDefault::Rule(_)) => {
+                    assert_eq!(h.item_checks, project_default)
+                }
+                // `None` is stored as NULL, which the merged check reads as main.
+                (Scope::Plan, "merge_target", KeyDefault::Empty("main")) => {
+                    assert_eq!(h.merge_target, None)
+                }
+                (Scope::Plan, "base", KeyDefault::Empty(_)) => assert_eq!(h.base, None),
+                (Scope::Item, "summary", KeyDefault::Empty(_)) => assert_eq!(task.summary, None),
+                (Scope::Item, "kind", KeyDefault::Rule(_)) => {
+                    assert_eq!((task.kind, op.kind), (ItemKind::Task, ItemKind::Operator))
+                }
+                (Scope::Item, "depends", KeyDefault::Value("[]")) => {
+                    assert!(task.depends.is_empty())
+                }
+                (Scope::Item, "checks", KeyDefault::Rule(_)) => {
+                    assert_eq!(task.checks, h.item_checks)
+                }
+                (Scope::Item, "risk", KeyDefault::Empty(_)) => assert_eq!(task.risk, None),
+                (Scope::Item, "risk_reason", KeyDefault::Empty(_)) => {
+                    assert_eq!(task.risk_reason, None)
+                }
+                (Scope::Item, "track", KeyDefault::Empty(_)) => assert_eq!(task.track, None),
+                (Scope::Item, "triage", KeyDefault::Value(word)) => {
+                    assert_eq!(task.triage.as_str(), word)
+                }
+                (Scope::Item, "model", KeyDefault::Empty(_)) => assert_eq!(task.model, None),
+                other => panic!("no default test for {other:?}: add one here"),
+            }
+        }
     }
 
     #[test]

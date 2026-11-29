@@ -21,6 +21,28 @@ impl Named for PlanStatus {
         &[("draft", PlanStatus::Draft), ("active", PlanStatus::Active)];
 }
 
+/// Stored plan status changes, as data: `(verb, from, to)`. A new plan verb
+/// is a new row here, not an `if` in its handler.
+pub const PLAN_TRANSITIONS: &[(&str, PlanStatus, PlanStatus)] =
+    &[("activate", PlanStatus::Draft, PlanStatus::Active)];
+
+/// The status `verb` moves a plan in `from` to, if the table allows it.
+pub fn plan_transition(verb: &str, from: PlanStatus) -> Option<PlanStatus> {
+    PLAN_TRANSITIONS
+        .iter()
+        .find(|(v, f, _)| *v == verb && *f == from)
+        .map(|(_, _, to)| *to)
+}
+
+/// The verbs allowed on a plan in `from`, in table order.
+pub fn plan_verbs_from(from: PlanStatus) -> Vec<&'static str> {
+    PLAN_TRANSITIONS
+        .iter()
+        .filter(|(_, f, _)| *f == from)
+        .map(|(v, _, _)| *v)
+        .collect()
+}
+
 /// The columns of a `plans` row that derived state needs.
 #[derive(Debug, Clone, Serialize)]
 pub struct Plan {
@@ -72,5 +94,17 @@ mod tests {
             assert_eq!(serde_json::to_value(value).unwrap(), *name);
         }
         assert!(PlanStatus::parse("completed").is_err());
+    }
+
+    #[test]
+    fn plan_transitions_come_from_the_table() {
+        assert_eq!(
+            plan_transition("activate", PlanStatus::Draft),
+            Some(PlanStatus::Active)
+        );
+        assert_eq!(plan_transition("activate", PlanStatus::Active), None);
+        assert_eq!(plan_transition("archive", PlanStatus::Draft), None);
+        assert_eq!(plan_verbs_from(PlanStatus::Draft), ["activate"]);
+        assert!(plan_verbs_from(PlanStatus::Active).is_empty());
     }
 }

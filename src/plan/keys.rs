@@ -30,14 +30,36 @@ pub enum Allowed {
     OneOf(&'static [&'static str]),
 }
 
+/// What applies when a key is absent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyDefault {
+    /// No value. The text says how that reads ("none", "normal", "main").
+    Empty(&'static str),
+    /// This value, written as YAML. Validation reads it from the table and
+    /// checks it like a written value, so the table is the only copy.
+    Value(&'static str),
+    /// Computed by validation from other values. The text describes the
+    /// rule; `validate`'s tests pin each rule to what import does.
+    Rule(&'static str),
+}
+
+impl KeyDefault {
+    /// The default in words, for `plan format` (T-23).
+    pub fn describe(self) -> &'static str {
+        match self {
+            KeyDefault::Empty(text) | KeyDefault::Value(text) | KeyDefault::Rule(text) => text,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct KeySpec {
     pub key: &'static str,
     pub scope: Scope,
     pub allowed: Allowed,
+    /// Validation reports a missing required key (`missing_<key>`).
     pub required: bool,
-    /// What applies when the key is absent, in words.
-    pub default: &'static str,
+    pub default: KeyDefault,
     pub description: &'static str,
 }
 
@@ -53,7 +75,7 @@ const fn key(
     key: &'static str,
     scope: Scope,
     allowed: Allowed,
-    default: &'static str,
+    default: KeyDefault,
     description: &'static str,
 ) -> KeySpec {
     KeySpec {
@@ -72,7 +94,7 @@ const fn required(key: &'static str, scope: Scope, description: &'static str) ->
         scope,
         allowed: Allowed::Id,
         required: true,
-        default: "",
+        default: KeyDefault::Empty("none: required"),
         description,
     }
 }
@@ -80,22 +102,22 @@ const fn required(key: &'static str, scope: Scope, description: &'static str) ->
 #[rustfmt::skip]
 pub const KEYS: &[KeySpec] = &[
     required("id", Scope::Plan, "The plan's ID, such as PLAN-1"),
-    key("track", Scope::Plan, Allowed::Text, "none", "A label for grouping the plan in lists"),
-    key("checks", Scope::Plan, Allowed::CheckList, "[]", "The plan's own checks, which must pass once every item is accepted"),
-    key("item_checks", Scope::Plan, Allowed::CheckList, "the project default ([])", "The default checks for the plan's items"),
-    key("merge_target", Scope::Plan, Allowed::Text, "main", "The branch the merged check looks at"),
-    key("base", Scope::Plan, Allowed::Integer, "none", "The store version this file was revised from; omitted on a first import"),
+    key("track", Scope::Plan, Allowed::Text, KeyDefault::Empty("none"), "A label for grouping the plan in lists"),
+    key("checks", Scope::Plan, Allowed::CheckList, KeyDefault::Value("[]"), "The plan's own checks, which must pass once every item is accepted"),
+    key("item_checks", Scope::Plan, Allowed::CheckList, KeyDefault::Rule("the project default ([] until T-11)"), "The default checks for the plan's items"),
+    key("merge_target", Scope::Plan, Allowed::Text, KeyDefault::Empty("main"), "The branch the merged check looks at"),
+    key("base", Scope::Plan, Allowed::Integer, KeyDefault::Empty("none"), "The store version this file was revised from; omitted on a first import"),
 
     required("id", Scope::Item, "The item's ID; must equal the heading ID"),
-    key("summary", Scope::Item, Allowed::OneLine { max_chars: SUMMARY_MAX }, "none", "One line saying what the item delivers"),
-    key("kind", Scope::Item, Allowed::OneOf(KINDS), "from the prefix: T-n is task, OP-n is operator", "task, or operator for a task only the operator does"),
-    key("depends", Scope::Item, Allowed::IdList, "[]", "Items this one waits for; each must be accepted first"),
-    key("checks", Scope::Item, Allowed::CheckList, "the plan's item_checks", "The item's checks, overriding the plan's item_checks"),
-    key("risk", Scope::Item, Allowed::OneOf(RISKS), "normal", "high, for items whose results need more checking"),
-    key("risk_reason", Scope::Item, Allowed::OneLine { max_chars: SUMMARY_MAX }, "none", "Why the item is high risk; required with risk"),
-    key("track", Scope::Item, Allowed::Text, "none", "A label for grouping items in lists"),
-    key("triage", Scope::Item, Allowed::OneOf(TRIAGES), "ready", "ready, or backlog to keep it off the board until triaged"),
-    key("model", Scope::Item, Allowed::OneOf(MODELS), "none", "The recommended implementer class"),
+    key("summary", Scope::Item, Allowed::OneLine { max_chars: SUMMARY_MAX }, KeyDefault::Empty("none"), "One line saying what the item delivers"),
+    key("kind", Scope::Item, Allowed::OneOf(KINDS), KeyDefault::Rule("from the prefix: T-n is task, OP-n is operator"), "task, or operator for a task only the operator does"),
+    key("depends", Scope::Item, Allowed::IdList, KeyDefault::Value("[]"), "Items this one waits for; each must be accepted first"),
+    key("checks", Scope::Item, Allowed::CheckList, KeyDefault::Rule("the plan's item_checks"), "The item's checks, overriding the plan's item_checks"),
+    key("risk", Scope::Item, Allowed::OneOf(RISKS), KeyDefault::Empty("normal"), "high, for items whose results need more checking"),
+    key("risk_reason", Scope::Item, Allowed::Text, KeyDefault::Empty("none"), "Why the item is high risk, in one line; required with risk"),
+    key("track", Scope::Item, Allowed::Text, KeyDefault::Empty("none"), "A label for grouping items in lists"),
+    key("triage", Scope::Item, Allowed::OneOf(TRIAGES), KeyDefault::Value("ready"), "ready, or backlog to keep it off the board until triaged"),
+    key("model", Scope::Item, Allowed::OneOf(MODELS), KeyDefault::Empty("none"), "The recommended implementer class"),
 ];
 
 /// Keys that later packages add. Until then they are unknown keys, but the

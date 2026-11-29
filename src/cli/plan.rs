@@ -11,8 +11,8 @@ use shogen::derive::checks::Registry;
 use shogen::model::{ItemId, Named, time};
 use shogen::output::Render;
 use shogen::plan::{
-    self, Activated, ImportReport, ImportRequest, ItemSpec, PlanDetail, PlanSummary, Preflight,
-    Problem,
+    self, Activated, ImportReport, ImportRequest, ItemSpec, PlanDetail, PlanHeader, PlanSummary,
+    Preflight, Problem,
 };
 use shogen::store::Store;
 
@@ -189,6 +189,29 @@ fn render_preflight(p: &Preflight, out: &mut Vec<String>) {
     }
 }
 
+/// The plan header as the diff shows it. Checks, base and the success
+/// criteria are in the preflight, so they aren't repeated here.
+fn render_header(h: &PlanHeader, out: &mut Vec<String>) {
+    out.push("Plan".to_string());
+    out.push(format!("  Track: {}", h.track.as_deref().unwrap_or("none")));
+    out.push(format!(
+        "  Merge target: {}",
+        h.merge_target.as_deref().unwrap_or("main")
+    ));
+    for (name, text) in [
+        ("Goal", &h.goal),
+        ("Constraints", &h.constraints),
+        ("Non-goals", &h.non_goals),
+    ] {
+        if text.is_empty() {
+            out.push(format!("  {name}: none"));
+        } else {
+            out.push(format!("  {name}:"));
+            out.push(indent(text, "    "));
+        }
+    }
+}
+
 fn render_items(items: &[ItemSpec], out: &mut Vec<String>) {
     out.push(format!("Items ({})", items.len()));
     let width = id_width(items.iter().map(|i| &i.id));
@@ -243,6 +266,8 @@ impl Render for Import {
         });
         let short: String = r.source.sha256.chars().take(12).collect();
         out.push(format!("Source: {} (sha256 {short})", r.source.path));
+        out.push(String::new());
+        render_header(&r.plan, &mut out);
         out.push(String::new());
         render_preflight(&r.preflight, &mut out);
         out.push(String::new());

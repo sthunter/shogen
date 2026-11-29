@@ -178,17 +178,20 @@ pub fn latest_version(
         .optional()?)
 }
 
-/// Move a `draft` plan to `active`. `false` if it wasn't a draft.
-pub fn activate_plan(
+/// Change a plan's status from `from` to `to`. `false` if the plan wasn't
+/// in `from` (the caller decides what that means).
+pub fn set_status(
     conn: &Connection,
     project_id: i64,
     id: &ItemId,
+    from: PlanStatus,
+    to: PlanStatus,
     now: &str,
 ) -> Result<bool, Error> {
     let changed = conn.execute(
-        "UPDATE plans SET status = 'active', updated_at = ?3
-         WHERE project_id = ?1 AND id = ?2 AND status = 'draft'",
-        params![project_id, id.to_string(), now],
+        "UPDATE plans SET status = ?4, updated_at = ?5
+         WHERE project_id = ?1 AND id = ?2 AND status = ?3",
+        params![project_id, id.to_string(), from.as_str(), to.as_str(), now],
     )?;
     Ok(changed == 1)
 }
