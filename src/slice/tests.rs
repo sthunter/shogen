@@ -286,3 +286,45 @@ fn unknown_item_is_not_found() {
         Err(Error::ItemNotFound { .. })
     ));
 }
+
+#[test]
+fn an_in_progress_item_is_continued_not_claimed() {
+    let fx = Fx::new().item("T-1", |i| {
+        i.state = State::InProgress;
+        i.owner = Some("agent-1".to_string());
+    });
+    let l = loaded(fx, Vec::new(), None);
+    let r = render_prompt(&build(&l, &id("T-1")).unwrap(), now());
+    assert!(
+        r.text
+            .starts_with("You are continuing T-1 in project fixture.")
+    );
+    assert!(
+        r.text
+            .contains("It is already claimed by agent-1: don't claim it again.")
+    );
+    assert!(
+        r.text
+            .contains("1. Already claimed by agent-1. Don't claim it again")
+    );
+    assert!(!r.text.contains("shogen claim"));
+    assert!(r.text.contains("`shogen done T-1 --handoff -`"));
+}
+
+#[test]
+fn done_and_cancelled_items_have_nothing_to_pick_up() {
+    for (state, name) in [(State::Done, "done"), (State::Cancelled, "cancelled")] {
+        let l = loaded(Fx::new().state("T-1", state), Vec::new(), None);
+        let r = render_prompt(&build(&l, &id("T-1")).unwrap(), now());
+        assert!(
+            r.text
+                .contains(&format!("T-1 is {name}: there is nothing to pick up."))
+        );
+        assert_eq!(
+            r.protocol.unwrap(),
+            format!("## Protocol\n\nT-1 is {name}. Don't claim it or start work on it.")
+        );
+        assert!(!r.text.contains("shogen claim"), "{name}");
+        assert!(!r.text.contains("Handoff template"), "{name}");
+    }
+}

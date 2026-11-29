@@ -43,6 +43,10 @@ pub struct Slice {
     pub id: ItemId,
     pub project: String,
     pub kind: ItemKind,
+    /// The item's state and owner, so the prompt only says "claim first"
+    /// when there is something to claim.
+    pub state: State,
+    pub owner: Option<String>,
     pub risk: Option<Risk>,
     pub risk_reason: Option<String>,
     pub sections: Vec<Section>,
@@ -293,6 +297,8 @@ pub fn build(loaded: &Loaded, id: &ItemId) -> Result<Slice, Error> {
         id: id.clone(),
         project: snapshot.project.name.clone(),
         kind: item.kind,
+        state: item.state,
+        owner: item.owner.clone(),
         risk: item.risk,
         risk_reason: item.risk_reason.clone(),
         sections,
@@ -383,8 +389,9 @@ pub fn prompt_in_tx(
     Ok(render_prompt(&build(&loaded, id)?, now))
 }
 
-/// `show <id> --independent`: every item with no dependency path to or
-/// from `id`, so it can run alongside it.
+/// `show <id> --independent`: every unfinished item with no dependency
+/// path to or from `id`, so it can run alongside it. Accepted and cancelled
+/// items are left out: there is nothing left to run.
 #[derive(Debug, Clone, Serialize)]
 pub struct Independent {
     pub id: ItemId,
@@ -399,16 +406,27 @@ pub struct IndependentEntry {
     pub wave: u32,
 }
 
-pub fn independent(store: &Store, project: &Project, id: &ItemId) -> Result<Independent, Error> {
+pub fn independent(
+    store: &Store,
+    project: &Project,
+    id: &ItemId,
+    registry: &Registry,
+    now: Timestamp,
+) -> Result<Independent, Error> {
     let snapshot = crate::store::snapshot::load_snapshot(store.conn(), project)?;
     if snapshot.item(id).is_none() {
         return Err(Error::ItemNotFound { id: id.to_string() });
     }
+    let eval = crate::derive::evaluate(&snapshot, registry, now);
     let waves = graph::waves(&snapshot);
     let items = graph::independent(&snapshot, id)
         .into_iter()
         .filter_map(|other| {
             let item = snapshot.item(&other)?;
+            let accepted = eval.item(&other).is_some_and(|v| v.accepted);
+            if accepted || item.state == State::Cancelled {
+                return None;
+            }
             Some(IndependentEntry {
                 title: item.title.clone(),
                 state: item.state,

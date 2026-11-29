@@ -250,7 +250,7 @@ pub fn show(store: &Store, ctx: &Ctx<'_>, args: &ShowArgs) -> Result<String, Err
         return emit(&ShowRaw(raw), ctx.json);
     }
     if args.independent {
-        let found = slice::independent(store, &project, &id)?;
+        let found = slice::independent(store, &project, &id, &Registry::builtin(), ctx.now()?)?;
         return emit(&ShowIndependent(found), ctx.json);
     }
     let rendered = slice::show(store, &project, &id, &Registry::builtin(), ctx.now()?)?;

@@ -11,7 +11,7 @@ use serde::Serialize;
 use super::{Capped, ItemSection, PlanSection, Pointer, Pointers, Section, Slice, UpstreamEntry};
 use crate::derive::checks::CheckOutcome;
 use crate::derive::readiness::Readiness;
-use crate::model::{HANDOFF_HEADINGS, ItemId, ItemKind, Named, Note, Risk, time};
+use crate::model::{HANDOFF_HEADINGS, ItemId, ItemKind, Named, Note, Risk, State, time};
 use crate::plan::sha256_hex;
 
 /// What `show` and `prompt` return. Text and JSON both come from this:
@@ -317,33 +317,72 @@ fn preamble(slice: &Slice) -> String {
              {id} is an operator item: only the operator can claim and complete it."
         );
     }
-    format!(
-        "You are picking up {id} in project {p}. Shogen is the source of truth for this work: \
-         this prompt is your context, and the commands below are how you report back.\n\
-         \n\
-         - Claim it first: `shogen claim {id}`.\n\
-         - Don't create plan, notes, todo or eval Markdown files in the repo. Record what you \
-         learn in Shogen instead."
-    )
+    let rule = "- Don't create plan, notes, todo or eval Markdown files in the repo. Record what \
+                you learn in Shogen instead.";
+    match slice.state {
+        State::Open => format!(
+            "You are picking up {id} in project {p}. Shogen is the source of truth for this \
+             work: this prompt is your context, and the commands below are how you report back.\n\
+             \n\
+             - Claim it first: `shogen claim {id}`.\n\
+             {rule}"
+        ),
+        State::InProgress => format!(
+            "You are continuing {id} in project {p}. Shogen is the source of truth for this \
+             work: this prompt is your context, and the commands below are how you report back.\n\
+             \n\
+             - It is already claimed{}: don't claim it again.\n\
+             {rule}",
+            owner_text(slice)
+        ),
+        State::Done | State::Cancelled => format!(
+            "This is {id} in project {p}. Shogen is the source of truth for this work.\n\
+             {id} is {}: there is nothing to pick up.",
+            slice.state.as_str()
+        ),
+    }
+}
+
+/// " by agent-1", or nothing when the owner isn't recorded.
+fn owner_text(slice: &Slice) -> String {
+    slice
+        .owner
+        .as_deref()
+        .map_or(String::new(), |o| format!(" by {o}"))
 }
 
 /// Section 8. It names only the agent's own verbs, all of which exist in
-/// this build (a test runs `--help` on every `shogen <verb>` it contains).
-/// Choosing the next item is the operator's or the runner's job, so it
-/// never mentions `next`.
+/// this build (a test runs `--help` on every `shogen ...` it contains and
+/// checks its flags). Choosing the next item is the operator's or the
+/// runner's job, so it never mentions `next`. Step 1 depends on the state:
+/// claim an open item, continue an in-progress one; a done or cancelled
+/// item gets one line instead of the protocol.
 fn protocol(slice: &Slice) -> String {
     let id = &slice.id;
     if slice.kind == ItemKind::Operator {
         return "## Protocol\n\nThis item is the operator's to complete. Don't claim it or start work on it."
             .to_string();
     }
-    let mut lines = vec![
-        "## Protocol".to_string(),
-        String::new(),
-        format!(
+    let first = match slice.state {
+        State::Open => format!(
             "1. Claim: `shogen claim {id}`. If the claim fails, stop and report the error \
              instead of starting work."
         ),
+        State::InProgress => format!(
+            "1. Already claimed{}. Don't claim it again: carry on with the work.",
+            owner_text(slice)
+        ),
+        State::Done | State::Cancelled => {
+            return format!(
+                "## Protocol\n\n{id} is {}. Don't claim it or start work on it.",
+                slice.state.as_str()
+            );
+        }
+    };
+    let mut lines = vec![
+        "## Protocol".to_string(),
+        String::new(),
+        first,
         format!(
             "2. Work from this prompt. Re-read the context at any time with `shogen show {id}`."
         ),

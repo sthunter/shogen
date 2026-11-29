@@ -156,17 +156,35 @@ fn slice_snapshots() {
     assert!(!plain.contains("high risk"));
 }
 
-/// Every `` `shogen <word> `` the text names.
-fn named_commands(text: &str) -> BTreeSet<String> {
+/// One command a prompt names: its command path (`["plan", "show"]`) and
+/// the flags written after it (`["--kind"]`).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct Named {
+    path: Vec<String>,
+    flags: Vec<String>,
+}
+
+/// Every `` `shogen ...` `` span in the text. The path is the leading
+/// lowercase words, up to the first ID, placeholder, flag or quoted text.
+fn named_commands(text: &str) -> BTreeSet<Named> {
     let mut found = BTreeSet::new();
-    for (at, _) in text.match_indices("`shogen ") {
-        let rest = &text[at + "`shogen ".len()..];
-        let word: String = rest
-            .chars()
-            .take_while(|c| c.is_ascii_lowercase() || *c == '-')
+    for span in text.split('`').skip(1).step_by(2) {
+        let Some(rest) = span.strip_prefix("shogen ") else {
+            continue;
+        };
+        let words: Vec<&str> = rest.split_whitespace().collect();
+        let path: Vec<String> = words
+            .iter()
+            .take_while(|w| !w.is_empty() && w.chars().all(|c| c.is_ascii_lowercase()))
+            .map(ToString::to_string)
             .collect();
-        if !word.is_empty() {
-            found.insert(word);
+        let flags: Vec<String> = words
+            .iter()
+            .filter(|w| w.starts_with("--"))
+            .map(ToString::to_string)
+            .collect();
+        if !path.is_empty() {
+            found.insert(Named { path, flags });
         }
     }
     found
@@ -175,25 +193,57 @@ fn named_commands(text: &str) -> BTreeSet<String> {
 #[test]
 fn protocol_names_only_real_commands() {
     let w = world_with_history();
+    // A plan whose goal is too long, so the prompt also names `plan show`.
+    w.sql(&format!(
+        "UPDATE plans SET goal = '{}' WHERE id = 'PLAN-1'",
+        "A long goal line.\n".repeat(200)
+    ));
     let mut all = BTreeSet::new();
     for id in ["T-1", "T-3", "T-4", "OP-1"] {
         all.extend(named_commands(&ok(&w, NOW, None, None, &["prompt", id])));
     }
-    for expected in ["claim", "show", "note", "done", "release"] {
+    let paths: BTreeSet<String> = all.iter().map(|n| n.path.join(" ")).collect();
+    for expected in ["claim", "show", "note", "done", "release", "plan show"] {
         assert!(
-            all.contains(expected),
-            "the prompt names `shogen {expected}`"
+            paths.contains(expected),
+            "the prompt names `shogen {expected}`: {paths:?}"
         );
     }
     assert!(
-        !all.contains("next"),
+        !paths.iter().any(|p| p.starts_with("next")),
         "choosing the next item isn't the agent's job"
     );
-    for word in &all {
-        w.shogen(&w.root())
-            .args([word.as_str(), "--help"])
-            .assert()
-            .success();
+    let flags: BTreeSet<&str> = all
+        .iter()
+        .flat_map(|n| n.flags.iter().map(String::as_str))
+        .collect();
+    assert!(
+        flags.contains("--kind") && flags.contains("--handoff"),
+        "{flags:?}"
+    );
+
+    // Every path is a real (sub)command, and its help lists every flag the
+    // prompt passes it.
+    for named in &all {
+        let out = w
+            .shogen(&w.root())
+            .args(&named.path)
+            .arg("--help")
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "`shogen {} --help` failed",
+            named.path.join(" ")
+        );
+        let help = String::from_utf8(out.stdout).unwrap();
+        for flag in &named.flags {
+            assert!(
+                help.contains(flag.as_str()),
+                "`shogen {}` has no {flag}",
+                named.path.join(" ")
+            );
+        }
     }
 }
 
@@ -227,9 +277,13 @@ fn claim_snapshots_the_prompt() {
     assert_eq!(payload["size_chars"], before["size_chars"]);
     assert_eq!(payload["prompt"], before["text"]);
 
-    // After the claim the prompt moves on (state, readiness); the snapshot doesn't.
+    // After the claim the prompt moves on (state, readiness); the snapshot
+    // doesn't. Re-reading it mid-session doesn't say to claim again.
     let after = json(&w, &["prompt", "T-1"]);
     assert_ne!(after["sha256"], before["sha256"]);
+    let text = after["text"].as_str().unwrap();
+    assert!(text.contains("It is already claimed by agent-3: don't claim it again."));
+    assert!(!text.contains("shogen claim"));
 }
 
 /// Row counts of every table, plus the newest event id.
@@ -288,6 +342,20 @@ fn show_independent_lists_what_can_run_alongside() {
 
     let lonely = json(&w, &["show", "OP-1", "--independent"]);
     assert_eq!(lonely["items"].as_array().unwrap().len(), 1, "only T-1");
+
+    // Finished work has nothing left to run: an accepted T-1 and a
+    // cancelled T-4 drop out.
+    ok(&w, NOW, None, None, &["claim", "T-1"]);
+    ok(&w, NOW, None, None, &["done", "T-1"]);
+    ok(
+        &w,
+        NOW,
+        None,
+        None,
+        &["cancel", "T-4", "--reason", "not needed"],
+    );
+    let after = json(&w, &["show", "T-3", "--independent"]);
+    assert_eq!(after["items"], serde_json::json!([]));
 }
 
 #[test]
