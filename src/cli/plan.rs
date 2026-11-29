@@ -12,7 +12,7 @@ use shogen::model::{ItemId, Named, time};
 use shogen::output::Render;
 use shogen::plan::{
     self, Activated, ImportReport, ImportRequest, ItemSpec, PlanDetail, PlanHeader, PlanSummary,
-    Preflight, Problem,
+    Preflight, Problem, Wave,
 };
 use shogen::store::Store;
 
@@ -158,8 +158,9 @@ fn render_preflight(p: &Preflight, out: &mut Vec<String>) {
         let width = id_width(p.operator_items.iter().map(|g| &g.id));
         for gate in &p.operator_items {
             out.push(format!(
-                "    {}",
-                title_line(&gate.id, width, &gate.title, None)
+                "    {} (wave {})",
+                title_line(&gate.id, width, &gate.title, None),
+                gate.wave
             ));
             out.push(format!(
                 "    {:width$}  waiting: {}",
@@ -174,7 +175,12 @@ fn render_preflight(p: &Preflight, out: &mut Vec<String>) {
         out.push("  High risk:".to_string());
         let width = id_width(p.high_risk.iter().map(|h| &h.id));
         for h in &p.high_risk {
-            out.push(format!("    {:<width$}  {}", h.id.to_string(), h.reason));
+            out.push(format!(
+                "    {:<width$}  wave {}: {}",
+                h.id.to_string(),
+                h.wave,
+                h.reason
+            ));
         }
     }
     out.push(format!(
@@ -212,25 +218,40 @@ fn render_header(h: &PlanHeader, out: &mut Vec<String>) {
     }
 }
 
-fn render_items(items: &[ItemSpec], out: &mut Vec<String>) {
-    out.push(format!("Items ({})", items.len()));
+fn waves_heading(count: usize, waves: &[Wave]) -> String {
+    let plural = if waves.len() == 1 { "" } else { "s" };
+    format!("Items ({count}) in {} wave{plural}", waves.len())
+}
+
+/// The items grouped by wave; within a wave, by ID.
+fn render_items(items: &[ItemSpec], waves: &[Wave], out: &mut Vec<String>) {
+    out.push(waves_heading(items.len(), waves));
     let width = id_width(items.iter().map(|i| &i.id));
-    for item in items {
-        out.push(format!(
-            "  {}",
-            title_line(&item.id, width, &item.title, item.summary.as_deref())
-        ));
-        let mut facts = vec![
-            item.kind.as_str().to_string(),
-            item.triage.as_str().to_string(),
-            format!("checks: {}", list_or_none(&item.checks)),
-            format!("depends: {}", ids_or_none(&item.depends)),
-        ];
-        if let Some(risk) = item.risk {
-            facts.push(format!("risk: {}", risk.as_str()));
+    for wave in waves {
+        out.push(format!("  Wave {}", wave.wave));
+        for id in &wave.items {
+            if let Some(item) = items.iter().find(|i| &i.id == id) {
+                render_item(item, width, out);
+            }
         }
-        out.push(format!("  {:width$}  {}", "", facts.join(", ")));
     }
+}
+
+fn render_item(item: &ItemSpec, width: usize, out: &mut Vec<String>) {
+    out.push(format!(
+        "    {}",
+        title_line(&item.id, width, &item.title, item.summary.as_deref())
+    ));
+    let mut facts = vec![
+        item.kind.as_str().to_string(),
+        item.triage.as_str().to_string(),
+        format!("checks: {}", list_or_none(&item.checks)),
+        format!("depends: {}", ids_or_none(&item.depends)),
+    ];
+    if let Some(risk) = item.risk {
+        facts.push(format!("risk: {}", risk.as_str()));
+    }
+    out.push(format!("    {:width$}  {}", "", facts.join(", ")));
 }
 
 fn render_problems(title: &str, problems: &[Problem], out: &mut Vec<String>) {
@@ -271,7 +292,7 @@ impl Render for Import {
         out.push(String::new());
         render_preflight(&r.preflight, &mut out);
         out.push(String::new());
-        render_items(&r.items, &mut out);
+        render_items(&r.items, &r.waves, &mut out);
         out.push(String::new());
         if r.errors.is_empty() {
             out.push("No errors.".to_string());
@@ -388,19 +409,26 @@ impl Render for Show {
             }
         }
         out.push(String::new());
-        out.push(format!("Items ({})", d.rows.len()));
+        out.push(waves_heading(d.rows.len(), &d.waves));
         let width = id_width(d.rows.iter().map(|r| &r.id));
         let label_width = d.rows.iter().map(|r| r.label.len()).max().unwrap_or(0);
-        for row in &d.rows {
-            out.push(format!(
-                "  {:<width$}  {:<label_width$}  {}",
-                row.id.to_string(),
-                row.label,
-                match &row.summary {
-                    Some(s) => format!("{} — {s}", row.title),
-                    None => row.title.clone(),
-                }
-            ));
+        for wave in &d.waves {
+            out.push(format!("  Wave {}", wave.wave));
+            for row in wave
+                .items
+                .iter()
+                .filter_map(|id| d.rows.iter().find(|r| &r.id == id))
+            {
+                out.push(format!(
+                    "    {:<width$}  {:<label_width$}  {}",
+                    row.id.to_string(),
+                    row.label,
+                    match &row.summary {
+                        Some(s) => format!("{} — {s}", row.title),
+                        None => row.title.clone(),
+                    }
+                ));
+            }
         }
         out.join("\n")
     }

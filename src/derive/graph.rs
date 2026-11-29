@@ -16,19 +16,35 @@ use crate::model::ItemId;
 
 /// The wave of every item.
 pub fn waves(snapshot: &Snapshot) -> BTreeMap<ItemId, u32> {
+    waves_of(snapshot.items.keys(), &snapshot.depends)
+}
+
+/// The wave of every node in a graph given as `depends` edges
+/// `(dependent, upstream)`. Used directly by the `plan import` dry run,
+/// whose items aren't in a snapshot yet. An upstream that isn't in `nodes`
+/// still gets a wave (0 if it has no upstreams of its own).
+pub fn waves_of<'a>(
+    nodes: impl IntoIterator<Item = &'a ItemId>,
+    depends: &[(ItemId, ItemId)],
+) -> BTreeMap<ItemId, u32> {
+    let mut ups: BTreeMap<&ItemId, Vec<&ItemId>> = BTreeMap::new();
+    for (from, to) in depends {
+        ups.entry(from).or_default().push(to);
+    }
     let mut memo: BTreeMap<ItemId, u32> = BTreeMap::new();
-    for id in snapshot.items.keys() {
+    for id in nodes {
         let mut visiting = BTreeSet::new();
-        wave_of(snapshot, id, &mut memo, &mut visiting);
+        wave_of(&ups, id, &mut memo, &mut visiting);
     }
     memo
 }
 
 /// Depth of `id`, memoized. `visiting` guards against a cycle, which the
-/// edge validator never lets in: if one appears anyway, the repeated item
-/// counts as depth 0 rather than looping forever.
+/// edge validator never lets in (and the dry run reports as an error): if
+/// one appears anyway, the repeated item counts as depth 0 rather than
+/// looping forever.
 fn wave_of(
-    snapshot: &Snapshot,
+    ups: &BTreeMap<&ItemId, Vec<&ItemId>>,
     id: &ItemId,
     memo: &mut BTreeMap<ItemId, u32>,
     visiting: &mut BTreeSet<ItemId>,
@@ -40,8 +56,8 @@ fn wave_of(
         return 0;
     }
     let mut depth = 0;
-    for up in snapshot.upstreams(id) {
-        depth = depth.max(1 + wave_of(snapshot, up, memo, visiting));
+    for up in ups.get(id).into_iter().flatten() {
+        depth = depth.max(1 + wave_of(ups, up, memo, visiting));
     }
     visiting.remove(id);
     memo.insert(id.clone(), depth);
@@ -168,6 +184,20 @@ mod tests {
         let snap = with_items(&["T-1", "T-2", "OP-1"], Fx::new().dep("T-2", "T-1")).build();
         assert_eq!(waves(&snap).get(&id("OP-1")), Some(&0));
         assert_eq!(ids(&independent(&snap, &id("OP-1"))), ["T-1", "T-2"]);
+    }
+
+    #[test]
+    fn waves_of_matches_waves_and_tolerates_cycles() {
+        let snap = chain_with_side_branch().build();
+        assert_eq!(
+            super::waves_of(snap.items.keys(), &snap.depends),
+            waves(&snap)
+        );
+
+        // A cycle (only possible in an invalid dry run) still terminates.
+        let edges = vec![(id("T-1"), id("T-2")), (id("T-2"), id("T-1"))];
+        let got = super::waves_of([id("T-1"), id("T-2")].iter(), &edges);
+        assert_eq!(got.len(), 2);
     }
 
     #[test]

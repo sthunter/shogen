@@ -9,7 +9,7 @@ pub mod keys;
 pub mod parse;
 pub mod validate;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use jiff::Timestamp;
@@ -20,6 +20,7 @@ use sha2::{Digest, Sha256};
 
 use crate::derive::checks::Registry;
 use crate::derive::columns::Placement;
+use crate::derive::graph;
 use crate::derive::plans::PlanProgress;
 use crate::derive::{Snapshot, evaluate};
 use crate::error::Error;
@@ -125,13 +126,60 @@ pub struct CustomChecks {
 pub struct OperatorGate {
     pub id: ItemId,
     pub title: String,
+    /// The wave the gate sits in.
+    pub wave: u32,
     pub waiting: Vec<ItemId>,
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub struct HighRisk {
     pub id: ItemId,
+    pub wave: u32,
     pub reason: String,
+}
+
+/// One wave of a plan: the items that can start together once every
+/// earlier wave is done, sorted by ID.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Wave {
+    pub wave: u32,
+    pub items: Vec<ItemId>,
+}
+
+/// The wave of every item in `spec`, computed over the store's `depends`
+/// edges plus the plan's own, so a plan item that depends on an item
+/// already in the store sits after it.
+pub fn spec_waves(spec: &PlanSpec, snapshot: &Snapshot) -> BTreeMap<ItemId, u32> {
+    let mut depends = snapshot.depends.clone();
+    for item in &spec.items {
+        for dep in &item.depends {
+            depends.push((item.id.clone(), dep.clone()));
+        }
+    }
+    let nodes = snapshot
+        .items
+        .keys()
+        .chain(spec.items.iter().map(|i| &i.id));
+    graph::waves_of(nodes, &depends)
+}
+
+/// Group `ids` by their wave in `waves`, each wave sorted by ID.
+pub fn group_by_wave<'a>(
+    ids: impl IntoIterator<Item = &'a ItemId>,
+    waves: &BTreeMap<ItemId, u32>,
+) -> Vec<Wave> {
+    let mut grouped: BTreeMap<u32, Vec<ItemId>> = BTreeMap::new();
+    for id in ids {
+        let wave = waves.get(id).copied().unwrap_or(0);
+        grouped.entry(wave).or_default().push(id.clone());
+    }
+    grouped
+        .into_iter()
+        .map(|(wave, mut items)| {
+            items.sort();
+            Wave { wave, items }
+        })
+        .collect()
 }
 
 /// Every item that depends on `gate`, directly or transitively, sorted.
@@ -148,8 +196,10 @@ fn waiting_on(items: &[ItemSpec], gate: &ItemId) -> Vec<ItemId> {
     found.into_iter().collect()
 }
 
-pub fn preflight(spec: &PlanSpec) -> Preflight {
+/// The preflight for `spec`. `waves` holds each item's wave (`spec_waves`).
+pub fn preflight(spec: &PlanSpec, waves: &BTreeMap<ItemId, u32>) -> Preflight {
     let header = &spec.header;
+    let wave = |id: &ItemId| waves.get(id).copied().unwrap_or(0);
     Preflight {
         plan_checks: header.checks.clone(),
         item_checks: header.item_checks.clone(),
@@ -170,6 +220,7 @@ pub fn preflight(spec: &PlanSpec) -> Preflight {
             .map(|i| OperatorGate {
                 id: i.id.clone(),
                 title: i.title.clone(),
+                wave: wave(&i.id),
                 waiting: waiting_on(&spec.items, &i.id),
             })
             .collect(),
@@ -179,6 +230,7 @@ pub fn preflight(spec: &PlanSpec) -> Preflight {
             .filter(|i| i.risk == Some(Risk::High))
             .map(|i| HighRisk {
                 id: i.id.clone(),
+                wave: wave(&i.id),
                 reason: i.risk_reason.clone().unwrap_or_default(),
             })
             .collect(),
@@ -203,7 +255,10 @@ pub struct ImportReport {
     pub plan: PlanHeader,
     pub source: Source,
     pub preflight: Preflight,
+    /// Every item, in file order.
     pub items: Vec<ItemSpec>,
+    /// The same items grouped by wave.
+    pub waves: Vec<Wave>,
     pub errors: Vec<Problem>,
     pub warnings: Vec<Problem>,
 }
@@ -253,13 +308,15 @@ fn build_report(
             return Err(Error::ReimportUnsupported { id: id.to_string() });
         }
     }
+    let waves = spec_waves(&spec, snapshot);
     let report = ImportReport {
         applied: false,
         version: None,
         plan: spec.header.clone(),
         source,
-        preflight: preflight(&spec),
+        preflight: preflight(&spec, &waves),
         items: spec.items.clone(),
+        waves: group_by_wave(spec.items.iter().map(|i| &i.id), &waves),
         errors,
         warnings: parsed.warnings.clone(),
     };
@@ -559,10 +616,11 @@ pub fn activate(
             &json!({}),
             &now,
         )?;
+        let waves = spec_waves(&spec, &snapshot);
         Ok(Activated {
             id: id.clone(),
             status: to,
-            preflight: preflight(&spec),
+            preflight: preflight(&spec, &waves),
         })
     })
 }
@@ -591,6 +649,7 @@ pub struct PlanItemRow {
     pub summary: Option<String>,
     pub state: State,
     pub triage: Triage,
+    pub wave: u32,
     /// The column's JSON name, or `backlog` or `cancelled`.
     pub column: &'static str,
     /// The display label for the same thing.
@@ -607,7 +666,10 @@ pub struct PlanDetail {
     pub items: usize,
     pub accepted: usize,
     pub cancelled: usize,
+    /// Every item, in plan order.
     pub rows: Vec<PlanItemRow>,
+    /// The same items grouped by wave.
+    pub waves: Vec<Wave>,
 }
 
 fn placement_names(placement: Placement) -> (&'static str, &'static str) {
@@ -664,7 +726,8 @@ pub fn show(
         .ok_or_else(|| Error::PlanNotFound { id: id.to_string() })?;
     let snapshot = load_snapshot(conn, project)?;
     let eval = evaluate(&snapshot, registry, now);
-    let rows = stored_items(&snapshot, id)
+    let all_waves = graph::waves(&snapshot);
+    let rows: Vec<PlanItemRow> = stored_items(&snapshot, id)
         .into_iter()
         .filter_map(|spec| {
             let item = snapshot.item(&spec.id)?;
@@ -676,13 +739,16 @@ pub fn show(
                 summary: item.summary.clone(),
                 state: item.state,
                 triage: item.triage,
+                wave: all_waves.get(&item.id).copied().unwrap_or(0),
                 column,
                 label,
             })
         })
         .collect();
     let summary = summarize(conn, project, &record, &eval)?;
+    let waves = group_by_wave(rows.iter().map(|r| &r.id), &all_waves);
     Ok(PlanDetail {
+        waves,
         progress: summary.progress,
         latest_version: plans::latest_version(conn, project.id, id)?,
         items: summary.items,
@@ -699,8 +765,8 @@ mod tests {
     use crate::derive::Snapshot;
     use std::collections::BTreeMap;
 
-    fn spec_of(source: &str) -> PlanSpec {
-        let snapshot = Snapshot {
+    fn empty_snapshot() -> Snapshot {
+        Snapshot {
             project: Project {
                 id: 1,
                 name: "p".into(),
@@ -711,7 +777,11 @@ mod tests {
             plan_of: BTreeMap::new(),
             plans: BTreeMap::new(),
             events: Vec::new(),
-        };
+        }
+    }
+
+    fn spec_of(source: &str) -> PlanSpec {
+        let snapshot = empty_snapshot();
         let (spec, problems) =
             validate::validate(&parse::parse(source), &snapshot, &Registry::builtin(), &[]);
         assert_eq!(problems, []);
@@ -727,7 +797,9 @@ mod tests {
 
     #[test]
     fn operator_item_lists_waiting_items() {
-        let pre = preflight(&spec_of(GATED));
+        let spec = spec_of(GATED);
+        let waves = spec_waves(&spec, &empty_snapshot());
+        let pre = preflight(&spec, &waves);
         assert_eq!(pre.operator_items.len(), 1);
         let gate = &pre.operator_items[0];
         assert_eq!(
@@ -736,6 +808,22 @@ mod tests {
         );
         let waiting: Vec<String> = gate.waiting.iter().map(ToString::to_string).collect();
         assert_eq!(waiting, ["T-2", "T-3"], "transitive, and not T-1 or T-4");
+        assert_eq!(gate.wave, 1);
+        assert_eq!(pre.high_risk[0].wave, 3);
+        let grouped = group_by_wave(spec.items.iter().map(|i| &i.id), &waves);
+        let shape: Vec<(u32, Vec<String>)> = grouped
+            .iter()
+            .map(|w| (w.wave, w.items.iter().map(ToString::to_string).collect()))
+            .collect();
+        assert_eq!(
+            shape,
+            [
+                (0, vec!["T-1".to_string(), "T-4".to_string()]),
+                (1, vec!["OP-1".to_string()]),
+                (2, vec!["T-2".to_string()]),
+                (3, vec!["T-3".to_string()]),
+            ]
+        );
         let risky: Vec<(String, &str)> = pre
             .high_risk
             .iter()
