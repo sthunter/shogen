@@ -1,0 +1,374 @@
+//! CLI integration tests for the context slice: `show`, `prompt`,
+//! `show --independent`, and the prompt snapshot `claim` stores.
+
+mod common;
+
+use std::collections::BTreeSet;
+
+use common::World;
+use serde_json::Value;
+
+/// When the history happened, and when it is looked at (three hours later).
+const EARLIER: &str = "2026-11-28T09:00:00Z";
+const NOW: &str = "2026-11-28T12:00:00Z";
+
+const PLAN: &str = include_str!("fixtures/slice_plan.md");
+
+fn handoff(summary: &str) -> String {
+    shogen::model::HANDOFF_HEADINGS
+        .iter()
+        .map(|h| {
+            if *h == "Summary" {
+                format!("## {h}\n{summary}")
+            } else {
+                format!("## {h}\nNone")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
+/// Run in project `alpha` at `at`, as `session` (else the operator).
+fn run_at(
+    w: &World,
+    at: &str,
+    session: Option<&str>,
+    stdin: Option<&str>,
+    args: &[&str],
+) -> (i32, String) {
+    let mut cmd = w.shogen(&w.root());
+    cmd.env("SHOGEN_NOW", at).args(["--project", "alpha"]);
+    if let Some(s) = session {
+        cmd.env("SHOGEN_SESSION", s);
+    }
+    cmd.args(args);
+    if let Some(input) = stdin {
+        cmd.write_stdin(input);
+    }
+    let out = cmd.output().unwrap();
+    let text = String::from_utf8(out.stdout)
+        .unwrap()
+        .replace(w.root().to_str().unwrap(), "[work]");
+    (out.status.code().unwrap(), text)
+}
+
+fn ok(w: &World, at: &str, session: Option<&str>, stdin: Option<&str>, args: &[&str]) -> String {
+    let (code, text) = run_at(w, at, session, stdin, args);
+    assert_eq!(code, 0, "{args:?} failed: {text}");
+    text
+}
+
+fn json(w: &World, args: &[&str]) -> Value {
+    let mut full = vec!["--json"];
+    full.extend_from_slice(args);
+    let text = ok(w, NOW, None, None, &full);
+    serde_json::from_str(&text).unwrap_or_else(|_| panic!("not JSON: {text}"))
+}
+
+/// The fixture plan, imported and active.
+fn world() -> World {
+    let w = World::new();
+    w.shogen(&w.root())
+        .args(["project", "create", "alpha"])
+        .assert()
+        .success();
+    let path = w.root().join("plan.md");
+    std::fs::write(&path, PLAN).unwrap();
+    let path = path.to_str().unwrap();
+    ok(
+        &w,
+        EARLIER,
+        None,
+        None,
+        &["plan", "import", path, "--apply"],
+    );
+    ok(&w, EARLIER, None, None, &["plan", "activate", "PLAN-1"]);
+    w
+}
+
+/// The fixture plus history: T-2 done with a handoff, and T-3 claimed,
+/// given a finding note and released with a handoff.
+fn world_with_history() -> World {
+    let w = world();
+    let a1 = Some("agent-1");
+    let a2 = Some("agent-2");
+    ok(&w, EARLIER, a1, None, &["claim", "T-2"]);
+    let done = handoff("Laid the groundwork.");
+    ok(
+        &w,
+        EARLIER,
+        a1,
+        Some(&done),
+        &["done", "T-2", "--handoff", "-"],
+    );
+    ok(&w, EARLIER, a2, None, &["claim", "T-3"]);
+    ok(
+        &w,
+        EARLIER,
+        a2,
+        None,
+        &[
+            "note",
+            "T-3",
+            "--kind",
+            "finding",
+            "T-2 left a TODO in the parser",
+        ],
+    );
+    let released = handoff("Got halfway; ran out of context.");
+    ok(
+        &w,
+        EARLIER,
+        a2,
+        Some(&released),
+        &["release", "T-3", "--handoff", "-"],
+    );
+    w
+}
+
+#[test]
+fn slice_snapshots() {
+    let w = world_with_history();
+    // T-1 is fresh, T-3 has upstream and release handoffs, T-4 is high risk.
+    for id in ["T-1", "T-3", "T-4"] {
+        let show = ok(&w, NOW, None, None, &["show", id]);
+        let prompt = ok(&w, NOW, None, None, &["prompt", id]);
+        assert!(!show.contains("## Protocol"), "{id}: show has no protocol");
+        assert!(
+            prompt.contains("## Protocol"),
+            "{id}: prompt has the protocol"
+        );
+        insta::assert_snapshot!(format!("show_{id}_text"), show);
+        insta::assert_snapshot!(format!("prompt_{id}_text"), prompt);
+
+        let show_json = json(&w, &["show", id]);
+        let prompt_json = json(&w, &["prompt", id]);
+        // Text mode prints exactly the JSON's `text`.
+        assert_eq!(show_json["text"].as_str().unwrap(), show);
+        assert_eq!(prompt_json["text"].as_str().unwrap(), prompt);
+        insta::assert_json_snapshot!(format!("show_{id}_json"), show_json);
+        insta::assert_json_snapshot!(format!("prompt_{id}_json"), prompt_json);
+    }
+
+    let risky = ok(&w, NOW, None, None, &["prompt", "T-4"]);
+    assert!(risky.contains("**This item is high risk** (migrates real data)."));
+    let plain = ok(&w, NOW, None, None, &["prompt", "T-1"]);
+    assert!(!plain.contains("high risk"));
+}
+
+/// One command a prompt names: its command path (`["plan", "show"]`) and
+/// the flags written after it (`["--kind"]`).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct Named {
+    path: Vec<String>,
+    flags: Vec<String>,
+}
+
+/// Every `` `shogen ...` `` span in the text. The path is the leading
+/// lowercase words, up to the first ID, placeholder, flag or quoted text.
+fn named_commands(text: &str) -> BTreeSet<Named> {
+    let mut found = BTreeSet::new();
+    for span in text.split('`').skip(1).step_by(2) {
+        let Some(rest) = span.strip_prefix("shogen ") else {
+            continue;
+        };
+        let words: Vec<&str> = rest.split_whitespace().collect();
+        let path: Vec<String> = words
+            .iter()
+            .take_while(|w| !w.is_empty() && w.chars().all(|c| c.is_ascii_lowercase()))
+            .map(ToString::to_string)
+            .collect();
+        let flags: Vec<String> = words
+            .iter()
+            .filter(|w| w.starts_with("--"))
+            .map(ToString::to_string)
+            .collect();
+        if !path.is_empty() {
+            found.insert(Named { path, flags });
+        }
+    }
+    found
+}
+
+#[test]
+fn protocol_names_only_real_commands() {
+    let w = world_with_history();
+    // A plan whose goal is too long, so the prompt also names `plan show`.
+    w.sql(&format!(
+        "UPDATE plans SET goal = '{}' WHERE id = 'PLAN-1'",
+        "A long goal line.\n".repeat(200)
+    ));
+    let mut all = BTreeSet::new();
+    for id in ["T-1", "T-3", "T-4", "OP-1"] {
+        all.extend(named_commands(&ok(&w, NOW, None, None, &["prompt", id])));
+    }
+    let paths: BTreeSet<String> = all.iter().map(|n| n.path.join(" ")).collect();
+    for expected in ["claim", "show", "note", "done", "release", "plan show"] {
+        assert!(
+            paths.contains(expected),
+            "the prompt names `shogen {expected}`: {paths:?}"
+        );
+    }
+    assert!(
+        !paths.iter().any(|p| p.starts_with("next")),
+        "choosing the next item isn't the agent's job"
+    );
+    let flags: BTreeSet<&str> = all
+        .iter()
+        .flat_map(|n| n.flags.iter().map(String::as_str))
+        .collect();
+    assert!(
+        flags.contains("--kind") && flags.contains("--handoff"),
+        "{flags:?}"
+    );
+
+    // Every path is a real (sub)command, and its help lists every flag the
+    // prompt passes it.
+    for named in &all {
+        let out = w
+            .shogen(&w.root())
+            .args(&named.path)
+            .arg("--help")
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "`shogen {} --help` failed",
+            named.path.join(" ")
+        );
+        let help = String::from_utf8(out.stdout).unwrap();
+        for flag in &named.flags {
+            assert!(
+                help.contains(flag.as_str()),
+                "`shogen {}` has no {flag}",
+                named.path.join(" ")
+            );
+        }
+    }
+}
+
+#[test]
+fn operator_items_say_they_are_the_operators() {
+    let w = world();
+    let prompt = ok(&w, NOW, None, None, &["prompt", "OP-1"]);
+    assert!(prompt.contains("OP-1 is an operator item"));
+    assert!(prompt.ends_with(
+        "## Protocol\n\nThis item is the operator's to complete. Don't claim it or start work on it.\n"
+    ));
+    assert!(!prompt.contains("shogen claim"));
+}
+
+#[test]
+fn claim_snapshots_the_prompt() {
+    let w = world_with_history();
+    let before = json(&w, &["prompt", "T-1"]);
+    ok(&w, NOW, Some("agent-3"), None, &["claim", "T-1"]);
+
+    let conn = rusqlite::Connection::open(w.home.path().join("store.db")).unwrap();
+    let payload: String = conn
+        .query_row(
+            "SELECT payload FROM events WHERE kind = 'claimed' AND subject_id = 'T-1'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let payload: Value = serde_json::from_str(&payload).unwrap();
+    assert_eq!(payload["sha256"], before["sha256"]);
+    assert_eq!(payload["size_chars"], before["size_chars"]);
+    assert_eq!(payload["prompt"], before["text"]);
+
+    // After the claim the prompt moves on (state, readiness); the snapshot
+    // doesn't. Re-reading it mid-session doesn't say to claim again.
+    let after = json(&w, &["prompt", "T-1"]);
+    assert_ne!(after["sha256"], before["sha256"]);
+    let text = after["text"].as_str().unwrap();
+    assert!(text.contains("It is already claimed by agent-3: don't claim it again."));
+    assert!(!text.contains("shogen claim"));
+}
+
+/// Row counts of every table, plus the newest event id.
+fn fingerprint(w: &World) -> Vec<i64> {
+    let mut out: Vec<i64> = [
+        "projects",
+        "repos",
+        "dirs",
+        "items",
+        "edges",
+        "events",
+        "notes",
+        "plans",
+        "plan_versions",
+        "id_counters",
+    ]
+    .iter()
+    .map(|t| w.scalar(&format!("SELECT COUNT(*) FROM {t}")))
+    .collect();
+    out.push(w.scalar("SELECT COALESCE(MAX(id), 0) FROM events"));
+    out.push(w.scalar("SELECT COUNT(*) FROM items WHERE updated_at > '2026-11-28T09:00:00.000Z'"));
+    out
+}
+
+#[test]
+fn show_and_prompt_write_nothing() {
+    let w = world_with_history();
+    let before = fingerprint(&w);
+    for args in [
+        vec!["show", "T-3"],
+        vec!["prompt", "T-3"],
+        vec!["--json", "prompt", "T-3"],
+        vec!["show", "T-3", "--independent"],
+        vec!["prompt", "OP-1"],
+    ] {
+        ok(&w, NOW, Some("agent-9"), None, &args);
+    }
+    assert_eq!(fingerprint(&w), before);
+}
+
+#[test]
+fn show_independent_lists_what_can_run_alongside() {
+    let w = world();
+    let found = json(&w, &["show", "T-3", "--independent"]);
+    let ids: Vec<&str> = found["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["id"].as_str().unwrap())
+        .collect();
+    // T-1 is unconnected; T-4 shares an upstream with T-3 but no path.
+    assert_eq!(ids, ["T-1", "T-4"]);
+    assert_eq!(found["items"][1]["wave"], 1);
+    let text = ok(&w, NOW, None, None, &["show", "T-3", "--independent"]);
+    insta::assert_snapshot!("show_independent_text", text);
+
+    let lonely = json(&w, &["show", "OP-1", "--independent"]);
+    assert_eq!(lonely["items"].as_array().unwrap().len(), 1, "only T-1");
+
+    // Finished work has nothing left to run: an accepted T-1 and a
+    // cancelled T-4 drop out.
+    ok(&w, NOW, None, None, &["claim", "T-1"]);
+    ok(&w, NOW, None, None, &["done", "T-1"]);
+    ok(
+        &w,
+        NOW,
+        None,
+        None,
+        &["cancel", "T-4", "--reason", "not needed"],
+    );
+    let after = json(&w, &["show", "T-3", "--independent"]);
+    assert_eq!(after["items"], serde_json::json!([]));
+}
+
+#[test]
+fn show_and_prompt_report_unknown_items() {
+    let w = world();
+    for cmd in ["show", "prompt"] {
+        let (code, text) = run_at(&w, NOW, None, None, &["--json", cmd, "T-99"]);
+        let v: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(
+            (code, v["error"]["code"].as_str()),
+            (3, Some("item_not_found"))
+        );
+        let (code, _) = run_at(&w, NOW, None, None, &[cmd, "PLAN-1"]);
+        assert_eq!(code, 2, "{cmd} PLAN-1 is a bad ref");
+    }
+}

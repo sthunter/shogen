@@ -1,0 +1,105 @@
+---
+source: tests/slice.rs
+expression: show
+---
+# T-3: With history
+
+Summary: Released once, with a finding on record
+Kind: task. State: open. Triage: ready. Model: advanced.
+Checks: none
+
+## Spec
+
+Build on the groundwork.
+
+## Acceptance criteria
+
+- It builds on T-2.
+
+## Plan: PLAN-1 v1: Slice fixture
+
+### Goal
+
+Exercise the context slice: one fresh item, one with history, one high-risk item.
+
+### Constraints
+
+- No network.
+
+### Success criteria
+
+- An agent starts from `shogen prompt` alone.
+
+## Readiness: ready
+
+- [x] state is open
+- [x] triaged ready
+- [x] plan PLAN-1 is active
+- [x] T-2 accepted
+
+## Upstream
+
+### T-2: Upstream (done, accepted)
+
+Latest handoff (done, by agent-1, 3h ago):
+
+> ## Summary
+> Laid the groundwork.
+>
+> ## What changed
+> None
+>
+> ## Verification
+> None
+>
+> ## Deviations from spec
+> None
+>
+> ## Not done
+> None
+>
+> ## Follow-ups created
+> None
+>
+> ## Gotchas
+> None
+
+## Earlier release handoffs
+
+### Released, by agent-2, 3h ago
+
+> ## Summary
+> Got halfway; ran out of context.
+>
+> ## What changed
+> None
+>
+> ## Verification
+> None
+>
+> ## Deviations from spec
+> None
+>
+> ## Not done
+> None
+>
+> ## Follow-ups created
+> None
+>
+> ## Gotchas
+> None
+
+## Notes
+
+### Finding, by agent-2, 3h ago
+
+> T-2 left a TODO in the parser
+
+## Related items
+
+Downstream (these depend on this item):
+- OP-1: Sign off
+
+Others in the plan:
+- T-1: Fresh item
+- T-4: Risky

@@ -37,7 +37,8 @@ expression: show
       "state": "open",
       "summary": "before the gate",
       "title": "First",
-      "triage": "ready"
+      "triage": "ready",
+      "wave": 0
     },
     {
       "column": "awaiting_upstream",
@@ -46,7 +47,8 @@ expression: show
       "state": "open",
       "summary": null,
       "title": "Sign off",
-      "triage": "ready"
+      "triage": "ready",
+      "wave": 1
     },
     {
       "column": "awaiting_upstream",
@@ -55,7 +57,8 @@ expression: show
       "state": "open",
       "summary": null,
       "title": "After",
-      "triage": "ready"
+      "triage": "ready",
+      "wave": 2
     },
     {
       "column": "backlog",
@@ -64,7 +67,8 @@ expression: show
       "state": "open",
       "summary": null,
       "title": "Later",
-      "triage": "backlog"
+      "triage": "backlog",
+      "wave": 3
     },
     {
       "column": "ready",
@@ -73,7 +77,8 @@ expression: show
       "state": "open",
       "summary": null,
       "title": "Independent",
-      "triage": "ready"
+      "triage": "ready",
+      "wave": 0
     },
     {
       "column": "awaiting_upstream",
@@ -82,7 +87,36 @@ expression: show
       "state": "open",
       "summary": null,
       "title": "Needs the standalone task",
-      "triage": "ready"
+      "triage": "ready",
+      "wave": 1
+    }
+  ],
+  "waves": [
+    {
+      "items": [
+        "T-10",
+        "T-13"
+      ],
+      "wave": 0
+    },
+    {
+      "items": [
+        "T-14",
+        "OP-5"
+      ],
+      "wave": 1
+    },
+    {
+      "items": [
+        "T-11"
+      ],
+      "wave": 2
+    },
+    {
+      "items": [
+        "T-12"
+      ],
+      "wave": 3
     }
   ]
 }

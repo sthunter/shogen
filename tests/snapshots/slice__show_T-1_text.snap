@@ -1,0 +1,45 @@
+---
+source: tests/slice.rs
+expression: show
+---
+# T-1: Fresh item
+
+Summary: An item nothing has happened to yet
+Kind: task. State: open. Triage: ready. Model: lightweight.
+Checks: none
+
+## Spec
+
+Write the thing.
+
+## Acceptance criteria
+
+- The thing exists.
+
+## Plan: PLAN-1 v1: Slice fixture
+
+### Goal
+
+Exercise the context slice: one fresh item, one with history, one high-risk item.
+
+### Constraints
+
+- No network.
+
+### Success criteria
+
+- An agent starts from `shogen prompt` alone.
+
+## Readiness: ready
+
+- [x] state is open
+- [x] triaged ready
+- [x] plan PLAN-1 is active
+
+## Related items
+
+Others in the plan:
+- T-2: Upstream
+- T-3: With history
+- T-4: Risky
+- OP-1: Sign off

@@ -1,0 +1,431 @@
+//! Text for `show` and `prompt`. It lives in the library because `claim`
+//! stores the exact prompt text, and the CLI prints the same string.
+//!
+//! The text is Markdown: `#` for the item, `##` per section. Notes and
+//! handoffs are quoted (`> `), so their own headings stay inside the quote
+//! instead of breaking the slice's outline.
+
+use jiff::Timestamp;
+use serde::Serialize;
+
+use super::{Capped, ItemSection, PlanSection, Pointer, Pointers, Section, Slice, UpstreamEntry};
+use crate::derive::checks::CheckOutcome;
+use crate::derive::readiness::Readiness;
+use crate::model::{HANDOFF_HEADINGS, ItemId, ItemKind, Named, Note, Risk, State, time};
+use crate::plan::sha256_hex;
+
+/// What `show` and `prompt` return. Text and JSON both come from this:
+/// text mode prints `text` as is.
+#[derive(Debug, Clone, Serialize)]
+pub struct Rendered {
+    pub id: ItemId,
+    /// The prompt's opening lines; `None` for `show`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preamble: Option<String>,
+    pub sections: Vec<Section>,
+    /// Section 8, the protocol; `None` for `show`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub protocol: Option<String>,
+    /// Exactly what text mode prints.
+    pub text: String,
+    /// `text` in characters (success measure 6).
+    pub size_chars: usize,
+    /// Lowercase hex sha256 of `text`.
+    pub sha256: String,
+}
+
+impl Rendered {
+    fn new(
+        slice: &Slice,
+        preamble: Option<String>,
+        body: String,
+        protocol: Option<String>,
+    ) -> Rendered {
+        let mut parts: Vec<&str> = Vec::new();
+        if let Some(p) = &preamble {
+            parts.push(p);
+        }
+        parts.push(&body);
+        if let Some(p) = &protocol {
+            parts.push(p);
+        }
+        let text = format!("{}\n", parts.join("\n\n"));
+        Rendered {
+            id: slice.id.clone(),
+            preamble,
+            sections: slice.sections.clone(),
+            protocol,
+            size_chars: text.chars().count(),
+            sha256: sha256_hex(&text),
+            text,
+        }
+    }
+}
+
+/// `show`: sections 1 to 7, with no protocol.
+pub fn render_show(slice: &Slice, now: Timestamp) -> Rendered {
+    Rendered::new(slice, None, body(slice, now), None)
+}
+
+/// `prompt`: the preamble, sections 1 to 7, then the protocol.
+pub fn render_prompt(slice: &Slice, now: Timestamp) -> Rendered {
+    Rendered::new(
+        slice,
+        Some(preamble(slice)),
+        body(slice, now),
+        Some(protocol(slice)),
+    )
+}
+
+// ------------------------------------------------------------ sections 1-7
+
+fn body(slice: &Slice, now: Timestamp) -> String {
+    let parts: Vec<String> = slice
+        .sections
+        .iter()
+        .map(|section| match section {
+            Section::Item(item) => item_section(item),
+            Section::Plan(plan) => plan_section(plan),
+            Section::Readiness(r) => readiness_section(r),
+            Section::Upstream { items } => upstream_section(items, now),
+            Section::ReleaseHandoffs { notes } => {
+                notes_section("Earlier release handoffs", "Released", notes, now)
+            }
+            Section::Notes { notes } => notes_section("Notes", "", notes, now),
+            Section::Pointers(p) => pointers_section(p),
+        })
+        .collect();
+    parts.join("\n\n")
+}
+
+fn or_none(text: Option<&str>) -> &str {
+    text.unwrap_or("none")
+}
+
+fn checks_line(checks: &[CheckOutcome]) -> String {
+    if checks.is_empty() {
+        return "Checks: none".to_string();
+    }
+    let each: Vec<String> = checks
+        .iter()
+        .map(|c| format!("{} {} ({})", c.name, c.outcome.as_str(), c.text))
+        .collect();
+    format!("Checks: {}", each.join("; "))
+}
+
+fn item_section(item: &ItemSection) -> String {
+    let mut lines = vec![format!("# {}: {}", item.id, item.title), String::new()];
+    if let Some(summary) = &item.summary {
+        lines.push(format!("Summary: {summary}"));
+    }
+    lines.push(format!(
+        "Kind: {}. State: {}. Triage: {}. Model: {}.",
+        item.kind.as_str(),
+        item.state.as_str(),
+        item.triage.as_str(),
+        or_none(item.model.map(|m| m.as_str())),
+    ));
+    lines.push(checks_line(&item.checks));
+    if item.risk == Some(Risk::High) {
+        lines.push(format!(
+            "Risk: high ({})",
+            item.risk_reason.as_deref().unwrap_or("no reason given")
+        ));
+    }
+    for (title, text) in [
+        ("Spec", &item.spec),
+        ("Acceptance criteria", &item.criteria),
+    ] {
+        if !text.is_empty() {
+            lines.push(String::new());
+            lines.push(format!("## {title}"));
+            lines.push(String::new());
+            lines.push(text.clone());
+        }
+    }
+    lines.join("\n")
+}
+
+fn plan_section(plan: &PlanSection) -> String {
+    let version = plan.version.map_or(String::new(), |v| format!(" v{v}"));
+    let mut lines = vec![format!("## Plan: {}{version}: {}", plan.id, plan.title)];
+    for (title, part) in [
+        ("Goal", &plan.goal),
+        ("Constraints", &plan.constraints),
+        ("Non-goals", &plan.non_goals),
+        ("Success criteria", &plan.success_criteria),
+    ] {
+        if part.text.is_empty() {
+            continue;
+        }
+        lines.push(String::new());
+        lines.push(format!("### {title}"));
+        lines.push(String::new());
+        lines.push(capped(part, &plan.id));
+    }
+    lines.join("\n")
+}
+
+fn capped(part: &Capped, plan: &ItemId) -> String {
+    if part.truncated {
+        format!(
+            "{}\n\n… (cut; full text: `shogen plan show {plan}`)",
+            part.text
+        )
+    } else {
+        part.text.clone()
+    }
+}
+
+fn readiness_section(r: &Readiness) -> String {
+    let mut lines = vec![format!(
+        "## Readiness: {}",
+        if r.ready { "ready" } else { "not ready" }
+    )];
+    lines.push(String::new());
+    for p in &r.preconditions {
+        let mark = if p.ok { "x" } else { " " };
+        lines.push(format!("- [{mark}] {}", p.text));
+    }
+    lines.join("\n")
+}
+
+fn upstream_status(up: &UpstreamEntry) -> String {
+    if up.accepted {
+        return format!("{}, accepted", up.state.as_str());
+    }
+    if up.open_checks.is_empty() {
+        return format!("{}, not accepted", up.state.as_str());
+    }
+    let checks: Vec<String> = up
+        .open_checks
+        .iter()
+        .map(|c| format!("{} {}", c.name, c.outcome.as_str()))
+        .collect();
+    format!(
+        "{}, not accepted (checks: {})",
+        up.state.as_str(),
+        checks.join(", ")
+    )
+}
+
+fn upstream_section(items: &[UpstreamEntry], now: Timestamp) -> String {
+    let mut lines = vec!["## Upstream".to_string()];
+    for up in items {
+        lines.push(String::new());
+        lines.push(format!(
+            "### {}: {} ({})",
+            up.id,
+            up.title,
+            upstream_status(up)
+        ));
+        lines.push(String::new());
+        match &up.latest_handoff {
+            Some(note) => {
+                let subkind = note.subkind.map_or("handoff", |s| s.as_str());
+                lines.push(format!(
+                    "Latest handoff ({subkind}, by {}, {}):",
+                    note.author,
+                    time::relative(&note.created_at, now)
+                ));
+                lines.push(String::new());
+                lines.push(quote(&note.body));
+            }
+            None => lines.push("No handoff yet.".to_string()),
+        }
+    }
+    lines.join("\n")
+}
+
+/// One `###` heading per note, then the note quoted. `verb` names the note
+/// ("Released"); empty means use the note's kind.
+fn notes_section(title: &str, verb: &str, notes: &[Note], now: Timestamp) -> String {
+    let mut lines = vec![format!("## {title}")];
+    for note in notes {
+        let what = match (verb, note.subkind) {
+            ("", Some(sub)) => format!("Handoff ({})", sub.as_str()),
+            ("", None) => capitalize(note.kind.as_str()),
+            (verb, _) => verb.to_string(),
+        };
+        lines.push(String::new());
+        lines.push(format!(
+            "### {what}, by {}, {}",
+            note.author,
+            time::relative(&note.created_at, now)
+        ));
+        lines.push(String::new());
+        lines.push(quote(&note.body));
+    }
+    lines.join("\n")
+}
+
+fn capitalize(word: &str) -> String {
+    let mut chars = word.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => String::new(),
+    }
+}
+
+/// Markdown blockquote: every line prefixed with `> `.
+fn quote(text: &str) -> String {
+    text.lines()
+        .map(|l| {
+            if l.is_empty() {
+                ">".to_string()
+            } else {
+                format!("> {l}")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn pointers_section(p: &Pointers) -> String {
+    let mut lines = vec!["## Related items".to_string()];
+    for (title, list) in [
+        ("Downstream (these depend on this item)", &p.downstream),
+        ("Further upstream", &p.upstream_transitive),
+        (
+            "In progress alongside (another session may be working nearby)",
+            &p.in_progress_independent,
+        ),
+        ("Others in the plan", &p.siblings),
+    ] {
+        if list.is_empty() {
+            continue;
+        }
+        lines.push(String::new());
+        lines.push(format!("{title}:"));
+        lines.extend(list.iter().map(pointer_line));
+    }
+    lines.join("\n")
+}
+
+fn pointer_line(p: &Pointer) -> String {
+    format!("- {}: {}", p.id, p.title)
+}
+
+// --------------------------------------------------- preamble and protocol
+
+fn preamble(slice: &Slice) -> String {
+    let id = &slice.id;
+    let p = &slice.project;
+    if slice.kind == ItemKind::Operator {
+        return format!(
+            "You are looking at {id} in project {p}. Shogen is the source of truth for this work.\n\
+             {id} is an operator item: only the operator can claim and complete it."
+        );
+    }
+    let rule = "- Don't create plan, notes, todo or eval Markdown files in the repo. Record what \
+                you learn in Shogen instead.";
+    match slice.state {
+        State::Open => format!(
+            "You are picking up {id} in project {p}. Shogen is the source of truth for this \
+             work: this prompt is your context, and the commands below are how you report back.\n\
+             \n\
+             - Claim it first: `shogen claim {id}`.\n\
+             {rule}"
+        ),
+        State::InProgress => format!(
+            "You are continuing {id} in project {p}. Shogen is the source of truth for this \
+             work: this prompt is your context, and the commands below are how you report back.\n\
+             \n\
+             - It is already claimed{}: don't claim it again.\n\
+             {rule}",
+            owner_text(slice)
+        ),
+        State::Done | State::Cancelled => format!(
+            "This is {id} in project {p}. Shogen is the source of truth for this work.\n\
+             {id} is {}: there is nothing to pick up.",
+            slice.state.as_str()
+        ),
+    }
+}
+
+/// " by agent-1", or nothing when the owner isn't recorded.
+fn owner_text(slice: &Slice) -> String {
+    slice
+        .owner
+        .as_deref()
+        .map_or(String::new(), |o| format!(" by {o}"))
+}
+
+/// Section 8. It names only the agent's own verbs, all of which exist in
+/// this build (a test runs `--help` on every `shogen ...` it contains and
+/// checks its flags). Choosing the next item is the operator's or the
+/// runner's job, so it never mentions `next`. Step 1 depends on the state:
+/// claim an open item, continue an in-progress one; a done or cancelled
+/// item gets one line instead of the protocol.
+fn protocol(slice: &Slice) -> String {
+    let id = &slice.id;
+    if slice.kind == ItemKind::Operator {
+        return "## Protocol\n\nThis item is the operator's to complete. Don't claim it or start work on it."
+            .to_string();
+    }
+    let first = match slice.state {
+        State::Open => format!(
+            "1. Claim: `shogen claim {id}`. If the claim fails, stop and report the error \
+             instead of starting work."
+        ),
+        State::InProgress => format!(
+            "1. Already claimed{}. Don't claim it again: carry on with the work.",
+            owner_text(slice)
+        ),
+        State::Done | State::Cancelled => {
+            return format!(
+                "## Protocol\n\n{id} is {}. Don't claim it or start work on it.",
+                slice.state.as_str()
+            );
+        }
+    };
+    let mut lines = vec![
+        "## Protocol".to_string(),
+        String::new(),
+        first,
+        format!(
+            "2. Work from this prompt. Re-read the context at any time with `shogen show {id}`."
+        ),
+        format!("3. Record as you go with `shogen note {id} --kind <kind> \"<text>\"`:"),
+        "   - `progress`: where you are;".to_string(),
+        "   - `finding`: something you learned that the next session should know;".to_string(),
+        "   - `assumption`: a question you couldn't settle, and the assumption you went ahead on;"
+            .to_string(),
+        "   - `gap`: something missing that stops the work.".to_string(),
+        "4. Commit your work.".to_string(),
+        format!(
+            "5. Finish with `shogen done {id} --handoff -`, with the handoff on stdin. If you \
+             have to stop before you're done, use `shogen release {id} --handoff -` instead."
+        ),
+        String::new(),
+        format!(
+            "**Keep going.** When you hit a question you can't settle, record it and the \
+             assumption you're proceeding on with `shogen note {id} --kind assumption`, then \
+             continue. Don't stop to wait for the operator, and don't add gates. If something \
+             missing truly stops the work, record a `gap` note and release with a handoff."
+        ),
+        String::new(),
+        "**Verification.** Under the handoff's Verification heading, report what you actually \
+         ran, one line per acceptance criterion: the command or check, its result, or `skipped` \
+         with the reason. Report what you ran, not what should pass."
+            .to_string(),
+    ];
+    if slice.risk == Some(Risk::High) {
+        lines.push(String::new());
+        lines.push(format!(
+            "**This item is high risk** ({}). Name the exact commands you ran, and anything \
+             you checked by hand.",
+            slice.risk_reason.as_deref().unwrap_or("no reason given")
+        ));
+    }
+    lines.push(String::new());
+    lines.push(
+        "**Handoff template.** Every heading is required; write \"None\" rather than dropping one:"
+            .to_string(),
+    );
+    lines.push(String::new());
+    lines.push("```markdown".to_string());
+    lines.extend(HANDOFF_HEADINGS.iter().map(|h| format!("## {h}")));
+    lines.push("```".to_string());
+    lines.join("\n")
+}

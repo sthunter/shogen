@@ -1,4 +1,4 @@
-//! What `shogen` with no arguments prints. Placeholder text; T-7 finalizes it.
+//! What `shogen` with no arguments prints: a short, agent-oriented guide.
 
 use serde::Serialize;
 use shogen::output::Render;
@@ -6,12 +6,23 @@ use shogen::output::Render;
 const USAGE: &str = "\
 shogen: local plan tracker for AI coding agents.
 
-Shogen is the source of truth for planned work in this project.
-Commands for agents (claim, note, done, release) arrive in later builds.
+Shogen is the source of truth for planned work in this project. Don't keep
+plans, notes or todo lists in Markdown files in the repo; record them here.
 
-  shogen --version    print the version
-  shogen --help       list options
-  --json              machine-readable output on any command
+Starting work on an item:
+  shogen prompt <id>                  your context and protocol; start here
+  shogen claim <id>                   claim it before you start
+  shogen show <id>                    re-read the context at any time
+  shogen note <id> --kind <kind> ...  progress, finding, assumption or gap
+  shogen done <id> --handoff -        finish, with the handoff on stdin
+  shogen release <id> --handoff -     stop early and hand it back
+
+Looking around:
+  shogen status                       the project at a glance
+  shogen list | ready                 items, or the ones that can start now
+  shogen plan list | plan show <id>   plans and their waves
+
+Every command takes --json. shogen <command> --help explains each one.
 ";
 
 #[derive(Debug, Serialize)]

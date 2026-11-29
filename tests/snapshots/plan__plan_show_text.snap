@@ -12,10 +12,14 @@ Merge target: main
 Success criteria:
   - It ships.
 
-Items (6)
-  T-10  Ready     First — before the gate
-  OP-5  Upcoming  Sign off
-  T-11  Upcoming  After
-  T-12  Backlog   Later
-  T-13  Ready     Independent
-  T-14  Upcoming  Needs the standalone task
+Items (6) in 4 waves
+  Wave 0
+    T-10  Ready     First — before the gate
+    T-13  Ready     Independent
+  Wave 1
+    T-14  Upcoming  Needs the standalone task
+    OP-5  Upcoming  Sign off
+  Wave 2
+    T-11  Upcoming  After
+  Wave 3
+    T-12  Backlog   Later

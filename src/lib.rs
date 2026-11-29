@@ -11,6 +11,7 @@ pub mod model;
 pub mod output;
 pub mod plan;
 pub mod project;
+pub mod slice;
 pub mod store;
 
 pub use error::{Error, ErrorKind};

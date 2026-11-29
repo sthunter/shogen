@@ -96,6 +96,77 @@ fn golden_ids() -> Vec<String> {
     out
 }
 
+/// The table under "Reference: parallelism in this plan", in the golden
+/// fixture: wave and the items in it, sorted by ID.
+const GOLDEN_WAVES: &[(u32, &[&str])] = &[
+    (0, &["T-1", "T-27"]),
+    (1, &["T-2"]),
+    (2, &["T-3"]),
+    (3, &["T-22"]),
+    (4, &["T-4", "T-6"]),
+    (5, &["T-5"]),
+    (6, &["T-7"]),
+    (7, &["OP-1"]),
+    (
+        8,
+        &[
+            "T-8", "T-9", "T-11", "T-12", "T-13", "T-14", "T-15", "T-16", "T-21", "T-23", "T-26",
+            "OP-3",
+        ],
+    ),
+    (9, &["T-10", "T-17", "T-20", "T-24", "T-25"]),
+    (10, &["T-18", "T-19", "OP-2"]),
+];
+
+#[test]
+fn golden_dry_run_groups_items_into_the_reference_waves() {
+    let w = world();
+    let path = write_plan(&w, "plan.md", GOLDEN);
+    let (code, report) = run_json(&w, &["plan", "import", path.to_str().unwrap()]);
+    assert_eq!(code, 0);
+    let got: Vec<(u64, Vec<String>)> = report["waves"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|w| (w["wave"].as_u64().unwrap(), ids(&w["items"])))
+        .collect();
+    let want: Vec<(u64, Vec<String>)> = GOLDEN_WAVES
+        .iter()
+        .map(|(n, items)| {
+            (
+                u64::from(*n),
+                items.iter().map(ToString::to_string).collect(),
+            )
+        })
+        .collect();
+    assert_eq!(got, want);
+
+    // Gates and high-risk items carry their wave in the preflight.
+    let pre = &report["preflight"];
+    let gate_waves: Vec<(String, u64)> = pre["operator_items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|g| {
+            (
+                g["id"].as_str().unwrap().to_string(),
+                g["wave"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        gate_waves,
+        [("OP-1".into(), 7), ("OP-2".into(), 10), ("OP-3".into(), 8)]
+    );
+    let risk_waves: Vec<u64> = pre["high_risk"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|h| h["wave"].as_u64().unwrap())
+        .collect();
+    assert_eq!(risk_waves, [4, 8, 9], "T-4, T-8, T-25");
+}
+
 #[test]
 fn golden_plan_dry_run() {
     let w = world();

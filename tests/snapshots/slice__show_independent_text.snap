@@ -1,0 +1,7 @@
+---
+source: tests/slice.rs
+expression: text
+---
+Can run alongside T-3:
+  T-1  wave 0   open         Fresh item
+  T-4  wave 1   open         Risky

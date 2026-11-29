@@ -1,0 +1,445 @@
+//! The context slice (design 5.5): what an agent session reads about one item.
+//!
+//! - [`build`] turns loaded data into a [`Slice`]: sections 1 to 7, in a fixed
+//!   order. It is pure: no store, no clock.
+//! - `render` turns a slice into text: `show` is the slice alone, and
+//!   `prompt` adds a preamble and section 8 (the protocol).
+//! - [`show`], [`prompt`] and [`independent`] read the store in one read
+//!   transaction and write nothing. `claim` calls [`prompt_in_tx`] on its
+//!   open write transaction and stores the result in its `claimed` event.
+//!
+//! Later packages add sections (overrides and findings first, then declared
+//! verification) without reordering these.
+
+mod load;
+mod render;
+
+use std::collections::BTreeSet;
+
+use jiff::Timestamp;
+use rusqlite::Connection;
+use serde::Serialize;
+
+use crate::derive::checks::{CheckOutcome, Registry};
+use crate::derive::graph;
+use crate::derive::readiness::Readiness;
+use crate::error::Error;
+use crate::model::{
+    HandoffSubkind, ItemId, ItemKind, ModelClass, Note, NoteKind, Project, Risk, State, Triage,
+};
+use crate::store::Store;
+
+pub use load::Loaded;
+pub use render::{Rendered, render_prompt, render_show};
+
+/// Each plan header part is cut to about this many characters, with a
+/// pointer to `shogen plan show` for the rest.
+pub const HEADER_CAP: usize = 1500;
+
+/// Sections 1 to 7 for one item. Empty sections are left out, except
+/// readiness, which is always there.
+#[derive(Debug, Clone, Serialize)]
+pub struct Slice {
+    pub id: ItemId,
+    pub project: String,
+    pub kind: ItemKind,
+    /// The item's state and owner, so the prompt only says "claim first"
+    /// when there is something to claim.
+    pub state: State,
+    pub owner: Option<String>,
+    pub risk: Option<Risk>,
+    pub risk_reason: Option<String>,
+    pub sections: Vec<Section>,
+}
+
+/// One section. In JSON each is an object whose `key` names the section.
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "key", rename_all = "snake_case")]
+pub enum Section {
+    /// 1: the item itself.
+    Item(ItemSection),
+    /// 2: the plan the item belongs to.
+    Plan(PlanSection),
+    /// 3: can it be claimed now, and if not, why not.
+    Readiness(Readiness),
+    /// 4: the items it depends on directly.
+    Upstream { items: Vec<UpstreamEntry> },
+    /// 5: handoffs from earlier sessions that released this item.
+    ReleaseHandoffs { notes: Vec<Note> },
+    /// 6: every other note on this item, oldest first.
+    Notes { notes: Vec<Note> },
+    /// 7: other items, by ID and title only.
+    Pointers(Pointers),
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ItemSection {
+    pub id: ItemId,
+    pub title: String,
+    pub summary: Option<String>,
+    pub kind: ItemKind,
+    pub state: State,
+    pub triage: Triage,
+    /// One outcome per check, in the item's order.
+    pub checks: Vec<CheckOutcome>,
+    pub risk: Option<Risk>,
+    pub risk_reason: Option<String>,
+    pub model: Option<ModelClass>,
+    pub spec: String,
+    pub criteria: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PlanSection {
+    pub id: ItemId,
+    pub title: String,
+    /// The latest store version (`PLAN-1 v3`).
+    pub version: Option<u32>,
+    pub goal: Capped,
+    pub constraints: Capped,
+    pub non_goals: Capped,
+    pub success_criteria: Capped,
+}
+
+/// Text cut to [`HEADER_CAP`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Capped {
+    pub text: String,
+    /// Whether anything was cut.
+    pub truncated: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct UpstreamEntry {
+    pub id: ItemId,
+    pub title: String,
+    pub state: State,
+    pub accepted: bool,
+    /// The checks that haven't passed (pending or failed), if any.
+    pub open_checks: Vec<CheckOutcome>,
+    /// Its most recent handoff, done or release.
+    pub latest_handoff: Option<Note>,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct Pointers {
+    /// Items that depend directly on this one.
+    pub downstream: Vec<Pointer>,
+    /// Other items in the same plan, in plan order, except those listed
+    /// elsewhere in the slice.
+    pub siblings: Vec<Pointer>,
+    /// Upstream of the direct upstreams, transitively.
+    pub upstream_transitive: Vec<Pointer>,
+    /// In-progress items with no dependency path to or from this one:
+    /// another session may be working nearby.
+    pub in_progress_independent: Vec<Pointer>,
+}
+
+impl Pointers {
+    fn is_empty(&self) -> bool {
+        self.downstream.is_empty()
+            && self.siblings.is_empty()
+            && self.upstream_transitive.is_empty()
+            && self.in_progress_independent.is_empty()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Pointer {
+    pub id: ItemId,
+    pub title: String,
+}
+
+/// Cut `text` to at most `cap` characters. When it is cut, it ends at the
+/// last line break inside the limit (if there is one in its second half),
+/// so a list item or paragraph isn't split mid-sentence.
+pub fn cap(text: &str, cap: usize) -> Capped {
+    if text.chars().count() <= cap {
+        return Capped {
+            text: text.to_string(),
+            truncated: false,
+        };
+    }
+    let head: String = text.chars().take(cap).collect();
+    let cut = match head.rfind('\n') {
+        Some(at) if head[..at].chars().count() >= cap / 2 => head[..at].trim_end().to_string(),
+        _ => head.trim_end().to_string(),
+    };
+    Capped {
+        text: cut,
+        truncated: true,
+    }
+}
+
+/// Build the slice for `id` from loaded data.
+pub fn build(loaded: &Loaded, id: &ItemId) -> Result<Slice, Error> {
+    let snapshot = &loaded.snapshot;
+    let not_found = || Error::ItemNotFound { id: id.to_string() };
+    let item = snapshot.item(id).ok_or_else(not_found)?;
+    let view = loaded.eval.item(id).ok_or_else(not_found)?;
+    let pointer = |other: &ItemId| Pointer {
+        id: other.clone(),
+        title: snapshot
+            .item(other)
+            .map_or_else(String::new, |i| i.title.clone()),
+    };
+
+    let mut sections = vec![Section::Item(ItemSection {
+        id: item.id.clone(),
+        title: item.title.clone(),
+        summary: item.summary.clone(),
+        kind: item.kind,
+        state: item.state,
+        triage: item.triage,
+        checks: view.checks.clone(),
+        risk: item.risk,
+        risk_reason: item.risk_reason.clone(),
+        model: item.model_class,
+        spec: item.spec.clone(),
+        criteria: item.criteria.clone(),
+    })];
+
+    // 2: the plan header.
+    if let Some(plan) = &loaded.plan {
+        sections.push(Section::Plan(PlanSection {
+            id: plan.id.clone(),
+            title: plan.title.clone(),
+            version: loaded.version.as_ref().map(|v| v.version),
+            goal: cap(&plan.goal, HEADER_CAP),
+            constraints: cap(&plan.constraints, HEADER_CAP),
+            non_goals: cap(&plan.non_goals, HEADER_CAP),
+            success_criteria: cap(&plan.success_criteria, HEADER_CAP),
+        }));
+    }
+
+    // 3: readiness, always.
+    sections.push(Section::Readiness(view.readiness.clone()));
+
+    // 4: direct upstreams.
+    let direct: Vec<&ItemId> = snapshot.upstreams(id);
+    let upstream: Vec<UpstreamEntry> = direct
+        .iter()
+        .filter_map(|up| {
+            let up_item = snapshot.item(up)?;
+            let up_view = loaded.eval.item(up)?;
+            Some(UpstreamEntry {
+                id: up_item.id.clone(),
+                title: up_item.title.clone(),
+                state: up_item.state,
+                accepted: up_view.accepted,
+                open_checks: up_view
+                    .checks
+                    .iter()
+                    .filter(|c| !c.outcome.is_pass())
+                    .cloned()
+                    .collect(),
+                latest_handoff: loaded
+                    .notes
+                    .iter()
+                    .filter(|n| &n.item_id == *up && n.kind == NoteKind::Handoff)
+                    .max_by_key(|n| n.id)
+                    .cloned(),
+            })
+        })
+        .collect();
+    if !upstream.is_empty() {
+        sections.push(Section::Upstream { items: upstream });
+    }
+
+    // 5 and 6: this item's notes, split into release handoffs and the rest.
+    let (releases, others): (Vec<Note>, Vec<Note>) = loaded
+        .notes
+        .iter()
+        .filter(|n| &n.item_id == id)
+        .cloned()
+        .partition(|n| n.kind == NoteKind::Handoff && n.subkind == Some(HandoffSubkind::Release));
+    if !releases.is_empty() {
+        sections.push(Section::ReleaseHandoffs { notes: releases });
+    }
+    if !others.is_empty() {
+        sections.push(Section::Notes { notes: others });
+    }
+
+    // 7: pointers. Each item is listed at most once, in the first list
+    // that claims it, and never if section 4 already shows it.
+    let mut listed: BTreeSet<ItemId> = direct.iter().map(|i| (*i).clone()).collect();
+    listed.insert(id.clone());
+    let mut take = |ids: Vec<ItemId>| -> Vec<Pointer> {
+        ids.into_iter()
+            .filter(|i| listed.insert(i.clone()))
+            .map(|i| pointer(&i))
+            .collect()
+    };
+    let downstream = take(snapshot.dependents(id).into_iter().cloned().collect());
+    let upstream_transitive = take(transitive_upstream(snapshot, id, &direct));
+    let in_progress_independent = take(
+        graph::independent(snapshot, id)
+            .into_iter()
+            .filter(|i| {
+                snapshot
+                    .item(i)
+                    .is_some_and(|x| x.state == State::InProgress)
+            })
+            .collect(),
+    );
+    let siblings = take(siblings(snapshot, id));
+    let pointers = Pointers {
+        downstream,
+        siblings,
+        upstream_transitive,
+        in_progress_independent,
+    };
+    if !pointers.is_empty() {
+        sections.push(Section::Pointers(pointers));
+    }
+
+    Ok(Slice {
+        id: id.clone(),
+        project: snapshot.project.name.clone(),
+        kind: item.kind,
+        state: item.state,
+        owner: item.owner.clone(),
+        risk: item.risk,
+        risk_reason: item.risk_reason.clone(),
+        sections,
+    })
+}
+
+/// Everything upstream of `id` except its direct upstreams, sorted.
+fn transitive_upstream(
+    snapshot: &crate::derive::Snapshot,
+    id: &ItemId,
+    direct: &[&ItemId],
+) -> Vec<ItemId> {
+    let mut seen: BTreeSet<ItemId> = BTreeSet::new();
+    let mut stack: Vec<ItemId> = direct.iter().map(|i| (*i).clone()).collect();
+    while let Some(current) = stack.pop() {
+        for up in snapshot.upstreams(&current) {
+            if up != id && seen.insert(up.clone()) {
+                stack.push(up.clone());
+            }
+        }
+    }
+    seen.into_iter().filter(|i| !direct.contains(&i)).collect()
+}
+
+/// The other items in `id`'s plan, in plan order.
+fn siblings(snapshot: &crate::derive::Snapshot, id: &ItemId) -> Vec<ItemId> {
+    let Some(slot) = snapshot.plan_of.get(id) else {
+        return Vec::new();
+    };
+    let mut members: Vec<(i64, &ItemId)> = snapshot
+        .plan_of
+        .iter()
+        .filter(|(other, s)| s.plan == slot.plan && *other != id)
+        .map(|(other, s)| (s.ord, other))
+        .collect();
+    members.sort();
+    members.into_iter().map(|(_, i)| i.clone()).collect()
+}
+
+// ------------------------------------------------------------ entry points
+
+/// Run `f` in a deferred read transaction, so everything it reads comes
+/// from the same moment. Nothing is written, so the transaction is always
+/// committed, even when `f` fails.
+fn read<T>(conn: &Connection, f: impl FnOnce(&Connection) -> Result<T, Error>) -> Result<T, Error> {
+    conn.execute_batch("BEGIN DEFERRED")?;
+    let result = f(conn);
+    conn.execute_batch("COMMIT")?;
+    result
+}
+
+/// `show <id>`: sections 1 to 7.
+pub fn show(
+    store: &Store,
+    project: &Project,
+    id: &ItemId,
+    registry: &Registry,
+    now: Timestamp,
+) -> Result<Rendered, Error> {
+    read(store.conn(), |conn| {
+        let loaded = load::load(conn, project, id, registry, now)?;
+        Ok(render_show(&build(&loaded, id)?, now))
+    })
+}
+
+/// `prompt <id>`: the preamble, sections 1 to 7, and the protocol.
+pub fn prompt(
+    store: &Store,
+    project: &Project,
+    id: &ItemId,
+    registry: &Registry,
+    now: Timestamp,
+) -> Result<Rendered, Error> {
+    read(store.conn(), |conn| {
+        prompt_in_tx(conn, project, id, registry, now)
+    })
+}
+
+/// The prompt, read on a transaction the caller already holds (`claim`).
+pub fn prompt_in_tx(
+    conn: &Connection,
+    project: &Project,
+    id: &ItemId,
+    registry: &Registry,
+    now: Timestamp,
+) -> Result<Rendered, Error> {
+    let loaded = load::load(conn, project, id, registry, now)?;
+    Ok(render_prompt(&build(&loaded, id)?, now))
+}
+
+/// `show <id> --independent`: every unfinished item with no dependency
+/// path to or from `id`, so it can run alongside it. Accepted and cancelled
+/// items are left out: there is nothing left to run.
+#[derive(Debug, Clone, Serialize)]
+pub struct Independent {
+    pub id: ItemId,
+    pub items: Vec<IndependentEntry>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct IndependentEntry {
+    pub id: ItemId,
+    pub title: String,
+    pub state: State,
+    pub wave: u32,
+}
+
+pub fn independent(
+    store: &Store,
+    project: &Project,
+    id: &ItemId,
+    registry: &Registry,
+    now: Timestamp,
+) -> Result<Independent, Error> {
+    let snapshot = crate::store::snapshot::load_snapshot(store.conn(), project)?;
+    if snapshot.item(id).is_none() {
+        return Err(Error::ItemNotFound { id: id.to_string() });
+    }
+    let eval = crate::derive::evaluate(&snapshot, registry, now);
+    let waves = graph::waves(&snapshot);
+    let items = graph::independent(&snapshot, id)
+        .into_iter()
+        .filter_map(|other| {
+            let item = snapshot.item(&other)?;
+            let accepted = eval.item(&other).is_some_and(|v| v.accepted);
+            if accepted || item.state == State::Cancelled {
+                return None;
+            }
+            Some(IndependentEntry {
+                title: item.title.clone(),
+                state: item.state,
+                wave: waves.get(&other).copied().unwrap_or(0),
+                id: other,
+            })
+        })
+        .collect();
+    Ok(Independent {
+        id: id.clone(),
+        items,
+    })
+}
+
+#[cfg(test)]
+mod tests;

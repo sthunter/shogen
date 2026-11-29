@@ -1,5 +1,5 @@
-//! `add`, `edit`, `list` and `show --raw`: clap definitions, result types
-//! and text rendering.
+//! `add`, `edit`, `list` and `show` (the context slice, `--raw` and
+//! `--independent`): clap definitions, result types and text rendering.
 
 use std::io::Read;
 
@@ -8,9 +8,11 @@ use clap::builder::PossibleValuesParser;
 use jiff::Timestamp;
 use serde::Serialize;
 use shogen::Error;
+use shogen::derive::checks::Registry;
 use shogen::item::{self, AddRequest, EditRequest, ListFilter, RawItem};
 use shogen::model::{Edge, Item, ItemId, ItemKind, ModelClass, Named, State, Triage, time};
 use shogen::output::Render;
+use shogen::slice::{self, Independent, Rendered};
 use shogen::store::Store;
 
 use super::{Ctx, emit};
@@ -101,10 +103,12 @@ pub struct ListArgs {
 #[derive(Debug, Args)]
 pub struct ShowArgs {
     pub id: String,
-    /// Print every field and the edges. Required for now: the readable
-    /// view of an item arrives in a later release.
-    #[arg(long, required = true)]
+    /// Print every stored field and the edges instead of the context.
+    #[arg(long, conflicts_with = "independent")]
     pub raw: bool,
+    /// List every item that can run alongside this one (no dependency path either way).
+    #[arg(long)]
+    pub independent: bool,
 }
 
 /// `--spec -` and `--criteria -` both want stdin, but it can only be read once.
@@ -241,8 +245,59 @@ pub fn list(store: &Store, ctx: &Ctx<'_>, args: &ListArgs) -> Result<String, Err
 pub fn show(store: &Store, ctx: &Ctx<'_>, args: &ShowArgs) -> Result<String, Error> {
     let project = ctx.resolve(store)?.project;
     let id = ItemId::parse_item(&args.id)?;
-    let raw = item::show_raw(store, &project, &id)?;
-    emit(&ShowRaw(raw), ctx.json)
+    if args.raw {
+        let raw = item::show_raw(store, &project, &id)?;
+        return emit(&ShowRaw(raw), ctx.json);
+    }
+    if args.independent {
+        let found = slice::independent(store, &project, &id, &Registry::builtin(), ctx.now()?)?;
+        return emit(&ShowIndependent(found), ctx.json);
+    }
+    let rendered = slice::show(store, &project, &id, &Registry::builtin(), ctx.now()?)?;
+    emit(&SliceText(rendered), ctx.json)
+}
+
+/// `show <id>` and `prompt <id>`. The library renders the text, because
+/// `claim` stores the same string; text mode prints it as is.
+#[derive(Debug, Serialize)]
+#[serde(transparent)]
+pub struct SliceText(pub Rendered);
+
+impl Render for SliceText {
+    fn render_text(&self) -> String {
+        self.0.text.clone()
+    }
+}
+
+/// `show <id> --independent`.
+#[derive(Debug, Serialize)]
+#[serde(transparent)]
+pub struct ShowIndependent(pub Independent);
+
+impl Render for ShowIndependent {
+    fn render_text(&self) -> String {
+        let found = &self.0;
+        if found.items.is_empty() {
+            return format!("Nothing can run alongside {}.", found.id);
+        }
+        let width = found
+            .items
+            .iter()
+            .map(|i| i.id.to_string().len())
+            .max()
+            .unwrap_or(0);
+        let mut lines = vec![format!("Can run alongside {}:", found.id)];
+        for item in &found.items {
+            lines.push(format!(
+                "  {:<width$}  wave {:<2}  {:<11}  {}",
+                item.id.to_string(),
+                item.wave,
+                item.state.as_str(),
+                item.title
+            ));
+        }
+        lines.join("\n")
+    }
 }
 
 // ------------------------------------------------------------------- results

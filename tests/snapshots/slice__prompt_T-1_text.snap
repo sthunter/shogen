@@ -1,0 +1,78 @@
+---
+source: tests/slice.rs
+expression: prompt
+---
+You are picking up T-1 in project alpha. Shogen is the source of truth for this work: this prompt is your context, and the commands below are how you report back.
+
+- Claim it first: `shogen claim T-1`.
+- Don't create plan, notes, todo or eval Markdown files in the repo. Record what you learn in Shogen instead.
+
+# T-1: Fresh item
+
+Summary: An item nothing has happened to yet
+Kind: task. State: open. Triage: ready. Model: lightweight.
+Checks: none
+
+## Spec
+
+Write the thing.
+
+## Acceptance criteria
+
+- The thing exists.
+
+## Plan: PLAN-1 v1: Slice fixture
+
+### Goal
+
+Exercise the context slice: one fresh item, one with history, one high-risk item.
+
+### Constraints
+
+- No network.
+
+### Success criteria
+
+- An agent starts from `shogen prompt` alone.
+
+## Readiness: ready
+
+- [x] state is open
+- [x] triaged ready
+- [x] plan PLAN-1 is active
+
+## Related items
+
+Others in the plan:
+- T-2: Upstream
+- T-3: With history
+- T-4: Risky
+- OP-1: Sign off
+
+## Protocol
+
+1. Claim: `shogen claim T-1`. If the claim fails, stop and report the error instead of starting work.
+2. Work from this prompt. Re-read the context at any time with `shogen show T-1`.
+3. Record as you go with `shogen note T-1 --kind <kind> "<text>"`:
+   - `progress`: where you are;
+   - `finding`: something you learned that the next session should know;
+   - `assumption`: a question you couldn't settle, and the assumption you went ahead on;
+   - `gap`: something missing that stops the work.
+4. Commit your work.
+5. Finish with `shogen done T-1 --handoff -`, with the handoff on stdin. If you have to stop before you're done, use `shogen release T-1 --handoff -` instead.
+
+**Keep going.** When you hit a question you can't settle, record it and the assumption you're proceeding on with `shogen note T-1 --kind assumption`, then continue. Don't stop to wait for the operator, and don't add gates. If something missing truly stops the work, record a `gap` note and release with a handoff.
+
+**Verification.** Under the handoff's Verification heading, report what you actually ran, one line per acceptance criterion: the command or check, its result, or `skipped` with the reason. Report what you ran, not what should pass.
+
+**Handoff template.** Every heading is required; write "None" rather than dropping one:
+
+```markdown
+## Summary
+## What changed
+## Verification
+## Deviations from spec
+## Not done
+## Follow-ups created
+## Gotchas
+```
