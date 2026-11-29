@@ -1,0 +1,92 @@
+---
+source: tests/plan.rs
+expression: text
+---
+PLAN-1  Shogen Stage 1: bootstrap and agent loop
+Dry run: nothing written. Re-run with --apply to import.
+Source: [work]/plan.md (sha256 1d2fef1e8954)
+
+Preflight
+  Plan checks: none
+  Item checks: none
+  Items with their own checks: none
+  Operator items:
+    OP-1  Cutover
+          waiting: T-8, T-9, T-10, T-11, T-12, T-13, T-14, T-15, T-16, T-17, T-18, T-19, T-20, T-21, T-23, T-24, T-25, T-26, OP-2, OP-3
+    OP-2  Code review experiment
+          waiting: none
+    OP-3  Port harness commands to Shogen
+          waiting: none
+  High risk:
+    T-4   readiness errors send agents to work that isn't ready (success measure 1)
+    T-8   re-import can overwrite started work
+    T-25  a wrong pass lets unverified work through as accepted
+  Base: none
+  Success criteria:
+    - Shogen tracks its own build: after OP-1, every session in this repo starts from `shogen prompt <id>`, and no plan, notes or todo Markdown files are added to the repo.
+    - A fresh session given only `shogen prompt T-8` starts work without reading repo docs.
+    - At least one `lightweight` package is completed from `shogen prompt` alone, with a note recording how it went.
+
+Items (30)
+  T-1   Skeleton, store and migrations — Cargo package, a store in SHOGEN_HOME with migrations and backups, JSON output and typed errors
+        task, ready, checks: none, depends: none
+  T-2   Projects and resolution — Projects with attached repos and folders, and finding the current project from any directory
+        task, ready, checks: none, depends: T-1
+  T-3   Items, edges and events — Items, dependency and plan edges with cycle checks, and an event row for every change
+        task, ready, checks: none, depends: T-2
+  T-22  Schema and defaults for revisions 2 to 7 — Schema and defaults for revisions 2 to 7, applied to the finished T-1 to T-3
+        task, ready, checks: none, depends: T-3
+  T-4   Derived state — Derived state: accepted, ready, columns, next, plan progress, waves and independence
+        task, ready, checks: none, depends: T-3, T-22, risk: high
+  T-5   Lifecycle verbs — Agent lifecycle verbs: claim, note, release and done with handoffs, plus triage and cancel
+        task, ready, checks: none, depends: T-4
+  T-6   Plan import (create-only) — Create-only plan import with full validation, a preflight summary and a dry-run diff
+        task, ready, checks: none, depends: T-3, T-22
+  T-7   Context slice and prompt — The context slice and prompt an agent session reads, snapshotted at claim
+        task, ready, checks: none, depends: T-5, T-6
+  OP-1  Cutover — Cutover: import this plan so Shogen tracks its own build
+        operator, ready, checks: none, depends: T-1, T-2, T-3, T-22, T-4, T-5, T-6, T-7
+  T-8   Re-import rules — Re-import a revised plan without overwriting started work
+        task, ready, checks: none, depends: OP-1, risk: high
+  T-9   Operator verbs and the operator check — Operator verbs (approve a plan, reopen, close) and the plan-level operator check
+        task, ready, checks: none, depends: OP-1
+  T-10  Waivers and upstream flags — Waivers for checks and dependencies, and flags when an upstream is cancelled or reopened
+        task, ready, checks: none, depends: T-9
+  T-11  Read-only git checks — Read-only git: HEAD at claim and done, and the commit and merged checks
+        task, ready, checks: none, depends: OP-1
+  T-15  Init outside a repo, and backup — Init outside a git repo, and timestamped store backups with retention
+        task, ready, checks: none, depends: OP-1
+  T-17  Code review and remediation — Code review packages, validated findings, the code-review check, and remediation by reopening
+        task, backlog, checks: none, depends: T-9, T-11
+  T-20  Cancel remaining — Cancel a plan's unstarted items in one command
+        task, backlog, checks: none, depends: T-9
+  T-21  Plan report — Plan report: one page to decide between approving a plan and revising it
+        task, ready, checks: none, depends: OP-1
+  T-23  Plan format command and planning skill — `shogen plan format` prints the importer's rules; a thin planning skill points at it
+        task, ready, checks: none, depends: OP-1
+  T-25  Verify check and evidence — Verify check: Shogen runs each item's declared commands and records the evidence
+        task, ready, checks: none, depends: T-11, T-21, risk: high
+  T-27  TUI spike — One-hour TUI spike comparing plan renderings and run controls over fake data
+        task, ready, checks: none, depends: none
+  OP-2  Code review experiment — Run the code reviewer by hand on both harnesses before any dispatch code
+        operator, backlog, checks: none, depends: T-17
+  OP-3  Port harness commands to Shogen — Make /next, /land and /review thin wrappers over Shogen
+        operator, ready, checks: none, depends: OP-1
+  T-12  Capture and inbox — Capture with provenance, an inbox and bulk triage
+        task, backlog, checks: none, depends: OP-1
+  T-13  Export — Export items and plans as Markdown; exported plans re-import cleanly
+        task, backlog, checks: none, depends: OP-1
+  T-14  Editor round trips — $EDITOR round trips for handoffs and edits
+        task, backlog, checks: none, depends: OP-1
+  T-16  References — Project reference docs, linked from items and inlined into slices
+        task, backlog, checks: none, depends: OP-1
+  T-18  Decision records and decision requests — Decision records and non-blocking decision requests
+        task, backlog, checks: none, depends: T-10
+  T-19  Operator guard and session parents — Operator guard, a deny-rule snippet and parent session labels
+        task, backlog, checks: none, depends: T-9, T-10
+  T-24  Next-step hints — Next-step hints at the end of every command's output
+        task, backlog, checks: none, depends: OP-1, T-21, T-23
+  T-26  Project maintenance and doctor — Project maintenance commands and doctor
+        task, backlog, checks: none, depends: OP-1
+
+No errors.

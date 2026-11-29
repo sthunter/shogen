@@ -1,0 +1,21 @@
+---
+source: tests/plan.rs
+expression: show
+---
+PLAN-2  Gated
+Progress: active (0 of 6 items accepted, 0 cancelled)
+Version: v1, imported just now
+Plan checks: none
+Item checks: none
+Merge target: main
+
+Success criteria:
+  - It ships.
+
+Items (6)
+  T-10  Ready     First — before the gate
+  OP-5  Upcoming  Sign off
+  T-11  Upcoming  After
+  T-12  Backlog   Later
+  T-13  Ready     Independent
+  T-14  Upcoming  Needs the standalone task

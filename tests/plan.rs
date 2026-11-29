@@ -1,0 +1,443 @@
+//! CLI integration tests for `plan import`, `plan activate`, `plan list` and `plan show`.
+
+mod common;
+
+use std::path::PathBuf;
+
+use common::World;
+use serde_json::{Value, json};
+
+/// The fixed time every command runs at (debug builds honour SHOGEN_NOW).
+const NOW: &str = "2026-11-28T12:00:00Z";
+
+/// A copy of `docs/IMPLEMENTATION_PLAN.md` at revision 8.
+const GOLDEN: &str = include_str!("fixtures/implementation_plan_rev8.md");
+
+fn world() -> World {
+    let w = World::new();
+    w.shogen(&w.root())
+        .args(["project", "create", "alpha"])
+        .assert()
+        .success();
+    w
+}
+
+/// Write `text` as `name` in the work dir and return its path.
+fn write_plan(w: &World, name: &str, text: &str) -> PathBuf {
+    let path = w.root().join(name);
+    std::fs::write(&path, text).unwrap();
+    path
+}
+
+/// Run in project `alpha` at the fixed time. Returns (exit code, stdout with
+/// the work dir shown as `[work]`).
+fn run_as(w: &World, actor: Option<&str>, args: &[&str]) -> (i32, String) {
+    let mut cmd = w.shogen(&w.root());
+    cmd.env("SHOGEN_NOW", NOW)
+        .args(["--project", "alpha"])
+        .args(args);
+    if let Some(actor) = actor {
+        cmd.env("SHOGEN_SESSION", actor);
+    }
+    let out = cmd.output().unwrap();
+    let text = String::from_utf8(out.stdout)
+        .unwrap()
+        .replace(w.root().to_str().unwrap(), "[work]");
+    (out.status.code().unwrap(), text)
+}
+
+fn run(w: &World, args: &[&str]) -> (i32, String) {
+    run_as(w, None, args)
+}
+
+fn run_json_as(w: &World, actor: Option<&str>, args: &[&str]) -> (i32, Value) {
+    let mut full = vec!["--json"];
+    full.extend_from_slice(args);
+    let (code, text) = run_as(w, actor, &full);
+    let value = serde_json::from_str(&text).unwrap_or_else(|_| panic!("not JSON: {text}"));
+    (code, value)
+}
+
+fn run_json(w: &World, args: &[&str]) -> (i32, Value) {
+    run_json_as(w, None, args)
+}
+
+fn ids(value: &Value) -> Vec<String> {
+    value
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| match v {
+            Value::String(s) => s.clone(),
+            other => other["id"].as_str().unwrap().to_string(),
+        })
+        .collect()
+}
+
+/// Row counts that any write would change.
+fn counts(w: &World) -> [i64; 5] {
+    ["plans", "plan_versions", "items", "edges", "events"]
+        .map(|t| w.scalar(&format!("SELECT COUNT(*) FROM {t}")))
+}
+
+/// Item IDs in the order their `### <ID>: ` headings appear. The only such
+/// heading inside a code fence is the plan-format example `### T-3: Title`,
+/// which repeats the real T-3, so keeping first occurrences skips it.
+fn golden_ids() -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for line in GOLDEN.lines() {
+        let Some((id, _)) = line.strip_prefix("### ").and_then(|r| r.split_once(':')) else {
+            continue;
+        };
+        if (id.starts_with("T-") || id.starts_with("OP-")) && !out.iter().any(|o| o == id) {
+            out.push(id.to_string());
+        }
+    }
+    out
+}
+
+#[test]
+fn golden_plan_dry_run() {
+    let w = world();
+    let path = write_plan(&w, "plan.md", GOLDEN);
+    let before = counts(&w);
+
+    let (code, report) = run_json(&w, &["plan", "import", path.to_str().unwrap()]);
+    assert_eq!(code, 0);
+    assert_eq!(report["applied"], false);
+    assert_eq!(report["errors"], json!([]));
+    assert_eq!(report["plan"]["id"], "PLAN-1");
+
+    // Every item, in file order. The `### T-3: Title` example sits inside a
+    // fence and is not an item (it would also be a duplicate).
+    let items = ids(&report["items"]);
+    assert_eq!(items.len(), 30);
+    assert_eq!(items, golden_ids());
+
+    let pre = &report["preflight"];
+    assert_eq!(pre["plan_checks"], json!([]));
+    assert_eq!(pre["item_checks"], json!([]));
+    assert_eq!(pre["custom_checks"], json!([]));
+    assert_eq!(ids(&pre["operator_items"]), ["OP-1", "OP-2", "OP-3"]);
+
+    // Everything after the cutover waits on OP-1, except T-27, which
+    // depends on nothing.
+    let at = items.iter().position(|i| i == "OP-1").unwrap();
+    let mut after: Vec<String> = items[at + 1..]
+        .iter()
+        .filter(|i| *i != "T-27")
+        .cloned()
+        .collect();
+    let mut waiting = ids(&pre["operator_items"][0]["waiting"]);
+    after.sort();
+    waiting.sort();
+    assert_eq!(waiting, after);
+
+    let risky: Vec<(String, String)> = pre["high_risk"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|h| {
+            (
+                h["id"].as_str().unwrap().to_string(),
+                h["reason"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        risky,
+        [
+            (
+                "T-4".to_string(),
+                "readiness errors send agents to work that isn't ready (success measure 1)"
+                    .to_string()
+            ),
+            (
+                "T-8".to_string(),
+                "re-import can overwrite started work".to_string()
+            ),
+            (
+                "T-25".to_string(),
+                "a wrong pass lets unverified work through as accepted".to_string()
+            ),
+        ]
+    );
+    assert!(
+        pre["success_criteria"]
+            .as_str()
+            .unwrap()
+            .starts_with("- Shogen tracks its own build")
+    );
+
+    // A dry run writes nothing.
+    assert_eq!(counts(&w), before);
+
+    let (code, text) = run(&w, &["plan", "import", path.to_str().unwrap()]);
+    assert_eq!(code, 0);
+    insta::assert_snapshot!(text);
+}
+
+const BAD: &str = "\
+# Bad plan
+
+```yaml
+id: PLAN-4
+tags: [x]
+```
+
+### T-1: Risky
+
+```yaml
+id: T-1
+risk: high
+checks: [merged]
+decisions: [D-1]
+```
+
+### T-2: Bad ref
+
+```yaml
+id: T-3
+depends: [T-1@accepted, T-9]
+priority: 1
+```
+
+### WP-7: Old style
+";
+
+#[test]
+fn invalid_plan_reports_every_error_and_apply_refuses() {
+    let w = world();
+    let path = write_plan(&w, "bad.md", BAD);
+    let path = path.to_str().unwrap();
+    let before = counts(&w);
+
+    let (code, report) = run_json(&w, &["plan", "import", path]);
+    assert_eq!(code, 0, "a dry run is a report");
+    insta::assert_json_snapshot!(report["errors"]);
+    assert_eq!(report["warnings"][0]["code"], "not_an_item");
+
+    let (code, err) = run_json(&w, &["plan", "import", path, "--apply"]);
+    assert_eq!(code, 5);
+    assert_eq!(err["error"]["code"], "plan_invalid");
+    assert_eq!(err["error"]["details"]["errors"], report["errors"]);
+    assert_eq!(counts(&w), before);
+
+    let (_, text) = run(&w, &["plan", "import", path]);
+    assert!(text.contains("Fix the errors below before --apply."));
+    assert!(text.contains("Errors (8)"), "{text}");
+}
+
+const GATED: &str = "\
+# Gated
+
+```yaml
+id: PLAN-2
+```
+
+## Success criteria
+
+- It ships.
+
+### T-10: First
+
+```yaml
+id: T-10
+summary: \"before the gate\"
+```
+
+### OP-5: Sign off
+
+```yaml
+id: OP-5
+depends: [T-10]
+```
+
+### T-11: After
+
+```yaml
+id: T-11
+depends: [OP-5]
+```
+
+### T-12: Later
+
+```yaml
+id: T-12
+depends: [T-11]
+triage: backlog
+```
+
+### T-13: Independent
+
+```yaml
+id: T-13
+```
+
+### T-14: Needs the standalone task
+
+```yaml
+id: T-14
+depends: [T-1]
+```
+";
+
+#[test]
+fn operator_item_shows_its_waiting_items_and_needs_the_operator() {
+    let w = world();
+    run(&w, &["add", "Standalone"]);
+    let path = write_plan(&w, "gated.md", GATED);
+    let path = path.to_str().unwrap();
+
+    let (code, report) = run_json(&w, &["plan", "import", path]);
+    assert_eq!(code, 0);
+    let gates = &report["preflight"]["operator_items"];
+    assert_eq!(ids(gates), ["OP-5"]);
+    assert_eq!(gates[0]["title"], "Sign off");
+    assert_eq!(ids(&gates[0]["waiting"]), ["T-11", "T-12"]);
+
+    let before = counts(&w);
+    let (code, err) = run_json_as(&w, Some("agent-1"), &["plan", "import", path, "--apply"]);
+    assert_eq!(code, 4);
+    assert_eq!(err["error"]["code"], "operator_only");
+    assert!(err["error"]["message"].as_str().unwrap().contains("OP-5"));
+    assert_eq!(counts(&w), before);
+}
+
+#[test]
+fn apply_activate_then_ready() {
+    let w = world();
+    // T-1: a standalone backlog task, so T-14 waits on something not accepted.
+    run(&w, &["add", "Standalone"]);
+    let path = write_plan(&w, "gated.md", GATED);
+    let path_text = path.to_str().unwrap();
+
+    let (code, report) = run_json(&w, &["plan", "import", path_text, "--apply"]);
+    assert_eq!(code, 0);
+    assert_eq!(
+        (report["applied"].clone(), report["version"].clone()),
+        (json!(true), json!(1))
+    );
+
+    // Draft: nothing from the plan is ready yet.
+    let (_, ready) = run_json(&w, &["ready"]);
+    assert_eq!(ready["items"], json!([]));
+
+    let (code, activated) = run_json(&w, &["plan", "activate", "PLAN-2"]);
+    assert_eq!(code, 0);
+    assert_eq!(activated["status"], "active");
+    assert_eq!(ids(&activated["preflight"]["operator_items"]), ["OP-5"]);
+
+    // Exactly the ready-triaged items with no unmet dependency.
+    let (_, ready) = run_json(&w, &["ready"]);
+    assert_eq!(ids(&ready["items"]), ["T-10", "T-13"]);
+
+    // What was written.
+    assert_eq!(
+        w.scalar("SELECT COUNT(*) FROM items WHERE source_plan_version = 1"),
+        6
+    );
+    assert_eq!(
+        w.scalar("SELECT COUNT(*) FROM items WHERE source_plan_version IS NULL"),
+        1
+    );
+    assert_eq!(
+        w.scalar("SELECT COUNT(*) FROM edges WHERE type = 'plan' AND to_id = 'PLAN-2'"),
+        6
+    );
+    assert_eq!(
+        w.scalar("SELECT json_extract(attrs, '$.ord') FROM edges WHERE type = 'plan' AND from_id = 'T-13'"),
+        5
+    );
+    assert_eq!(
+        w.scalar("SELECT COUNT(*) FROM edges WHERE type = 'depends'"),
+        4
+    );
+    assert_eq!(
+        w.scalar("SELECT COUNT(*) FROM items WHERE triage = 'backlog' AND id = 'T-12'"),
+        1
+    );
+    assert_eq!(
+        w.scalar("SELECT COUNT(*) FROM items WHERE kind = 'operator' AND id = 'OP-5'"),
+        1
+    );
+    assert_eq!(
+        w.scalar("SELECT COUNT(*) FROM plans WHERE status = 'active'"),
+        1
+    );
+    let stored_text: String = rusqlite::Connection::open(w.home.path().join("store.db"))
+        .unwrap()
+        .query_row(
+            "SELECT source_text FROM plan_versions WHERE plan_id = 'PLAN-2'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(stored_text, GATED);
+    assert_eq!(w.event_kinds("alpha", "PLAN-2"), ["imported", "activated"]);
+    assert_eq!(
+        w.event_kinds("alpha", "T-14"),
+        ["created", "edge_added", "edge_added"]
+    );
+    assert_eq!(w.event_kinds("alpha", "T-13"), ["created", "edge_added"]);
+
+    // Counters moved past the literal IDs; plan items are owned by the plan.
+    let (_, added) = run_json(&w, &["add", "Next one"]);
+    assert_eq!(added["item"]["id"], "T-15");
+    let (code, err) = run_json(&w, &["edit", "T-10", "--title", "x"]);
+    assert_eq!(
+        (code, err["error"]["code"].clone()),
+        (4, json!("plan_owned"))
+    );
+
+    // Activating again is refused.
+    let (code, err) = run_json(&w, &["plan", "activate", "PLAN-2"]);
+    assert_eq!(
+        (code, err["error"]["code"].clone()),
+        (4, json!("invalid_transition"))
+    );
+    let (code, err) = run_json(&w, &["plan", "activate", "PLAN-9"]);
+    assert_eq!(
+        (code, err["error"]["code"].clone()),
+        (3, json!("plan_not_found"))
+    );
+
+    // list and show.
+    let (_, list) = run(&w, &["plan", "list"]);
+    insta::assert_snapshot!("plan_list_text", list);
+    let (_, show) = run_json(&w, &["plan", "show", "PLAN-2"]);
+    insta::assert_json_snapshot!("plan_show_json", show);
+    let (_, show) = run(&w, &["plan", "show", "PLAN-2"]);
+    insta::assert_snapshot!("plan_show_text", show);
+}
+
+#[test]
+fn reimport_is_refused_and_writes_nothing() {
+    let w = world();
+    run(&w, &["add", "Standalone"]);
+    let path = write_plan(&w, "gated.md", GATED);
+    let path = path.to_str().unwrap();
+    let (code, _) = run(&w, &["plan", "import", path, "--apply"]);
+    assert_eq!(code, 0);
+    let before = counts(&w);
+
+    for args in [
+        vec!["plan", "import", path],
+        vec!["plan", "import", path, "--apply"],
+    ] {
+        let (code, err) = run_json(&w, &args);
+        assert_eq!(code, 4, "{args:?}");
+        assert_eq!(err["error"]["code"], "reimport_unsupported");
+        assert_eq!(err["error"]["details"]["id"], "PLAN-2");
+    }
+    assert_eq!(counts(&w), before);
+}
+
+#[test]
+fn import_of_a_missing_file_is_bad_path() {
+    let w = world();
+    let (code, err) = run_json(&w, &["plan", "import", "nope.md"]);
+    assert_eq!((code, err["error"]["code"].clone()), (5, json!("bad_path")));
+    let (_, list) = run(&w, &["plan", "list"]);
+    assert_eq!(list.trim(), "No plans.");
+}

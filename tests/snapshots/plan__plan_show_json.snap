@@ -1,0 +1,88 @@
+---
+source: tests/plan.rs
+expression: show
+---
+{
+  "accepted": 0,
+  "cancelled": 0,
+  "items": 6,
+  "latest_version": {
+    "base_version": null,
+    "imported_at": "2026-11-28T12:00:00.000Z",
+    "source_path": "[work]/gated.md",
+    "source_sha256": "66008cc80948eab0b64fecd66860477924fbce1f48021bd8c4b57403080cbb6a",
+    "version": 1
+  },
+  "plan": {
+    "checks": [],
+    "constraints": "",
+    "created_at": "2026-11-28T12:00:00.000Z",
+    "goal": "",
+    "id": "PLAN-2",
+    "item_checks": [],
+    "merge_target": null,
+    "non_goals": "",
+    "status": "active",
+    "success_criteria": "- It ships.",
+    "title": "Gated",
+    "track": null,
+    "updated_at": "2026-11-28T12:00:00.000Z"
+  },
+  "progress": "active",
+  "rows": [
+    {
+      "column": "ready",
+      "id": "T-10",
+      "kind": "task",
+      "state": "open",
+      "summary": "before the gate",
+      "title": "First",
+      "triage": "ready"
+    },
+    {
+      "column": "awaiting_upstream",
+      "id": "OP-5",
+      "kind": "operator",
+      "state": "open",
+      "summary": null,
+      "title": "Sign off",
+      "triage": "ready"
+    },
+    {
+      "column": "awaiting_upstream",
+      "id": "T-11",
+      "kind": "task",
+      "state": "open",
+      "summary": null,
+      "title": "After",
+      "triage": "ready"
+    },
+    {
+      "column": "backlog",
+      "id": "T-12",
+      "kind": "task",
+      "state": "open",
+      "summary": null,
+      "title": "Later",
+      "triage": "backlog"
+    },
+    {
+      "column": "ready",
+      "id": "T-13",
+      "kind": "task",
+      "state": "open",
+      "summary": null,
+      "title": "Independent",
+      "triage": "ready"
+    },
+    {
+      "column": "awaiting_upstream",
+      "id": "T-14",
+      "kind": "task",
+      "state": "open",
+      "summary": null,
+      "title": "Needs the standalone task",
+      "triage": "ready"
+    }
+  ]
+}

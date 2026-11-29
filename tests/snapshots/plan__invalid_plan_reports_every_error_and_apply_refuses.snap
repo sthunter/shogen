@@ -1,0 +1,46 @@
+---
+source: tests/plan.rs
+expression: "report[\"errors\"]"
+---
+[
+  {
+    "code": "unknown_key",
+    "line": 5,
+    "message": "\"tags\" was removed from the format in revision 7"
+  },
+  {
+    "code": "risk_reason_required",
+    "line": 12,
+    "message": "T-1 has risk but no risk_reason (one line saying why)"
+  },
+  {
+    "code": "check_unknown",
+    "line": 13,
+    "message": "check \"merged\" is not implemented in this build (it arrives with T-11)"
+  },
+  {
+    "code": "unknown_key",
+    "line": 14,
+    "message": "\"decisions\" is not part of the format yet (it arrives with T-18)"
+  },
+  {
+    "code": "id_mismatch",
+    "line": 20,
+    "message": "the yaml id \"T-3\" doesn't match the heading ID T-2"
+  },
+  {
+    "code": "bad_ref",
+    "line": 21,
+    "message": "bad reference \"T-1@accepted\": a dependency is a bare ID: it waits until the upstream is accepted"
+  },
+  {
+    "code": "unknown_target",
+    "line": 21,
+    "message": "T-2 depends on T-9, which is neither in this plan nor in the store"
+  },
+  {
+    "code": "unknown_key",
+    "line": 22,
+    "message": "\"priority\" was removed from the format in revision 7"
+  }
+]
