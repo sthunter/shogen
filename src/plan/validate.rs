@@ -10,11 +10,11 @@ use yaml_serde::Value;
 
 use super::keys::{self, Allowed, KeyDefault, KeySpec, Scope};
 use super::parse::{ParsedItem, ParsedPlan, YamlBlock};
-use super::{ItemSpec, NewId, PlanHeader, PlanSpec, Problem};
+use super::{ItemSpec, NewId, PlanHeader, PlanSpec, Problem, Roles, roles};
 use crate::derive::Snapshot;
 use crate::derive::checks::{CheckScope, Registry};
 use crate::model::edges::find_cycle;
-use crate::model::{ItemId, ItemKind, ModelClass, Named, Prefix, Risk, State, Triage};
+use crate::model::{ItemId, ItemKind, ModelClass, Named, Prefix, Risk, Triage};
 
 /// A value that passed its key's shape check.
 #[derive(Debug, Clone)]
@@ -374,19 +374,10 @@ pub fn validate(
         items.push(spec);
     }
 
-    // Which file items keep their stored edges (started items in this plan),
-    // and which have them replaced by the file's (open items in this plan).
-    let started: BTreeSet<ItemId> = items
-        .iter()
-        .filter(|i| in_existing_plan(&i.id))
-        .filter(|i| snapshot.item(&i.id).is_some_and(|s| s.state != State::Open))
-        .map(|i| i.id.clone())
-        .collect();
-    let replaced: BTreeSet<ItemId> = items
-        .iter()
-        .filter(|i| in_existing_plan(&i.id) && !started.contains(&i.id))
-        .map(|i| i.id.clone())
-        .collect();
+    // Started items keep their stored edges; open items of this plan have
+    // theirs replaced by the file's (the same rule as `import_graph`).
+    let Roles { started, replaced } =
+        roles(header.id.as_ref(), items.iter().map(|i| &i.id), snapshot);
     let graph: Vec<(ItemId, ItemId)> = snapshot
         .depends
         .iter()
@@ -610,7 +601,13 @@ fn resolve_depends(
 ) {
     let in_file: BTreeSet<ItemId> = items.iter().map(|i| i.id.clone()).collect();
     // Add the file's edges one at a time, so each cycle is reported on the
-    // edge that closes it.
+    // edge that closes it. Started items' edges go last, once every edge
+    // that takes effect is in the graph, so the answer doesn't depend on
+    // the order of headings in the file.
+    let (mut deps, last): (Vec<_>, Vec<_>) = deps
+        .into_iter()
+        .partition(|(from, _, _)| !refs.started.contains(from));
+    deps.extend(last);
     for (from, line, texts) in deps {
         let mut ok: Vec<ItemId> = Vec::new();
         for text in texts {
@@ -1065,5 +1062,27 @@ mod tests {
         // Started T-51 keeps its stored T-51 -> T-50, so T-50 -> T-51 closes a cycle.
         let started = reimport_snapshot(State::InProgress);
         assert_eq!(run(&reversed, &started, &Registry::builtin()).1, [(11, "cycle")]);
+    }
+
+    /// Review finding #38: a started item's new `depends` are checked after
+    /// every edge that takes effect, so heading order doesn't matter.
+    #[test]
+    #[rustfmt::skip]
+    fn started_items_cycle_check_ignores_heading_order() {
+        use crate::derive::fixture::Fx;
+        use crate::model::PlanStatus;
+        // Started T-50 (no depends); open T-51 depends on it.
+        let snap = Fx::new()
+            .plan("PLAN-1", PlanStatus::Active, &[])
+            .item("T-50", |i| i.state = State::InProgress)
+            .item("T-51", |_| {})
+            .in_plan("T-50", "PLAN-1", 1)
+            .in_plan("T-51", "PLAN-1", 2)
+            .dep("T-51", "T-50")
+            .build();
+        let started_first = plan(&(item("T-50", "depends: [T-51]\n") + &item("T-51", "depends: [T-50]\n")));
+        let open_first = plan(&(item("T-51", "depends: [T-50]\n") + &item("T-50", "depends: [T-51]\n")));
+        assert_eq!(run(&started_first, &snap, &Registry::builtin()).1, [(11, "cycle")]);
+        assert_eq!(run(&open_first, &snap, &Registry::builtin()).1, [(20, "cycle")]);
     }
 }

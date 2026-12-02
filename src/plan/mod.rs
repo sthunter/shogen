@@ -158,16 +158,67 @@ pub struct Wave {
     pub items: Vec<ItemId>,
 }
 
-/// The wave of every item in `spec`, computed over the store's `depends`
-/// edges plus the plan's own, so a plan item that depends on an item
-/// already in the store sits after it.
-pub fn spec_waves(spec: &PlanSpec, snapshot: &Snapshot) -> BTreeMap<ItemId, u32> {
-    let mut depends = snapshot.depends.clone();
-    for item in &spec.items {
+/// How the file's items relate to the stored plan they re-import. Both sets
+/// are empty on a first import.
+pub(crate) struct Roles {
+    /// In the stored plan and started: they keep their stored `depends`,
+    /// and the file's become part of a pending revision.
+    pub started: BTreeSet<ItemId>,
+    /// In the stored plan and open: the file's `depends` replace theirs.
+    pub replaced: BTreeSet<ItemId>,
+}
+
+pub(crate) fn roles<'a>(
+    plan: Option<&ItemId>,
+    ids: impl IntoIterator<Item = &'a ItemId>,
+    snapshot: &Snapshot,
+) -> Roles {
+    let mut roles = Roles {
+        started: BTreeSet::new(),
+        replaced: BTreeSet::new(),
+    };
+    let Some(plan) = plan.filter(|p| snapshot.plans.contains_key(*p)) else {
+        return roles;
+    };
+    for id in ids {
+        let in_plan = snapshot.plan_of.get(id).is_some_and(|s| &s.plan == plan);
+        match snapshot.item(id).filter(|_| in_plan) {
+            Some(item) if item.state == State::Open => roles.replaced.insert(id.clone()),
+            Some(_) => roles.started.insert(id.clone()),
+            None => false,
+        };
+    }
+    roles
+}
+
+/// The `depends` graph the import leaves: the store's edges, except those
+/// of open items the file replaces, plus the file's edges for every item
+/// that isn't started. Validation's cycle check and the waves both use it.
+pub(crate) fn import_graph(spec: &PlanSpec, snapshot: &Snapshot) -> Vec<(ItemId, ItemId)> {
+    let roles = roles(
+        spec.header.id.as_ref(),
+        spec.items.iter().map(|i| &i.id),
+        snapshot,
+    );
+    let mut depends: Vec<(ItemId, ItemId)> = snapshot
+        .depends
+        .iter()
+        .filter(|(from, _)| !roles.replaced.contains(from))
+        .cloned()
+        .collect();
+    for item in spec.items.iter().filter(|i| !roles.started.contains(&i.id)) {
         for dep in &item.depends {
             depends.push((item.id.clone(), dep.clone()));
         }
     }
+    depends
+}
+
+/// The wave of every item in `spec`, computed over the graph the import
+/// leaves (`import_graph`), so a plan item that depends on an item already
+/// in the store sits after it, and a re-import's waves match its result.
+pub fn spec_waves(spec: &PlanSpec, snapshot: &Snapshot) -> BTreeMap<ItemId, u32> {
+    let depends = import_graph(spec, snapshot);
     let nodes = snapshot
         .items
         .keys()
@@ -332,26 +383,24 @@ struct Prepared {
     warnings: Vec<Problem>,
     existing: Option<Existing>,
     stale_base: Option<reimport::StaleBase>,
-}
-
-impl Prepared {
     /// The file matches the latest version byte for byte.
-    fn unchanged(&self, source: &Source) -> bool {
-        self.existing
-            .as_ref()
-            .is_some_and(|e| e.latest.source_sha256 == source.sha256)
-    }
+    unchanged: bool,
 }
 
 /// Parse and validate `text` against `snapshot`. For a plan that already
 /// exists, also check `base` against the stored versions: a missing base is
 /// a warning, an unknown one an error, a stale one a warning that names
 /// what the versions in between changed.
+///
+/// A file whose sha256 matches the latest version is that version, which
+/// was validated when it was imported: the result is the plan as stored,
+/// with no problems, no base checks and no provisional IDs.
 fn prepare(
     conn: &Connection,
     project: &Project,
     snapshot: &Snapshot,
     text: &str,
+    source: &Source,
     registry: &Registry,
 ) -> Result<Prepared, Error> {
     let parsed = parse::parse(text);
@@ -371,6 +420,24 @@ fn prepare(
             }
         })?;
         let newest = latest.version;
+        if latest.source_sha256 == source.sha256 {
+            return Ok(Prepared {
+                spec: PlanSpec {
+                    header: stored_header(&record, Some(&latest)),
+                    items: stored_items(snapshot, &record.id),
+                    new_ids: Vec::new(),
+                },
+                errors: Vec::new(),
+                warnings: Vec::new(),
+                existing: Some(Existing {
+                    record,
+                    latest,
+                    base: newest,
+                }),
+                stale_base: None,
+                unchanged: true,
+            });
+        }
         let base = match spec.header.base {
             None => {
                 warnings.push(Problem::new(
@@ -423,18 +490,19 @@ fn prepare(
         warnings,
         existing,
         stale_base,
+        unchanged: false,
     })
 }
 
 /// The report for a prepared file. `spec` may have real IDs by now (apply).
 fn report(prepared: Prepared, source: Source, snapshot: &Snapshot) -> ImportReport {
-    let unchanged = prepared.unchanged(&source);
     let Prepared {
         spec,
         errors,
         mut warnings,
         existing,
         stale_base,
+        unchanged,
     } = prepared;
     let diff = match &existing {
         Some(e) if !unchanged => {
@@ -457,9 +525,7 @@ fn report(prepared: Prepared, source: Source, snapshot: &Snapshot) -> ImportRepo
         preflight: preflight(&spec, &waves),
         items: spec.items.clone(),
         waves: group_by_wave(spec.items.iter().map(|i| &i.id), &waves),
-        // An unchanged file allocates nothing (its keys got IDs when it was
-        // first applied).
-        new_ids: if unchanged { Vec::new() } else { spec.new_ids },
+        new_ids: spec.new_ids,
         diff,
         stale_base,
         errors,
@@ -485,13 +551,13 @@ pub fn import(
     if !req.apply {
         let conn = store.conn();
         let snapshot = load_snapshot(conn, project)?;
-        let prepared = prepare(conn, project, &snapshot, &text, registry)?;
+        let prepared = prepare(conn, project, &snapshot, &text, &source, registry)?;
         return Ok(report(prepared, source, &snapshot));
     }
     store.write(|tx| {
         let snapshot = load_snapshot_in_tx(tx, project)?;
-        let mut prepared = prepare(tx, project, &snapshot, &text, registry)?;
-        if prepared.unchanged(&source) {
+        let mut prepared = prepare(tx, project, &snapshot, &text, &source, registry)?;
+        if prepared.unchanged {
             return Ok(report(prepared, source, &snapshot));
         }
         if !prepared.errors.is_empty() {

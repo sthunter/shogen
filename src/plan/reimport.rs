@@ -6,9 +6,10 @@
 //! - an item that has started (any other state) is never overwritten: the
 //!   differences become a pending revision (a `revision_pending` event) for
 //!   the operator;
-//! - a started item with a pending revision that the file now matches has
-//!   its revision withdrawn, which the diff names (an export shows items as
-//!   stored, so re-importing one is how this happens);
+//! - an item with an outstanding revision that the file now matches (as
+//!   stored) has the revision withdrawn, which the diff names: as its own
+//!   case, or on a `restored` item (an export shows items as stored, so
+//!   re-importing one is how this happens);
 //! - an item missing from the file is marked orphaned on its plan edge,
 //!   never deleted; one that comes back is restored;
 //! - an item the file adds (a `new-<n>` key or an unused literal ID) is
@@ -23,9 +24,9 @@ use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use super::{ImportRequest, ItemSpec, PlanSpec, Problem, Source, add_edge};
+use super::{ImportRequest, ItemSpec, PlanSpec, Problem, Source, add_edge, import_graph};
 use crate::derive::Snapshot;
-use crate::derive::revisions::pending_revision;
+use crate::derive::revisions::outstanding_revision;
 use crate::error::Error;
 use crate::model::edges::EdgeType;
 use crate::model::{Item, ItemId, Named, NewItem, PlanRecord, PlanVersion, State, time};
@@ -80,10 +81,12 @@ pub struct ItemChange {
     pub change: Change,
     /// The item's state now (`open` for an added item).
     pub state: State,
-    /// The fields that differ, in a fixed order. Empty for added, orphaned
-    /// and restored items; for a withdrawn revision, the fields it had.
+    /// The fields that differ, in a fixed order. Empty for added and
+    /// orphaned items; for a withdrawn revision (`revision_withdrawn`, or a
+    /// `restored` item that had one), the fields that revision had.
     pub fields: Vec<String>,
-    /// The version of a withdrawn revision.
+    /// The version of the revision this import withdraws: the item matches
+    /// the file as stored, so its outstanding revision no longer applies.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub withdrawn: Option<u32>,
     /// Also brought back from orphaned (an updated or pending item).
@@ -129,7 +132,12 @@ impl PlanDiff {
             updated: self.ids(Change::Updated),
             pending_revision: self.ids(Change::PendingRevision),
             orphaned: self.ids(Change::Orphaned),
-            revision_withdrawn: self.ids(Change::RevisionWithdrawn),
+            revision_withdrawn: self
+                .items
+                .iter()
+                .filter(|c| c.withdrawn.is_some())
+                .map(|c| c.id.to_string())
+                .collect(),
             restored: self
                 .items
                 .iter()
@@ -259,23 +267,15 @@ fn header_fields(spec: &PlanSpec, record: &PlanRecord) -> Vec<&'static str> {
     fields
 }
 
-/// The direct dependents of `id` once the import is applied: file items
-/// that list it, and stored items outside the file that depend on it.
+/// The direct dependents of `id` once the import is applied, from the graph
+/// it leaves (`import_graph`): a started item counts by its stored
+/// `depends`, since its file `depends` are only a pending revision.
 fn dependents_after(spec: &PlanSpec, snapshot: &Snapshot, id: &ItemId) -> Vec<ItemId> {
-    let in_file: BTreeSet<&ItemId> = spec.items.iter().map(|i| &i.id).collect();
-    let mut out: BTreeSet<ItemId> = spec
-        .items
-        .iter()
-        .filter(|i| i.depends.contains(id))
-        .map(|i| i.id.clone())
+    let out: BTreeSet<ItemId> = import_graph(spec, snapshot)
+        .into_iter()
+        .filter(|(_, to)| to == id)
+        .map(|(from, _)| from)
         .collect();
-    out.extend(
-        snapshot
-            .dependents(id)
-            .into_iter()
-            .filter(|d| !in_file.contains(d))
-            .cloned(),
-    );
     out.into_iter().collect()
 }
 
@@ -285,15 +285,19 @@ fn check_change(
     stored: &Item,
     snapshot: &Snapshot,
 ) -> Option<CheckChange> {
-    if item.checks == stored.checks {
-        return None;
-    }
     let missing_from = |a: &[String], b: &[String]| -> Vec<String> {
         a.iter().filter(|c| !b.contains(c)).cloned().collect()
     };
+    let added = missing_from(&item.checks, &stored.checks);
+    let removed = missing_from(&stored.checks, &item.checks);
+    // A reorder still shows as a `checks` field change, but no check is
+    // gained or lost, so no one's readiness changes.
+    if added.is_empty() && removed.is_empty() {
+        return None;
+    }
     Some(CheckChange {
-        added: missing_from(&item.checks, &stored.checks),
-        removed: missing_from(&stored.checks, &item.checks),
+        added,
+        removed,
         affects: dependents_after(spec, snapshot, &item.id),
     })
 }
@@ -345,9 +349,11 @@ pub fn diff(
             .plan_of
             .get(&item.id)
             .is_some_and(|s| s.orphaned.is_some());
-        let pending = pending_revision(snapshot, stored);
+        // Outstanding even when not pending (cancelled or orphaned), so a
+        // match that clears it is always named.
+        let outstanding = outstanding_revision(snapshot, stored);
         if fields.is_empty() && !was_orphaned {
-            if let Some(p) = pending {
+            if let Some(p) = outstanding {
                 changes.push(ItemChange {
                     id: item.id.clone(),
                     title: item.title.clone(),
@@ -363,9 +369,25 @@ pub fn diff(
             }
             continue;
         }
-        let change = if fields.is_empty() {
-            Change::Restored
-        } else if stored.state == State::Open {
+        if fields.is_empty() {
+            // Back from orphaned, matching the item as stored.
+            let (withdrawn, fields) = match outstanding {
+                Some(p) => (Some(p.version), p.fields),
+                None => (None, Vec::new()),
+            };
+            changes.push(ItemChange {
+                id: item.id.clone(),
+                title: item.title.clone(),
+                change: Change::Restored,
+                state: stored.state,
+                fields,
+                withdrawn,
+                restored: false,
+                checks: None,
+            });
+            continue;
+        }
+        let change = if stored.state == State::Open {
             Change::Updated
         } else {
             Change::PendingRevision
@@ -375,7 +397,7 @@ pub fn diff(
             title: item.title.clone(),
             change,
             state: stored.state,
-            restored: was_orphaned && change != Change::Restored,
+            restored: was_orphaned,
             checks: check_change(spec, item, stored, snapshot),
             fields: fields.into_iter().map(str::to_string).collect(),
             withdrawn: None,
@@ -597,22 +619,19 @@ pub fn write_revision(
                     json!({ "plan": plan, "version": version, "fields": fields }),
                 )?;
             }
-            // Unchanged or restored: the item matches this version.
-            Some(Change::Restored) | None => {
+            // The item matches this version, which also moves it past any
+            // outstanding revision (withdrawn below).
+            Some(Change::Restored | Change::RevisionWithdrawn) | None => {
                 items::set_source_version(tx, project_id, &item.id, v64)?;
-            }
-            // Matches this version too, which moves the item past its
-            // pending revision.
-            Some(Change::RevisionWithdrawn) => {
-                items::set_source_version(tx, project_id, &item.id, v64)?;
-                let withdrawn = change.and_then(|c| c.withdrawn);
-                item_event(
-                    &item.id,
-                    "revision_withdrawn",
-                    json!({ "plan": plan, "version": version, "withdrawn": withdrawn }),
-                )?;
             }
             Some(Change::Orphaned) => {}
+        }
+        if let Some(withdrawn) = change.and_then(|c| c.withdrawn) {
+            item_event(
+                &item.id,
+                "revision_withdrawn",
+                json!({ "plan": plan, "version": version, "withdrawn": withdrawn }),
+            )?;
         }
         if change.is_some_and(|c| c.change == Change::Restored || c.restored) {
             item_event(
@@ -887,6 +906,54 @@ mod tests {
         assert_eq!(
             VersionChanges::default().describe(),
             "no item or header changes"
+        );
+    }
+
+    /// Review finding #37: a reorder is a field change with no check
+    /// change, and a started dependent counts by its stored `depends`.
+    #[test]
+    fn reorders_and_started_dependents() {
+        let snap = Fx::new()
+            .plan("PLAN-1", PlanStatus::Active, &[])
+            .item("T-1", |i| i.checks = vec!["tests".into(), "lint".into()])
+            .item("T-2", |i| i.state = State::InProgress)
+            .in_plan("T-1", "PLAN-1", 1)
+            .in_plan("T-2", "PLAN-1", 2)
+            .dep("T-2", "T-1")
+            .build();
+        let run = |source: &str| {
+            let (spec, problems) =
+                validate::validate(&parse::parse(source), &snap, &test_registry(), &[]);
+            assert_eq!(problems, []);
+            diff(&spec, &record(), &snap, 1, 1).0
+        };
+        let head = "# P\n\n```yaml\nid: PLAN-1\n```\n\n";
+        let reordered = format!(
+            "{head}### T-1: Title of T-1\n\n```yaml\nid: T-1\nchecks: [lint, tests]\n```\n\n\
+             ### T-2: Title of T-2\n\n```yaml\nid: T-2\ndepends: [T-1]\n```\n"
+        );
+        let d = run(&reordered);
+        assert_eq!(d.items.len(), 1);
+        assert_eq!(
+            (d.items[0].fields.clone(), d.items[0].checks.clone()),
+            (vec!["checks".to_string()], None)
+        );
+
+        // T-1 loses lint; started T-2 drops its dependency in the file, but
+        // that is only a pending revision, so T-2 still reads T-1.
+        let dropped = format!(
+            "{head}### T-1: Title of T-1\n\n```yaml\nid: T-1\nchecks: [tests]\n```\n\n\
+             ### T-2: Title of T-2\n\n```yaml\nid: T-2\n```\n"
+        );
+        let d = run(&dropped);
+        let t1 = d.items.iter().find(|c| c.id.to_string() == "T-1").unwrap();
+        assert_eq!(
+            t1.checks,
+            Some(CheckChange {
+                added: vec![],
+                removed: vec!["lint".into()],
+                affects: vec![ItemId::parse("T-2").unwrap()],
+            })
         );
     }
 }

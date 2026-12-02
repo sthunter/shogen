@@ -291,7 +291,15 @@ fn render_diff(d: &PlanDiff, out: &mut Vec<String>) {
     for c in &d.items {
         let mut notes: Vec<String> = Vec::new();
         match c.change {
-            Change::Added | Change::Restored => {}
+            Change::Added => {}
+            Change::Restored => {
+                if let Some(v) = c.withdrawn {
+                    notes.push(format!(
+                        "matches it as stored, so the v{v} revision of {} is dropped",
+                        c.fields.join(", ")
+                    ));
+                }
+            }
             Change::Updated => notes.push(c.fields.join(", ")),
             Change::PendingRevision => notes.push(format!(
                 "{}, not overwritten; changes {}",

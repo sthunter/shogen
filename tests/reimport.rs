@@ -382,6 +382,131 @@ fn reimport_diff_names_every_case_and_apply_follows_it() {
     insta::assert_snapshot!("reimport_plan_show_text", show);
 }
 
+/// Review finding #36: an unchanged file is the stored version. No base
+/// checks, no provisional IDs: the report shows the plan as stored.
+#[test]
+fn unchanged_revision_reports_the_stored_plan() {
+    let w = started_world();
+    let v2 = write_plan(&w, "v2.md", V2);
+    assert_eq!(run(&w, &["plan", "import", &v2, "--apply"]).0, 0);
+    let (code, report) = run_json(&w, &["plan", "import", &v2]);
+    assert_eq!(code, 0);
+    assert_eq!(report["unchanged"], true);
+    assert_eq!(
+        (
+            report["errors"].clone(),
+            report["warnings"].clone(),
+            report["stale_base"].clone(),
+            report["new_ids"].clone()
+        ),
+        (json!([]), json!([]), json!(null), json!([]))
+    );
+    let items: Vec<&str> = report["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(items, ["T-1", "T-2", "T-5", "T-6", "OP-1", "T-3"]);
+}
+
+/// Review finding #34: waves come from the graph the import leaves.
+#[test]
+fn reimport_waves_follow_the_resulting_graph() {
+    let waves = |report: &Value| -> Vec<(u64, Vec<String>)> {
+        report["waves"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|w| {
+                (
+                    w["wave"].as_u64().unwrap(),
+                    w["items"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|i| i.as_str().unwrap().to_string())
+                        .collect(),
+                )
+            })
+            .collect()
+    };
+    let wave = |n: u64, ids: &[&str]| (n, ids.iter().map(ToString::to_string).collect());
+    // Open items: T-1 and T-2 swap their edge; the stored T-2 -> T-1 is gone.
+    let w = world();
+    let v1 = write_plan(&w, "v1.md", V1);
+    assert_eq!(run(&w, &["plan", "import", &v1, "--apply"]).0, 0);
+    let swapped = V1
+        .replace("id: PLAN-1\n", "id: PLAN-1\nbase: 1\n")
+        .replace("id: T-1\n", "id: T-1\ndepends: [T-2]\n")
+        .replace("id: T-2\ndepends: [T-1]\n", "id: T-2\n");
+    let swapped = write_plan(&w, "swapped.md", &swapped);
+    let (_, report) = run_json(&w, &["plan", "import", &swapped]);
+    assert_eq!(report["errors"], json!([]));
+    assert_eq!(
+        waves(&report),
+        [wave(0, &["T-2", "T-4"]), wave(1, &["T-1", "T-3"])]
+    );
+
+    // Started T-1: its new depends are only a pending revision.
+    let w = started_world();
+    let pending = V1
+        .replace("id: PLAN-1\n", "id: PLAN-1\nbase: 1\n")
+        .replace("id: T-1\n", "id: T-1\ndepends: [T-4]\n");
+    let pending = write_plan(&w, "pending.md", &pending);
+    let (_, report) = run_json(&w, &["plan", "import", &pending]);
+    assert_eq!(
+        changes(&report),
+        [change("T-1", "pending_revision", &["depends"])]
+    );
+    assert_eq!(
+        waves(&report),
+        [
+            wave(0, &["T-1", "T-4"]),
+            wave(1, &["T-2"]),
+            wave(2, &["T-3"])
+        ]
+    );
+}
+
+/// Review finding #35: a revision isn't pending once its item is orphaned,
+/// and restoring the item with its stored text names the withdrawal.
+#[test]
+fn orphaning_clears_a_pending_revision_and_restoring_withdraws_it() {
+    let w = started_world();
+    let v2 = write_plan(&w, "v2.md", V2);
+    assert_eq!(run(&w, &["plan", "import", &v2, "--apply"]).0, 0);
+    // The export has the allocated IDs, and T-1 as stored ("One.").
+    let (_, exported) = run(&w, &["plan", "export", "PLAN-1"]);
+    let t1 = "### T-1: First\n\n```yaml\nid: T-1\n```\n\nOne.\n\n";
+    assert!(exported.contains(t1), "{exported}");
+
+    let v3 = write_plan(&w, "v3.md", &exported.replace(t1, ""));
+    let (code, report) = run_json(&w, &["plan", "import", &v3, "--apply"]);
+    assert_eq!(code, 0);
+    assert_eq!(changes(&report), [change("T-1", "orphaned", &[])]);
+    let (_, status) = run_json(&w, &["status"]);
+    assert_eq!(status["needs_you"]["pending_revisions"], json!([]));
+
+    // Back with its stored text: restored, and revision v2 withdrawn.
+    let v4 = write_plan(&w, "v4.md", &exported.replace("base: 2", "base: 3"));
+    let (code, report) = run_json(&w, &["plan", "import", &v4, "--apply"]);
+    assert_eq!(code, 0);
+    assert_eq!(report["warnings"], json!([]));
+    assert_eq!(changes(&report), [change("T-1", "restored", &["spec"])]);
+    assert_eq!(report["diff"]["items"][0]["withdrawn"], 2);
+    assert!(
+        w.event_kinds("alpha", "T-1")
+            .contains(&"revision_withdrawn".to_string())
+    );
+    assert_eq!(
+        w.scalar("SELECT source_plan_version FROM items WHERE id = 'T-1'"),
+        4
+    );
+    let (_, text) = run(&w, &["plan", "import", &v4]);
+    assert!(text.contains("Unchanged: the file matches v4."), "{text}");
+}
+
 #[test]
 fn unchanged_file_writes_nothing() {
     let w = started_world();
