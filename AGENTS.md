@@ -9,14 +9,32 @@ Local-first planning and plan-execution assistant for one operator running AI co
 
 ### Shogen workflow
 
-The installed `shogen` on PATH is the tracker and the source of truth for this work. Always type the full `shogen`, never the operator's `sg` alias: permission rules match on `shogen`.
+The installed `shogen` on PATH is the tracker and the source of truth for this work. Always type the full `shogen`, never the operator's `sg` alias: permission rules match on `shogen`. If `shogen` isn't found, stop and say so: `~/.cargo/bin` belongs on PATH.
 
 1. Run `shogen status` first.
-2. Work from `shogen prompt <id>` or `shogen show <id>`. Claim before starting: `shogen claim <id>`.
+2. Work from `shogen prompt <id>` or `shogen show <id>`. Claim before starting: `shogen claim <id> --as <harness>-<model ID>` (e.g. `--as opencode-claude-sonnet-5-5`), and pass the same `--as` to every `note`. Then branch `task/<id>-<short-slug>` from the plan's merge target (`shogen plan show <plan> --json | jq -r '.plan.merge_target // "main"'`) and commit only there.
 3. Record findings as you go: `shogen note <id> --kind finding "..."`. Capture unrelated ideas with `shogen add "..."` instead of acting on them.
-4. Commit, then `shogen done <id> --handoff -` with the handoff on stdin. If you're stopping partway (context running out, blocked), use `shogen release <id> --handoff -`.
+4. Commit, with the handoff in the body of your last commit. **Don't run `shogen done`** unless `shogen show <id>` lists a `merged` check, even though `shogen prompt` says to: until then the operator lands the branch with `/land`, which runs `done` with your handoff, so done means landed. If you're stopping partway (context running out, blocked), use `shogen release <id> --handoff -`.
+- One task at a time per checkout, even when several are ready.
 - **Never** create plan, notes, todo or eval Markdown files in the repo. That's what Shogen replaces.
 - **Never** run operator verbs (`approve`, `close`, `reopen`, `waive`, `cancel`, `triage`, `plan import --apply`, `plan activate`) unless the operator asks you to.
+
+### Reviewing a task
+
+When asked to review an item, whether through `/review` or directly:
+
+1. **Stay read-only.** Don't edit files, commit or switch branches. Fixes wait until the operator has triaged the findings.
+2. **Load the context.** `shogen show <id>` for the spec, acceptance criteria, plan constraints, upstream handoffs and notes. Diff `<target>...<branch>` for an unmerged `task/<id>-*` branch, or `<merge>^1..<merge>` once `git log <target> --merges --grep "Merge <id>:"` finds the merge. The target is the plan's merge target, as in step 2 above.
+3. **Review** correctness, every acceptance criterion, and the hard constraints and architecture rules in this file.
+4. **Record each finding** in Shogen, most severe first, as its own note: `shogen note <id> --kind finding --as review-<harness>-<model ID> -`, with this text on stdin:
+
+   ```
+   Review (<severity>): <file>:<line> — <summary>
+   Failure scenario: <concrete inputs or state, and what goes wrong>
+   ```
+
+   `<severity>` is `blocking` or `minor`. With no findings, record one note: `Review (clean): no findings`. When the operator disputes a finding, it's recorded as `Review disputed: <file>:<line> — <why>`. `/land` counts these prefixes for its `Review-findings` trailer, so keep them exact. Once `shogen findings --help` succeeds (T-17), use `shogen findings submit` instead.
+5. **Report** the count by severity, and stop. The operator triages each finding (fix, dispute or ignore).
 
 ### Handoff template
 

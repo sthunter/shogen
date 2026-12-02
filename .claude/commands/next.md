@@ -1,56 +1,43 @@
 ---
-description: Start the next bootstrap task: read the handoff, run preflight checks, then plan the task
-argument-hint: "[task-id] (default: the next task whose dependencies have landed)"
+description: Start the next Shogen task: pick it with `shogen next`, run preflight checks against its merge target, then work from `shogen prompt`
+argument-hint: "[task-id] (default: what `shogen next` picks)"
 disable-model-invocation: true
-allowed-tools: Read, Grep, Glob, Bash(git status:*), Bash(git branch:*), Bash(git log:*), Bash(git rev-parse:*), Bash(git diff:*), Bash(cargo fmt:*), Bash(cargo clippy:*), Bash(cargo test:*), Bash(cargo --version), Bash(rustc --version)
+allowed-tools: Read, Grep, Glob, Bash(shogen status:*), Bash(shogen next:*), Bash(shogen show:*), Bash(shogen prompt:*), Bash(shogen plan show:*), Bash(git status:*), Bash(git branch:*), Bash(git switch:*), Bash(git log:*), Bash(git rev-parse:*), Bash(git diff:*), Bash(cargo fmt:*), Bash(cargo clippy:*), Bash(cargo test:*), Bash(cargo --version), Bash(rustc --version), Bash(jq:*)
 ---
 
-You're starting a new bootstrap task of Shogen. Requested task: `$ARGUMENTS` (empty means pick the next one).
+You're starting the next Shogen task. Requested task: `$ARGUMENTS` (empty means let Shogen pick). Shogen is the source of truth: the task's spec, plan, upstream handoffs, notes, protocol and handoff template all come from `shogen prompt <id>`. Don't look for them in repo files.
 
-## 1. Read
+If `shogen` isn't found, stop and tell the operator: `~/.cargo/bin` should be on PATH via `~/.zshenv`.
 
-- `CLAUDE.md` (conventions, architecture, hard constraints).
-- `HANDOFF.md` at the repo root, if it exists: the previous task's handoff. Treat its Deviations and Gotchas as decisions you build on.
+Until the preflight passes and the operator has seen the report, everything is read-only: don't fix anything, claim anything, create or switch branches, or start work. **Stop at the first failure** and report it with the relevant output.
+
+## 1. Pick the task
+
+- If `$ARGUMENTS` names one, use it. Otherwise use the item `shogen next` picks. If nothing is ready, stop and show `shogen status`.
+- Read its fields with `shogen show <id> --json | jq '.sections[] | select(.key == "item" or .key == "plan" or .key == "readiness")'`.
+- If its `kind` is `operator`, stop: it's the operator's to do.
+- **Readiness.** If `readiness.ready` is false, stop and list the preconditions with `ok: false`. An item is ready only when every upstream item is accepted, and until the `merged` check exists that means landed: `/land` is the only thing that runs `shogen done`.
+- **Merge target.** If the item has a plan, its target is `shogen plan show <plan> --json | jq -r '.plan.merge_target // "main"'`. If it has no plan, the target is the current branch; say so in the report.
+- **Model class.** State the item's `model` class. If you're not the model for that class, say so before going further, so the operator can switch. Current mapping: `frontier` Claude Fable 5.2, `advanced` Claude Opus 5.5, `standard` Claude Sonnet 5.5, `lightweight` Claude Haiku 5.5. A `lightweight` task doubles as the cheap-model experiment: record how working from the prompt alone went, as a `finding` note.
 
 ## 2. Preflight
 
-Run these read-only checks. **Stop at the first failure** and report it with the relevant output. Don't fix anything, create a branch or start work until the operator responds.
-
 1. **Toolchain.** `cargo --version`. If it's not found, retry with `PATH=/opt/homebrew/opt/rustup/bin:$PATH`, and use that prefix for every cargo command this session.
-2. **On main, clean.** The current branch is `main`, and `git status --porcelain` shows no tracked changes (untracked `HANDOFF.md` is fine).
-3. **Previous task landed.** If `HANDOFF.md` names a branch, it must be merged into `main` (`git branch --merged main`, or the branch no longer exists and `git log main --merges --oneline` shows `Merge <id>:`). If not, stop: the operator needs to review it and run `/land` first.
-4. **No stray task branches.** List `task/*` (and legacy `wp/*`) branches not merged into `main`. Report them; they're fine only if they're a deliberate parallel task.
-5. **Main is green.** `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `INSTA_UPDATE=no cargo test`.
+2. **Clean tree.** `git status --porcelain` shows no tracked changes. Which branch you're on doesn't matter: the task branch is cut from the merge target, not from the current branch.
+3. **Target exists.** `git rev-parse --verify refs/heads/<target>`.
+4. **Nothing in flight.** `shogen status` shows nothing in progress. An in-progress item means the previous task hasn't landed: the operator needs to review it and run `/land` first. Work stays serial (one checkout) until Stage 2 worktrees, even when several items are ready.
+5. **No stray task branches.** `git branch --list 'task/*' --no-merged <target>` is empty. Otherwise report them and stop.
 
-## 3. Pick the task
+Report the chosen task, its target, its model class (and whether you match it) and the preflight results in a few lines. **Then stop and wait for the operator's go-ahead.** Don't start step 3 in the same turn, even if every check passed.
 
-- If `$ARGUMENTS` names one, use it.
-- Otherwise, from `docs/IMPLEMENTATION_PLAN.md`'s "Bootstrap (before cutover)" section, pick the lowest-numbered task that hasn't landed on `main` and whose `depends` have all landed. A task has landed when `git log main --merges --oneline` shows `Merge <id>:` (note: the four pre-revision-8 tasks `T-1`, `T-2`, `T-3` and `T-22` landed under their old IDs `Merge WP-1:`, `Merge WP-2:`, `Merge WP-3:` and `Merge WP-22:`).
-- If that's `OP-1` (cutover), stop: it's an operator task.
-- Check its `depends` have all landed; if not, stop and say which are missing.
-- State the task's `model` class from its yaml block. If you're not that class (see "Reference: model classes"), say so before going further, so the operator can switch.
+## 3. Work from the prompt (after the go-ahead)
 
-Report the preflight results and the chosen task in a few lines.
-
-## 4. Plan (start in plan mode)
-
-Read the task's spec and acceptance criteria, the plan's Goal, Constraints and Non-goals, the specs of its `depends` tasks, and the Reference sections it relies on. For each `depends` task also read the handoff in its merge commit (`git log main --merges --grep "Merge <id>:" -1 --format=%b` — or `Merge WP-<n>:` for `T-1`, `T-2`, `T-3`, `T-22`; merges made before `/land` copied handoffs have only trailers, so for those read the last commit of the merge's second parent, `git log -1 --format=%b <merge>^2`), especially Deviations, Not done and Gotchas: they are decisions and open questions you inherit, and `HANDOFF.md` only covers the previous task. Read the existing code in `src/` and `tests/`, and follow its patterns. Don't read ahead into unrelated tasks.
-
-Before writing code, give the operator:
-1. The modules and files you'll add or change.
-2. The key types and function signatures, as Rust.
-3. How you'll test it, including which test covers each acceptance criterion.
-4. Anything in the spec that's wrong, underspecified, or in tension with `CLAUDE.md` or earlier tasks' choices (check `HANDOFF.md`).
-
-Wait for the go-ahead.
-
-## 5. Build
-
-- Branch `task/<id>-<short-slug>` from `main`.
-- Use only dependencies on CLAUDE.md's agreed list that the task actually needs. Ask before adding anything else.
-- Only add the commands the task lists.
-- Every acceptance criterion maps to at least one test.
-- The operator is newer to Rust: keep it plain and idiomatic, and explain non-obvious ownership or lifetime choices under Gotchas.
-- `cargo-insta` isn't installed: review each pending `.snap.new` and accept it by renaming it to `.snap`. Never bulk-accept. List every new or changed snapshot in the handoff.
-- Done means `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test` pass.
-- Commit in small, focused commits prefixed `<id>:`. Finish with the handoff from `CLAUDE.md` as your final message, put the same text in the body of your last commit, and overwrite `HANDOFF.md` with it, first line `# <id> handoff (branch <branch>, model <your model ID>)`. Don't push or merge. After the handoff, end your final message with two lines (see `CLAUDE.md` for the rules): `Review: <recommended|optional> (<why>)` for this task, from its `risk` key and any deviations not agreed at plan time, then `Next: <id> (<model class>, <model name>)` for the task `/next` would pick once this one lands. Show them to the operator only: they go in neither `HANDOFF.md` nor the commit message.
+1. **Branch.** `git switch -c task/<id>-<short-slug> <target>`. Commit only on this branch; subjects start with `<id>:`. Don't push or merge.
+2. **Base is green.** On the new branch, before changing anything: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `INSTA_UPDATE=no cargo test`. If any fail, stop and report: the target is broken, and that isn't this task's to fix. Leave the branch for the operator to delete.
+3. **Follow the prompt.** Run `shogen prompt <id>` and follow it, including its Protocol section, with these additions for this repo:
+   - **Identity.** Pass `--as <harness>-<model ID>` (e.g. `--as claude-code-claude-opus-5-5`), the format `AGENTS.md` sets, to every `shogen claim` and `shogen note`, so the store records who did the work. `/land` reads it back as the implementer.
+   - **Repo rules.** `CLAUDE.md` applies in full: agreed dependencies only, `fmt --check`, `clippy -D warnings` and `test` pass before you finish, every snapshot change reviewed and listed (`cargo-insta` may be missing: review each `.snap.new` and rename it to `.snap`; never bulk-accept).
+   - **Finishing.** Write the handoff using the template from the prompt, and put it in the body of your last commit: `/land` takes it from there.
+     - If `shogen show <id>` lists a `merged` check, finish exactly as the prompt says, with `shogen done`.
+     - Otherwise, **don't run `shogen done`**: commit and stop. The item stays in progress until the operator lands it, and `/land` runs `done` with your handoff, so done means "landed on the target". (`release` is still right if you have to stop before the work is finished.)
+   - **Final message.** The handoff, then one line for the operator only (not in the commit): `Review: <recommended|optional> (<why>)`, recommended when the item has `risk: high` or you deviated from the spec in a way not agreed with the operator.
