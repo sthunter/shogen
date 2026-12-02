@@ -2,7 +2,7 @@
 description: Start the next Shogen task: pick it with `shogen next`, run preflight checks against its merge target, then work from `shogen prompt`
 argument-hint: "[task-id] (default: what `shogen next` picks)"
 disable-model-invocation: true
-allowed-tools: Read, Grep, Glob, Bash(shogen status:*), Bash(shogen next:*), Bash(shogen show:*), Bash(shogen prompt:*), Bash(shogen list:*), Bash(shogen plan show:*), Bash(git status:*), Bash(git branch:*), Bash(git switch:*), Bash(git log:*), Bash(git rev-parse:*), Bash(git diff:*), Bash(cargo fmt:*), Bash(cargo clippy:*), Bash(cargo test:*), Bash(cargo --version), Bash(rustc --version), Bash(jq:*)
+allowed-tools: Read, Grep, Glob, Bash(shogen status:*), Bash(shogen next:*), Bash(shogen show:*), Bash(shogen prompt:*), Bash(shogen plan show:*), Bash(git status:*), Bash(git branch:*), Bash(git switch:*), Bash(git log:*), Bash(git rev-parse:*), Bash(git diff:*), Bash(cargo fmt:*), Bash(cargo clippy:*), Bash(cargo test:*), Bash(cargo --version), Bash(rustc --version), Bash(jq:*)
 ---
 
 You're starting the next Shogen task. Requested task: `$ARGUMENTS` (empty means let Shogen pick). Shogen is the source of truth: the task's spec, plan, upstream handoffs, notes, protocol and handoff template all come from `shogen prompt <id>`. Don't look for them in repo files.
@@ -28,14 +28,14 @@ Until the preflight passes and the operator has seen the report, everything is r
 4. **Nothing in flight.** `shogen status` shows nothing in progress. An in-progress item means the previous task hasn't landed: the operator needs to review it and run `/land` first. Work stays serial (one checkout) until Stage 2 worktrees, even when several items are ready.
 5. **No stray task branches.** `git branch --list 'task/*' --no-merged <target>` is empty. Otherwise report them and stop.
 
-Report the chosen task, its target and the preflight results in a few lines.
+Report the chosen task, its target, its model class (and whether you match it) and the preflight results in a few lines. **Then stop and wait for the operator's go-ahead.** Don't start step 3 in the same turn, even if every check passed.
 
-## 3. Work from the prompt
+## 3. Work from the prompt (after the go-ahead)
 
 1. **Branch.** `git switch -c task/<id>-<short-slug> <target>`. Commit only on this branch; subjects start with `<id>:`. Don't push or merge.
 2. **Base is green.** On the new branch, before changing anything: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `INSTA_UPDATE=no cargo test`. If any fail, stop and report: the target is broken, and that isn't this task's to fix. Leave the branch for the operator to delete.
 3. **Follow the prompt.** Run `shogen prompt <id>` and follow it, including its Protocol section, with these additions for this repo:
-   - **Identity.** Pass `--as <your model ID>` (e.g. `--as claude-opus-5-5`) to every `shogen claim` and `shogen note`, so the store records who did the work. `/land` reads it back as the implementer.
+   - **Identity.** Pass `--as <harness>-<model ID>` (e.g. `--as claude-code-claude-opus-5-5`), the format `AGENTS.md` sets, to every `shogen claim` and `shogen note`, so the store records who did the work. `/land` reads it back as the implementer.
    - **Repo rules.** `CLAUDE.md` applies in full: agreed dependencies only, `fmt --check`, `clippy -D warnings` and `test` pass before you finish, every snapshot change reviewed and listed (`cargo-insta` may be missing: review each `.snap.new` and rename it to `.snap`; never bulk-accept).
    - **Finishing.** Write the handoff using the template from the prompt, and put it in the body of your last commit: `/land` takes it from there.
      - If `shogen show <id>` lists a `merged` check, finish exactly as the prompt says, with `shogen done`.

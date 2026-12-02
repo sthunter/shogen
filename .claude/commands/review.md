@@ -1,13 +1,13 @@
 ---
 description: Launch a headless read-only code review of a Shogen task in a tmux session, and record its findings in Shogen
-argument-hint: "[task-id] (default: the task on the current branch, else the one in progress)"
+argument-hint: "[task-id] [target=<branch>] (default: the task on the current branch, else the one in progress)"
 disable-model-invocation: true
 allowed-tools: Read, Grep, Glob, Write, Bash(git branch:*), Bash(git log:*), Bash(git diff:*), Bash(git rev-parse:*), Bash(tmux new-session:*), Bash(tmux has-session:*), Bash(mkdir:*), Bash(until:*), Bash(jq:*), Bash(shogen show:*), Bash(shogen plan show:*), Bash(shogen status:*), Bash(shogen note:*), Bash(shogen findings:*)
 ---
 
 Arguments: `$ARGUMENTS`. Launch a review; don't do it yourself, and don't switch branches. The only file you may write is the prompt file in step 3, under `$TMPDIR/shogen-reviews/`; never edit anything in the repo. If `shogen` isn't found, stop and say so.
 
-1. **Find the task.** Use the ID in `$ARGUMENTS` if given; otherwise the `task/<ID>-<slug>` branch from `git branch --show-current`; otherwise the single item `shogen status` shows in progress. Find its merge target: if the item has a plan (`shogen show <ID> --json | jq '.sections[] | select(.key == "plan")'`), it's `shogen plan show <plan> --json | jq -r '.plan.merge_target // "main"'`; otherwise `main`. Find its branch (`git branch --list 'task/<ID>-*' 'wp/<ID>-*'`). If it's already merged, use the range `<merge>^1..<merge>` from `git log <target> --merges --grep "Merge <ID>:"`. Otherwise use `<target>...<branch>`. Stop and say so if nothing matches.
+1. **Find the task.** Use the ID in `$ARGUMENTS` if given; otherwise the `task/<ID>-<slug>` branch from `git branch --show-current`; otherwise the single item `shogen status` shows in progress. Find its merge target, the same way `/land` does: `target=<branch>` if given; otherwise, if the item has a plan (`shogen show <ID> --json | jq '.sections[] | select(.key == "plan")'`), `shogen plan show <plan> --json | jq -r '.plan.merge_target // "main"'`; otherwise stop and ask the operator for `target=<branch>`. Find its branch (`git branch --list 'task/<ID>-*' 'wp/<ID>-*'`). If it's already merged, use the range `<merge>^1..<merge>` from `git log <target> --merges --grep "Merge <ID>:"`. Otherwise use `<target>...<branch>`. Stop and say so if nothing matches.
 2. **Get the context.** Run `shogen show <ID>` and put its whole output into the review prompt, unedited: it carries the spec, the plan's constraints, the upstream handoffs and the notes. Don't copy spec text from anywhere else.
 3. **Launch.** If `review-<ID>` already exists (`tmux has-session -t review-<ID>`), stop and tell the operator to run `tmux kill-session -t review-<ID>` first. Create `$TMPDIR/shogen-reviews/`, write the prompt (below) to `<ID>.prompt.txt` there, and start:
 
@@ -40,14 +40,15 @@ Arguments: `$ARGUMENTS`. Launch a review; don't do it yourself, and don't switch
    ```
 
 6. **Record the findings.** When it exits:
-   - If `<ID>.failed` exists, say so and point at `<ID>.log`, `<ID>.json.tmp` and the still-open tmux session. Record nothing.
-   - If `<ID>.json` exists and `shogen findings --help` succeeds (T-17 has landed), submit them with `shogen findings submit`, following its help, and skip the rest of this step.
-   - Otherwise, write each finding as its own note, in order, with `shogen note <ID> --kind finding --as review-claude-opus-5-5 -` and this text on stdin:
+   - If `<ID>.failed` exists, say so and point at `<ID>.log`, `<ID>.json.tmp` and the still-open tmux session. Record nothing, and skip to the end: there's nothing to report.
+   - If `<ID>.json` exists, record it in one of these ways:
+     - **After T-17** (`shogen findings --help` succeeds): submit the findings with `shogen findings submit`, following its help.
+     - **Before T-17:** write each finding as its own note, in order, with `shogen note <ID> --kind finding --as review-claude-code-claude-opus-5-5 -` and this text on stdin:
 
-     ```
-     Review (<severity>): <file>:<line> — <summary>
-     Failure scenario: <failure_scenario>
-     ```
+       ```
+       Review (<severity>): <file>:<line> — <summary>
+       Failure scenario: <failure_scenario>
+       ```
 
-     The `Review (blocking):` / `Review (minor):` prefix is what `/land` counts for its `Review-findings` trailer; keep it exact.
-   - Report the finding count by severity and the JSON path. The operator triages each finding (fix, dispute or ignore) before any fixes. A disputed finding is recorded as a note starting `Review disputed:` (`shogen note <ID> --kind finding "Review disputed: <file>:<line> — <why>"`), so `/land` can count it. Don't start fixing.
+       If the array is empty, write one note instead: `Review (clean): no findings`, so a clean review is distinguishable from no review. These prefixes are what `/land` counts for its `Review-findings` trailer; keep them exact.
+   - Then, however they were recorded, report the finding count by severity and the JSON path. The operator triages each finding (fix, dispute or ignore) before any fixes. A disputed finding is recorded as a note starting `Review disputed:` (`shogen note <ID> --kind finding "Review disputed: <file>:<line> — <why>"`), so `/land` can count it. Don't start fixing.
