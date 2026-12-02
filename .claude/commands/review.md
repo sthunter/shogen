@@ -1,14 +1,14 @@
 ---
-description: Launch a headless read-only code review of a work package in a tmux session
-argument-hint: "[WP-id] (default: the WP on the current branch, else the one in HANDOFF.md)"
+description: Launch a headless read-only code review of a Shogen task in a tmux session, and record its findings in Shogen
+argument-hint: "[task-id] (default: the task on the current branch, else the one in progress)"
 disable-model-invocation: true
-allowed-tools: Read, Grep, Glob, Write, Bash(git branch:*), Bash(git log:*), Bash(git diff:*), Bash(git rev-parse:*), Bash(tmux new-session:*), Bash(tmux has-session:*), Bash(mkdir:*), Bash(until:*), Bash(jq:*)
+allowed-tools: Read, Grep, Glob, Write, Bash(git branch:*), Bash(git log:*), Bash(git diff:*), Bash(git rev-parse:*), Bash(tmux new-session:*), Bash(tmux has-session:*), Bash(mkdir:*), Bash(until:*), Bash(jq:*), Bash(shogen show:*), Bash(shogen status:*), Bash(shogen note:*), Bash(shogen findings:*)
 ---
 
-Arguments: `$ARGUMENTS`. Launch a review; don't do it yourself, and don't switch branches. The only file you may write is the prompt file in step 3, under `$TMPDIR/shogen-reviews/`; never edit anything in the repo.
+Arguments: `$ARGUMENTS`. Launch a review; don't do it yourself, and don't switch branches. The only file you may write is the prompt file in step 3, under `$TMPDIR/shogen-reviews/`; never edit anything in the repo. If `shogen` isn't found, stop and say so.
 
-1. **Find the task.** Use the ID in `$ARGUMENTS` if given; otherwise the `task/<ID>-<slug>` (or legacy `wp/<ID>-<slug>`) branch from `git branch --show-current`; otherwise the ID on the first line of `HANDOFF.md`. Find its branch (`git branch --list 'task/<ID>-*' 'wp/<ID>-*'`). If it's already merged, use the range `<merge>^1..<merge>` from `git log main --merges --grep "Merge <ID>:"`. Otherwise use `main...<branch>`. Stop and say so if nothing matches.
-2. **Read the spec.** Pull the package's spec and acceptance criteria from `docs/IMPLEMENTATION_PLAN.md` and `HANDOFF.md`, and put them into the review prompt.
+1. **Find the task.** Use the ID in `$ARGUMENTS` if given; otherwise the `task/<ID>-<slug>` branch from `git branch --show-current`; otherwise the single item `shogen status` shows in progress. Find its branch (`git branch --list 'task/<ID>-*' 'wp/<ID>-*'`). If it's already merged, use the range `<merge>^1..<merge>` from `git log main --merges --grep "Merge <ID>:"`. Otherwise use `main...<branch>`. Stop and say so if nothing matches.
+2. **Get the context.** Run `shogen show <ID>` and put its whole output into the review prompt, unedited: it carries the spec, the plan's constraints, the upstream handoffs and the notes. Don't copy spec text from anywhere else.
 3. **Launch.** If `review-<ID>` already exists (`tmux has-session -t review-<ID>`), stop and tell the operator to run `tmux kill-session -t review-<ID>` first. Create `$TMPDIR/shogen-reviews/`, write the prompt (below) to `<ID>.prompt.txt` there, and start:
 
    ```
@@ -29,7 +29,7 @@ Arguments: `$ARGUMENTS`. Launch a review; don't do it yourself, and don't switch
 
    The prompt tells the reviewer to:
    - review only the given git range, read-only, and fix nothing;
-   - check correctness and every acceptance criterion;
+   - check correctness and the item's spec and acceptance criteria (from the `shogen show` output);
    - check CLAUDE.md's hard constraints: no `unwrap`/`expect` outside tests, no shell strings, git read-only, writes only under `SHOGEN_HOME`, derived state never stored, every mutation and its `events` row in one transaction, closed edge vocabulary;
    - reply with JSON only: an array of findings, most severe first, each with `severity` (`blocking` | `minor`), `file`, `line`, `summary`, `failure_scenario`.
 4. **Report** the session name, the git range, the output path and how to attach (`tmux attach -t review-<ID>`).
@@ -39,4 +39,15 @@ Arguments: `$ARGUMENTS`. Launch a review; don't do it yourself, and don't switch
    until [ -e $TMPDIR/shogen-reviews/<ID>.json ] || [ -e $TMPDIR/shogen-reviews/<ID>.failed ]; do sleep 5; done; ls $TMPDIR/shogen-reviews/<ID>.*
    ```
 
-   When it exits: if `<ID>.json` exists, run `jq 'length' <ID>.json` and report the finding count and the path, and say the operator should triage before any fixes (mark each finding fix, dispute or ignore). Don't start fixing. If `<ID>.failed` exists, say so and point at `<ID>.log`, `<ID>.json.tmp` and the still-open tmux session.
+6. **Record the findings.** When it exits:
+   - If `<ID>.failed` exists, say so and point at `<ID>.log`, `<ID>.json.tmp` and the still-open tmux session. Record nothing.
+   - If `<ID>.json` exists and `shogen findings --help` succeeds (T-17 has landed), submit them with `shogen findings submit`, following its help, and skip the rest of this step.
+   - Otherwise, write each finding as its own note, in order, with `shogen note <ID> --kind finding --as review-claude-opus-5-5 -` and this text on stdin:
+
+     ```
+     Review (<severity>): <file>:<line> — <summary>
+     Failure scenario: <failure_scenario>
+     ```
+
+     The `Review (blocking):` / `Review (minor):` prefix is what `/land` counts for its `Review-findings` trailer; keep it exact.
+   - Report the finding count by severity and the JSON path. The operator triages each finding (fix, dispute or ignore) before any fixes. A disputed finding is recorded as a note starting `Review disputed:` (`shogen note <ID> --kind finding "Review disputed: <file>:<line> — <why>"`), so `/land` can count it. Don't start fixing.
