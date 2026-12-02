@@ -19,6 +19,23 @@ The installed `shogen` on PATH is the tracker and the source of truth for this w
 - **Never** create plan, notes, todo or eval Markdown files in the repo. That's what Shogen replaces.
 - **Never** run operator verbs (`approve`, `close`, `reopen`, `waive`, `cancel`, `triage`, `plan import --apply`, `plan activate`) unless the operator asks you to.
 
+### Reviewing a task
+
+When asked to review an item, whether through `/review` or directly:
+
+1. **Stay read-only.** Don't edit files, commit or switch branches. Fixes wait until the operator has triaged the findings.
+2. **Load the context.** `shogen show <id>` for the spec, acceptance criteria, plan constraints, upstream handoffs and notes. Diff `<target>...<branch>` for an unmerged `task/<id>-*` branch, or `<merge>^1..<merge>` once `git log <target> --merges --grep "Merge <id>:"` finds the merge. The target is the plan's merge target, as in step 2 above.
+3. **Review** correctness, every acceptance criterion, and the hard constraints and architecture rules in this file.
+4. **Record each finding** in Shogen, most severe first, as its own note: `shogen note <id> --kind finding --as review-<harness>-<model ID> -`, with this text on stdin:
+
+   ```
+   Review (<severity>): <file>:<line> — <summary>
+   Failure scenario: <concrete inputs or state, and what goes wrong>
+   ```
+
+   `<severity>` is `blocking` or `minor`. With no findings, record one note: `Review (clean): no findings`. When the operator disputes a finding, it's recorded as `Review disputed: <file>:<line> — <why>`. `/land` counts these prefixes for its `Review-findings` trailer, so keep them exact. Once `shogen findings --help` succeeds (T-17), use `shogen findings submit` instead.
+5. **Report** the count by severity, and stop. The operator triages each finding (fix, dispute or ignore).
+
 ### Handoff template
 
 ```

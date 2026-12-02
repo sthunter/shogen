@@ -28,9 +28,8 @@ Arguments: `$ARGUMENTS`. Launch a review; don't do it yourself, and don't switch
    - `<ID>.failed` means the run or the JSON check failed. The session stays open (press Enter to close it); the raw output is in `<ID>.json.tmp` and stderr in `<ID>.log`.
 
    The prompt tells the reviewer to:
-   - review only the given git range, read-only, and fix nothing;
-   - check correctness and the item's spec and acceptance criteria (from the `shogen show` output);
-   - check CLAUDE.md's hard constraints: no `unwrap`/`expect` outside tests, no shell strings, git read-only, writes only under `SHOGEN_HOME`, derived state never stored, every mutation and its `events` row in one transaction, closed edge vocabulary;
+   - review only the given git range, following steps 1 to 3 of "Reviewing a task" in `AGENTS.md` (read it first; the `shogen show` output in the prompt stands in for running `shogen`);
+   - not record anything itself: this session records the findings in step 6;
    - reply with JSON only: an array of findings, most severe first, each with `severity` (`blocking` | `minor`), `file`, `line`, `summary`, `failure_scenario`.
 4. **Report** the session name, the git range, the output path and how to attach (`tmux attach -t review-<ID>`).
 5. **Get notified.** Start one background Bash command (`run_in_background`), so this session is re-invoked when the review ends. Don't poll and don't wait in the foreground:
@@ -41,14 +40,5 @@ Arguments: `$ARGUMENTS`. Launch a review; don't do it yourself, and don't switch
 
 6. **Record the findings.** When it exits:
    - If `<ID>.failed` exists, say so and point at `<ID>.log`, `<ID>.json.tmp` and the still-open tmux session. Record nothing, and skip to the end: there's nothing to report.
-   - If `<ID>.json` exists, record it in one of these ways:
-     - **After T-17** (`shogen findings --help` succeeds): submit the findings with `shogen findings submit`, following its help.
-     - **Before T-17:** write each finding as its own note, in order, with `shogen note <ID> --kind finding --as review-claude-code-claude-opus-5-5 -` and this text on stdin:
-
-       ```
-       Review (<severity>): <file>:<line> — <summary>
-       Failure scenario: <failure_scenario>
-       ```
-
-       If the array is empty, write one note instead: `Review (clean): no findings`, so a clean review is distinguishable from no review. These prefixes are what `/land` counts for its `Review-findings` trailer; keep them exact.
-   - Then, however they were recorded, report the finding count by severity and the JSON path. The operator triages each finding (fix, dispute or ignore) before any fixes. A disputed finding is recorded as a note starting `Review disputed:` (`shogen note <ID> --kind finding "Review disputed: <file>:<line> — <why>"`), so `/land` can count it. Don't start fixing.
+   - If `<ID>.json` exists, record its findings exactly as step 4 of "Reviewing a task" in `AGENTS.md` says (the note format, the clean-review note, and `shogen findings submit` after T-17), with `--as review-claude-code-claude-opus-5-5`. Each JSON finding maps onto the note text field for field.
+   - Then report as its step 5 says, plus the JSON path. Don't start fixing.
