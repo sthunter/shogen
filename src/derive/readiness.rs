@@ -5,6 +5,7 @@
 //! - the state is `open`;
 //! - triage is `ready`;
 //! - the item has no plan, or its plan is `active`;
+//! - the item is still in its plan's latest version (not orphaned);
 //! - each upstream in `depends` is accepted.
 
 use std::collections::BTreeMap;
@@ -101,6 +102,17 @@ pub fn readiness(
             None => Precondition::fails(Problem::Other, format!("plan {} not found", slot.plan)),
         },
     });
+
+    // Only shown when it fails: an item dropped from its plan by a
+    // re-import is the operator's to cancel or bring back, so it is Blocked.
+    if let Some(slot) = snapshot.plan_of.get(&item.id) {
+        if let Some(version) = slot.orphaned {
+            pre.push(Precondition::fails(
+                Problem::Wrong,
+                format!("removed from plan {} in v{version}", slot.plan),
+            ));
+        }
+    }
 
     for up in snapshot.upstreams(&item.id) {
         pre.push(upstream(snapshot, up, checks));
@@ -214,6 +226,7 @@ mod tests {
             ("waived check releases them", checked().item("T-2", |_| {}).event("T-1", "check_waived", json!({"check": "tests", "reason": "r"})), "T-2", true, &[], READY),
             ("draft plan", Fx::new().plan("PLAN-1", PlanStatus::Draft, &[]).item("T-1", |_| {}).in_plan("T-1", "PLAN-1", 1), "T-1", false, &["plan PLAN-1 is draft, not active"], Placement::Backlog),
             ("active plan", Fx::new().plan("PLAN-1", PlanStatus::Active, &[]).item("T-1", |_| {}).in_plan("T-1", "PLAN-1", 1), "T-1", true, &[], READY),
+            ("orphaned by a re-import is blocked", Fx::new().plan("PLAN-1", PlanStatus::Active, &[]).item("T-1", |_| {}).in_plan("T-1", "PLAN-1", 1).orphaned("T-1", 3), "T-1", false, &["removed from plan PLAN-1 in v3"], BLOCKED),
             ("cancelled upstream", chain().state("T-1", Cancelled).item("T-2", |_| {}), "T-2", false, &["T-1 upstream cancelled"], BLOCKED),
             ("draft plan beats a cancelled upstream", Fx::new().plan("PLAN-1", PlanStatus::Draft, &[]).state("T-1", Cancelled).item("T-2", |_| {}).in_plan("T-2", "PLAN-1", 1).dep("T-2", "T-1"), "T-2", false, &["plan PLAN-1 is draft, not active", "T-1 upstream cancelled"], Placement::Backlog),
             ("missing upstream is blocked", Fx::new().item("T-2", |_| {}).dep("T-2", "T-1"), "T-2", false, &["T-1 upstream not found"], BLOCKED),

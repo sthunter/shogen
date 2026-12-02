@@ -100,8 +100,17 @@ impl Fx {
             PlanSlot {
                 plan: id(plan_id),
                 ord,
+                orphaned: None,
             },
         );
+        self
+    }
+
+    /// Mark an item as removed from its plan in `version` (re-import).
+    pub fn orphaned(mut self, item_id: &str, version: u32) -> Fx {
+        if let Some(slot) = self.snap.plan_of.get_mut(&id(item_id)) {
+            slot.orphaned = Some(version);
+        }
         self
     }
 

@@ -36,6 +36,7 @@ expression: value
         "title": "Cutover"
       }
     ],
+    "pending_revisions": [],
     "plans_awaiting_approval": [
       {
         "id": "PLAN-1",

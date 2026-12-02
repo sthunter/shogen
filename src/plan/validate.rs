@@ -10,11 +10,11 @@ use yaml_serde::Value;
 
 use super::keys::{self, Allowed, KeyDefault, KeySpec, Scope};
 use super::parse::{ParsedItem, ParsedPlan, YamlBlock};
-use super::{ItemSpec, PlanHeader, PlanSpec, Problem};
+use super::{ItemSpec, NewId, PlanHeader, PlanSpec, Problem};
 use crate::derive::Snapshot;
 use crate::derive::checks::{CheckScope, Registry};
 use crate::model::edges::find_cycle;
-use crate::model::{ItemId, ItemKind, ModelClass, Named, Prefix, Risk, Triage};
+use crate::model::{ItemId, ItemKind, ModelClass, Named, Prefix, Risk, State, Triage};
 
 /// A value that passed its key's shape check.
 #[derive(Debug, Clone)]
@@ -266,6 +266,14 @@ fn named<T: Named>(text: Option<&str>) -> Option<T> {
 /// heading is unusable (a bad or duplicate ID) are left out of the spec;
 /// every other item is included, with defaults where its values were bad,
 /// so the dry run can still show it.
+///
+/// When the plan already exists (a re-import), its own items may appear
+/// again, and the cycle check uses the graph the import would leave: an
+/// open item's stored `depends` are replaced by the file's, while a started
+/// item keeps its stored ones (its file `depends` become a pending revision).
+///
+/// A `new-<n>` heading gets a provisional ID, the next free number for its
+/// kind; `spec.new_ids` holds the mapping, and apply allocates the real IDs.
 pub fn validate(
     parsed: &ParsedPlan,
     snapshot: &Snapshot,
@@ -274,22 +282,68 @@ pub fn validate(
 ) -> (PlanSpec, Vec<Problem>) {
     let mut problems = parsed.errors.clone();
     let header = header(parsed, registry, project_item_checks, &mut problems);
+    // The plan being re-imported, if it already exists.
+    let existing_plan = header
+        .id
+        .clone()
+        .filter(|id| snapshot.plans.contains_key(id));
+    let in_existing_plan = |id: &ItemId| {
+        existing_plan.is_some()
+            && snapshot.plan_of.get(id).map(|slot| &slot.plan) == existing_plan.as_ref()
+    };
 
+    let mut next_num = next_numbers(snapshot, parsed);
+    let mut new_ids: Vec<NewId> = Vec::new();
     let mut items: Vec<ItemSpec> = Vec::new();
     let mut seen: BTreeSet<ItemId> = BTreeSet::new();
     // (item, line of its `depends` key, raw refs) for the graph pass below.
     let mut deps: Vec<(ItemId, usize, Vec<String>)> = Vec::new();
     for parsed_item in &parsed.items {
         let line = parsed_item.heading_line;
-        let id = match ItemId::parse_item(&parsed_item.heading_id) {
-            Ok(id) => id,
-            Err(e) => {
+        let heading = parsed_item.heading_id.as_str();
+        let id = if heading.starts_with("new-") {
+            if !is_new_key(heading) {
                 problems.push(Problem::new(
                     line,
                     "invalid_value",
-                    format!("heading ID: {e}"),
+                    format!(
+                        "heading key {heading:?}: write new-<n> without a sign or leading zeros"
+                    ),
                 ));
                 continue;
+            }
+            if new_ids.iter().any(|n| n.key == heading) {
+                problems.push(Problem::new(
+                    line,
+                    "duplicate_id",
+                    format!("{heading} appears more than once in this plan"),
+                ));
+                continue;
+            }
+            let prefix = if raw_kind(parsed_item) == Some("operator") {
+                Prefix::Op
+            } else {
+                Prefix::T
+            };
+            let num = next_num.entry(prefix).or_insert(1);
+            let id = ItemId::new(prefix, *num);
+            *num = num.saturating_add(1);
+            new_ids.push(NewId {
+                key: heading.to_string(),
+                id: id.clone(),
+            });
+            id
+        } else {
+            match ItemId::parse_item(heading) {
+                Ok(id) => id,
+                Err(e) => {
+                    problems.push(Problem::new(
+                        line,
+                        "invalid_value",
+                        format!("heading ID: {e}"),
+                    ));
+                    continue;
+                }
             }
         };
         if !seen.insert(id.clone()) {
@@ -300,7 +354,7 @@ pub fn validate(
             ));
             continue;
         }
-        if snapshot.items.contains_key(&id) {
+        if snapshot.items.contains_key(&id) && !in_existing_plan(&id) {
             problems.push(Problem::new(
                 line,
                 "id_taken",
@@ -320,9 +374,68 @@ pub fn validate(
         items.push(spec);
     }
 
-    resolve_depends(&mut items, deps, snapshot, &mut problems);
+    // Which file items keep their stored edges (started items in this plan),
+    // and which have them replaced by the file's (open items in this plan).
+    let started: BTreeSet<ItemId> = items
+        .iter()
+        .filter(|i| in_existing_plan(&i.id))
+        .filter(|i| snapshot.item(&i.id).is_some_and(|s| s.state != State::Open))
+        .map(|i| i.id.clone())
+        .collect();
+    let replaced: BTreeSet<ItemId> = items
+        .iter()
+        .filter(|i| in_existing_plan(&i.id) && !started.contains(&i.id))
+        .map(|i| i.id.clone())
+        .collect();
+    let graph: Vec<(ItemId, ItemId)> = snapshot
+        .depends
+        .iter()
+        .filter(|(from, _)| !replaced.contains(from))
+        .cloned()
+        .collect();
+    let refs = Refs {
+        new_ids: &new_ids,
+        started: &started,
+    };
+    resolve_depends(&mut items, deps, snapshot, graph, &refs, &mut problems);
     problems.sort_by_key(|p| p.line);
-    (PlanSpec { header, items }, problems)
+    (
+        PlanSpec {
+            header,
+            items,
+            new_ids,
+        },
+        problems,
+    )
+}
+
+/// `new-<n>`, with `n` written canonically (no sign or leading zeros).
+pub fn is_new_key(text: &str) -> bool {
+    text.strip_prefix("new-")
+        .and_then(|n| n.parse::<u32>().ok().map(|num| num.to_string() == n))
+        .unwrap_or(false)
+}
+
+/// The item's `kind` as written, before validation (a `new-<n>` item's
+/// kind decides its prefix).
+fn raw_kind(item: &ParsedItem) -> Option<&str> {
+    item.meta.as_ref()?.map.get("kind")?.as_str().map(str::trim)
+}
+
+/// The first number free for each prefix: past every stored item and every
+/// literal ID in the file. Items are never deleted, so this is also where
+/// the store's counter stands.
+fn next_numbers(snapshot: &Snapshot, parsed: &ParsedPlan) -> BTreeMap<Prefix, u32> {
+    let literal = parsed
+        .items
+        .iter()
+        .filter_map(|i| ItemId::parse_item(&i.heading_id).ok());
+    let mut next: BTreeMap<Prefix, u32> = BTreeMap::new();
+    for id in snapshot.items.keys().cloned().chain(literal) {
+        let slot = next.entry(id.prefix).or_insert(1);
+        *slot = (*slot).max(id.num.saturating_add(1));
+    }
+    next
 }
 
 fn header(
@@ -409,12 +522,13 @@ fn item(
     };
     let f = fields(block, Scope::Item, check_required, problems);
 
+    let heading = parsed.heading_id.as_str();
     if let Some(text) = f.text("id") {
-        if text != id.to_string() {
+        if text != heading {
             problems.push(Problem::new(
                 f.line("id"),
                 "id_mismatch",
-                format!("the yaml id {text:?} doesn't match the heading ID {id}"),
+                format!("the yaml id {text:?} doesn't match the heading ID {heading}"),
             ));
         }
     }
@@ -474,22 +588,50 @@ fn item(
     (spec, raw)
 }
 
+/// What `resolve_depends` needs to know besides the snapshot.
+struct Refs<'a> {
+    /// `new-<n>` keys and their provisional IDs.
+    new_ids: &'a [NewId],
+    /// Started items of the plan being re-imported: their file `depends`
+    /// are checked, but not added to the graph (they don't take effect).
+    started: &'a BTreeSet<ItemId>,
+}
+
 /// Parse dependency refs, check their targets, and reject cycles across the
-/// store's and the file's edges together.
+/// store's and the file's edges together. `graph` is the store's edges the
+/// import keeps.
 fn resolve_depends(
     items: &mut [ItemSpec],
     deps: Vec<(ItemId, usize, Vec<String>)>,
     snapshot: &Snapshot,
+    mut graph: Vec<(ItemId, ItemId)>,
+    refs: &Refs<'_>,
     problems: &mut Vec<Problem>,
 ) {
     let in_file: BTreeSet<ItemId> = items.iter().map(|i| i.id.clone()).collect();
-    // Start from the store's edges and add the file's one at a time, so each
-    // cycle is reported on the edge that closes it.
-    let mut graph: Vec<(ItemId, ItemId)> = snapshot.depends.clone();
-    for (from, line, refs) in deps {
+    // Add the file's edges one at a time, so each cycle is reported on the
+    // edge that closes it.
+    for (from, line, texts) in deps {
         let mut ok: Vec<ItemId> = Vec::new();
-        for text in refs {
-            let to = match ItemId::parse_item(&text) {
+        for text in texts {
+            let parsed = if text.starts_with("new-") {
+                match refs.new_ids.iter().find(|n| n.key == text) {
+                    Some(n) => Ok(n.id.clone()),
+                    None => {
+                        problems.push(Problem::new(
+                            line,
+                            "unknown_target",
+                            format!(
+                                "{from} depends on {text}, which no heading in this plan defines"
+                            ),
+                        ));
+                        continue;
+                    }
+                }
+            } else {
+                ItemId::parse_item(&text)
+            };
+            let to = match parsed {
                 Ok(to) => to,
                 Err(e) => {
                     problems.push(Problem::new(line, "bad_ref", e.to_string()));
@@ -526,7 +668,9 @@ fn resolve_depends(
                 ));
                 continue;
             }
-            graph.push((from.clone(), to.clone()));
+            if !refs.started.contains(&from) {
+                graph.push((from.clone(), to.clone()));
+            }
             ok.push(to);
         }
         if let Some(item) = items.iter_mut().find(|i| i.id == from) {
@@ -853,5 +997,73 @@ mod tests {
             [ItemId::parse("OP-4").unwrap()],
             "duplicates collapse"
         );
+    }
+
+    #[test]
+    #[rustfmt::skip]
+    fn new_keys_get_provisional_ids() {
+        // The store holds T-50 and T-51; the file has a literal T-60.
+        let source = plan(&(item("T-60", "")
+            + &item("new-1", "")
+            + &item("new-2", "depends: [new-1, T-60]\n")
+            + &item("new-3", "kind: operator\ndepends: [new-2]\n")));
+        let (spec, got) = run(&source, &store_snapshot(), &Registry::builtin());
+        assert_eq!(got, []);
+        let pairs: Vec<(String, String)> = spec.new_ids.iter().map(|n| (n.key.clone(), n.id.to_string())).collect();
+        assert_eq!(pairs, [("new-1".into(), "T-61".into()), ("new-2".into(), "T-62".into()), ("new-3".into(), "OP-1".into())]);
+        let ids: Vec<String> = spec.items.iter().map(|i| i.id.to_string()).collect();
+        assert_eq!(ids, ["T-60", "T-61", "T-62", "OP-1"]);
+        assert_eq!(spec.items[2].depends, [ItemId::parse("T-61").unwrap(), ItemId::parse("T-60").unwrap()]);
+        assert_eq!((spec.items[3].kind, spec.items[3].depends.clone()), (ItemKind::Operator, vec![ItemId::parse("T-62").unwrap()]));
+    }
+
+    #[test]
+    #[rustfmt::skip]
+    fn new_key_errors() {
+        // (name, source, expected (line, code) pairs); items as in `each_error_with_its_line`.
+        type Case = (&'static str, String, Vec<(usize, &'static str)>);
+        let cases: Vec<Case> = vec![
+            ("undefined key", plan(&item("T-1", "depends: [new-4]\n")), vec![(11, "unknown_target")]),
+            ("duplicate key", plan(&(item("new-1", "") + &item("new-1", ""))), vec![(15, "duplicate_id")]),
+            ("leading zero key", plan(&item("new-01", "")), vec![(7, "invalid_value")]),
+            ("yaml id differs", plan("### new-1: Title\n\n```yaml\nid: T-1\n```\n"), vec![(10, "id_mismatch")]),
+            ("cycle between new items", plan(&(item("new-1", "depends: [new-2]\n") + &item("new-2", "depends: [new-1]\n"))), vec![(20, "cycle")]),
+        ];
+        for (name, source, want) in cases {
+            assert_eq!(run(&source, &empty_snapshot(), &Registry::builtin()).1, want, "{name}\n{source}");
+        }
+    }
+
+    /// PLAN-1 exists with T-50 and T-51 (T-51 depends on T-50); T-52 is
+    /// stored outside any plan. `t51` sets T-51's state.
+    fn reimport_snapshot(t51: State) -> Snapshot {
+        use crate::derive::fixture::Fx;
+        use crate::model::PlanStatus;
+        Fx::new()
+            .plan("PLAN-1", PlanStatus::Active, &[])
+            .item("T-50", |_| {})
+            .item("T-51", |i| i.state = t51)
+            .item("T-52", |_| {})
+            .in_plan("T-50", "PLAN-1", 1)
+            .in_plan("T-51", "PLAN-1", 2)
+            .dep("T-51", "T-50")
+            .build()
+    }
+
+    #[test]
+    #[rustfmt::skip]
+    fn reimport_owns_its_items_and_checks_the_resulting_graph() {
+        let open = reimport_snapshot(State::Open);
+        // The plan's own items may appear again; others are still taken.
+        let source = plan(&(item("T-50", "") + &item("T-51", "depends: [T-50]\n") + &item("T-52", "")));
+        assert_eq!(run(&source, &open, &Registry::builtin()).1, [(24, "id_taken")]);
+
+        // Reversing the edge: open T-51's stored edge is replaced, so no cycle.
+        let reversed = plan(&(item("T-50", "depends: [T-51]\n") + &item("T-51", "")));
+        assert_eq!(run(&reversed, &open, &Registry::builtin()).1, []);
+
+        // Started T-51 keeps its stored T-51 -> T-50, so T-50 -> T-51 closes a cycle.
+        let started = reimport_snapshot(State::InProgress);
+        assert_eq!(run(&reversed, &started, &Registry::builtin()).1, [(11, "cycle")]);
     }
 }

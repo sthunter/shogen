@@ -1,5 +1,5 @@
-//! `plan import`, `plan activate`, `plan list` and `plan show`: clap
-//! definitions and text rendering over `shogen::plan`.
+//! `plan import`, `plan activate`, `plan list`, `plan show` and `plan
+//! export`: clap definitions and text rendering over `shogen::plan`.
 
 use std::path::PathBuf;
 
@@ -10,9 +10,11 @@ use shogen::Error;
 use shogen::derive::checks::Registry;
 use shogen::model::{ItemId, Named, time};
 use shogen::output::Render;
+use shogen::plan::export::PlanExport;
+use shogen::plan::reimport::{Change, PlanDiff};
 use shogen::plan::{
-    self, Activated, ImportReport, ImportRequest, ItemSpec, PlanDetail, PlanHeader, PlanSummary,
-    Preflight, Problem, Wave,
+    self, Activated, ImportReport, ImportRequest, ItemSpec, NewId, PlanDetail, PlanHeader,
+    PlanSummary, Preflight, Problem, Wave,
 };
 use shogen::store::Store;
 
@@ -29,6 +31,8 @@ pub enum PlanCommand {
     List,
     /// Show a plan's header, version, progress and items.
     Show(ShowArgs),
+    /// Print the current plan as plan Markdown that re-imports cleanly.
+    Export(ShowArgs),
 }
 
 #[derive(Debug, Args)]
@@ -86,6 +90,11 @@ pub fn run(store: &mut Store, ctx: &Ctx<'_>, command: &PlanCommand) -> Result<St
             let now = ctx.now()?;
             let detail = plan::show(store, &project, &id, &registry, now)?;
             emit(&Show { detail, now }, ctx.json)
+        }
+        PlanCommand::Export(args) => {
+            let id = ItemId::parse_plan(&args.id)?;
+            let export = plan::export::export(store, &project, &id)?;
+            emit(&Export(export), ctx.json)
         }
     }
 }
@@ -261,6 +270,88 @@ fn render_problems(title: &str, problems: &[Problem], out: &mut Vec<String>) {
     }
 }
 
+/// The re-import's changes, one line per item, each naming its case.
+fn render_diff(d: &PlanDiff, out: &mut Vec<String>) {
+    out.push(format!(
+        "Changes: v{} → v{} (base v{})",
+        d.latest_version, d.version, d.base
+    ));
+    if d.header.is_empty() {
+        out.push("  Plan header: unchanged".to_string());
+    } else {
+        out.push(format!("  Plan header: {} changed", d.header.join(", ")));
+    }
+    let width = id_width(d.items.iter().map(|c| &c.id));
+    let label_width = d
+        .items
+        .iter()
+        .map(|c| c.change.label().len())
+        .max()
+        .unwrap_or(0);
+    for c in &d.items {
+        let mut notes: Vec<String> = Vec::new();
+        match c.change {
+            Change::Added | Change::Restored => {}
+            Change::Updated => notes.push(c.fields.join(", ")),
+            Change::PendingRevision => notes.push(format!(
+                "{}, not overwritten; changes {}",
+                c.state.as_str(),
+                c.fields.join(", ")
+            )),
+            Change::Orphaned => notes.push(format!("{}, kept", c.state.as_str())),
+            Change::RevisionWithdrawn => notes.push(format!(
+                "{}; the file matches it as stored, so the v{} revision of {} is dropped",
+                c.state.as_str(),
+                c.withdrawn.unwrap_or_default(),
+                c.fields.join(", ")
+            )),
+        }
+        if c.restored {
+            notes.push("restored".to_string());
+        }
+        let notes = if notes.is_empty() {
+            String::new()
+        } else {
+            format!("  ({})", notes.join("; "))
+        };
+        out.push(format!(
+            "  {:<width$}  {:<label_width$}  {}{notes}",
+            c.id.to_string(),
+            c.change.label(),
+            c.title
+        ));
+        if let Some(checks) = &c.checks {
+            let mut parts: Vec<String> = Vec::new();
+            if !checks.added.is_empty() {
+                parts.push(format!("gains {}", checks.added.join(", ")));
+            }
+            if !checks.removed.is_empty() {
+                parts.push(format!("loses {}", checks.removed.join(", ")));
+            }
+            out.push(format!(
+                "  {:width$}  {:label_width$}  checks: {}; readiness changes for: {}",
+                "",
+                "",
+                parts.join(", "),
+                ids_or_none(&checks.affects)
+            ));
+        }
+    }
+    let plural = if d.unchanged == 1 { "" } else { "s" };
+    out.push(format!("  Unchanged: {} item{plural}", d.unchanged));
+}
+
+fn render_new_ids(ids: &[NewId], applied: bool, out: &mut Vec<String>) {
+    out.push(if applied {
+        "New IDs:".to_string()
+    } else {
+        "New IDs (allocated on --apply):".to_string()
+    });
+    for n in ids {
+        out.push(format!("  {} → {}", n.key, n.id));
+    }
+}
+
 // -------------------------------------------------------------------- import
 
 #[derive(Debug, Serialize)]
@@ -276,14 +367,23 @@ impl Render for Import {
             .as_ref()
             .map_or("(no id)".to_string(), ToString::to_string);
         let mut out = vec![format!("{id}  {}", r.plan.title)];
+        let reimport = r.latest_version.is_some();
         out.push(match (r.applied, r.version) {
+            _ if r.unchanged => format!(
+                "Unchanged: the file matches v{}. Nothing written.",
+                r.latest_version.unwrap_or_default()
+            ),
+            (true, Some(v)) if reimport => format!("Re-imported as version {v}."),
             (true, Some(v)) => format!(
                 "Imported as version {v}, status draft. Activate it with: shogen plan activate {id}"
             ),
-            _ if r.errors.is_empty() => {
-                "Dry run: nothing written. Re-run with --apply to import.".to_string()
+            _ if !r.errors.is_empty() => {
+                "Dry run: nothing written. Fix the errors below before --apply.".to_string()
             }
-            _ => "Dry run: nothing written. Fix the errors below before --apply.".to_string(),
+            _ if reimport => {
+                "Dry run: nothing written. Re-run with --apply to re-import.".to_string()
+            }
+            _ => "Dry run: nothing written. Re-run with --apply to import.".to_string(),
         });
         let short: String = r.source.sha256.chars().take(12).collect();
         out.push(format!("Source: {} (sha256 {short})", r.source.path));
@@ -292,6 +392,14 @@ impl Render for Import {
         out.push(String::new());
         render_preflight(&r.preflight, &mut out);
         out.push(String::new());
+        if let Some(diff) = &r.diff {
+            render_diff(diff, &mut out);
+            out.push(String::new());
+        }
+        if !r.new_ids.is_empty() {
+            render_new_ids(&r.new_ids, r.applied, &mut out);
+            out.push(String::new());
+        }
         render_items(&r.items, &r.waves, &mut out);
         out.push(String::new());
         if r.errors.is_empty() {
@@ -419,8 +527,11 @@ impl Render for Show {
                 .iter()
                 .filter_map(|id| d.rows.iter().find(|r| &r.id == id))
             {
+                let orphaned = row
+                    .orphaned
+                    .map_or(String::new(), |v| format!("  (orphaned in v{v})"));
                 out.push(format!(
-                    "    {:<width$}  {:<label_width$}  {}",
+                    "    {:<width$}  {:<label_width$}  {}{orphaned}",
                     row.id.to_string(),
                     row.label,
                     match &row.summary {
@@ -431,5 +542,18 @@ impl Render for Show {
             }
         }
         out.join("\n")
+    }
+}
+
+// -------------------------------------------------------------------- export
+
+#[derive(Debug, Serialize)]
+#[serde(transparent)]
+pub struct Export(pub PlanExport);
+
+impl Render for Export {
+    /// The Markdown itself, so `shogen plan export PLAN-1 > plan.md` works.
+    fn render_text(&self) -> String {
+        self.0.markdown.trim_end().to_string()
     }
 }

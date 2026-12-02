@@ -251,6 +251,54 @@ pub fn update_item(
     Ok(())
 }
 
+/// Write back every field a plan owns (re-import of an open item), the plan
+/// version it now comes from, and bump `updated_at`. Never touches state,
+/// triage, owner or claim.
+pub fn update_from_plan(
+    conn: &Connection,
+    project_id: i64,
+    item: &Item,
+    now: &str,
+) -> Result<(), Error> {
+    conn.execute(
+        "UPDATE items SET title = ?3, summary = ?4, spec = ?5, criteria = ?6, checks = ?7,
+            risk = ?8, risk_reason = ?9, track = ?10, model_class = ?11,
+            source_plan_version = ?12, updated_at = ?13
+         WHERE project_id = ?1 AND id = ?2",
+        params![
+            project_id,
+            item.id.to_string(),
+            item.title,
+            item.summary,
+            item.spec,
+            item.criteria,
+            serde_json::to_string(&item.checks)?,
+            item.risk.map(Risk::as_str),
+            item.risk_reason,
+            item.track,
+            item.model_class.map(ModelClass::as_str),
+            item.source_plan_version,
+            now,
+        ],
+    )?;
+    Ok(())
+}
+
+/// Record that an item matches plan `version` (re-import, no field changed).
+/// Its content is unchanged, so `updated_at` is left alone.
+pub fn set_source_version(
+    conn: &Connection,
+    project_id: i64,
+    id: &ItemId,
+    version: i64,
+) -> Result<(), Error> {
+    conn.execute(
+        "UPDATE items SET source_plan_version = ?3 WHERE project_id = ?1 AND id = ?2",
+        params![project_id, id.to_string(), version],
+    )?;
+    Ok(())
+}
+
 /// Which plan each item belongs to (at most one, per the schema).
 pub fn plan_of_items(conn: &Connection, project_id: i64) -> Result<HashMap<ItemId, ItemId>, Error> {
     let mut stmt =

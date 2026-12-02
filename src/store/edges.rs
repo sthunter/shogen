@@ -224,6 +224,30 @@ fn existing_edge(
     raw.map(RawEdge::into_edge).transpose()
 }
 
+/// Replace an existing edge's attributes (a plan edge's `ord` and
+/// `orphaned`). Returns `false` if there was no such edge.
+pub fn set_attrs(
+    conn: &Connection,
+    project_id: i64,
+    from: &ItemId,
+    to: &ItemId,
+    ty: EdgeType,
+    attrs: &Value,
+) -> Result<bool, Error> {
+    let n = conn.execute(
+        "UPDATE edges SET attrs = ?5
+         WHERE project_id = ?1 AND from_id = ?2 AND to_id = ?3 AND type = ?4",
+        params![
+            project_id,
+            from.to_string(),
+            to.to_string(),
+            ty.as_str(),
+            attrs.to_string()
+        ],
+    )?;
+    Ok(n > 0)
+}
+
 /// Delete an edge. Returns `false` if there was none.
 pub fn remove_edge(
     conn: &Connection,

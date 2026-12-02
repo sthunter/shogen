@@ -1,0 +1,62 @@
+---
+source: tests/reimport.rs
+expression: text
+---
+PLAN-1  Demo
+Dry run: nothing written. Re-run with --apply to re-import.
+Source: [work]/v2.md (sha256 02946df8c4fc)
+
+Plan
+  Track: none
+  Merge target: main
+  Goal:
+    Ship it.
+  Constraints: none
+  Non-goals: none
+
+Preflight
+  Plan checks: none
+  Item checks: none
+  Items with their own checks: none
+  Operator items:
+    OP-1  Sign off (wave 2)
+          waiting: none
+  High risk: none
+  Base: v1
+  Success criteria: none
+
+Changes: v1 → v2 (base v1)
+  Plan header: unchanged
+  T-1   pending revision  First  (in_progress, not overwritten; changes spec)
+  T-2   updated           Second  (spec, depends)
+  T-5   added             Added one
+  T-6   added             Added two
+  OP-1  added             Sign off
+  T-4   orphaned          Fourth  (open, kept)
+  Unchanged: 1 item
+
+New IDs (allocated on --apply):
+  new-1 → T-5
+  new-2 → T-6
+  new-3 → OP-1
+
+Items (6) in 3 waves
+  Wave 0
+    T-1   First
+          task, ready, checks: none, depends: none
+    T-5   Added one
+          task, ready, checks: none, depends: none
+  Wave 1
+    T-2   Second
+          task, ready, checks: none, depends: T-1, T-5
+    T-6   Added two
+          task, ready, checks: none, depends: T-5
+  Wave 2
+    T-3   Third
+          task, backlog, checks: none, depends: T-2
+    OP-1  Sign off
+          operator, ready, checks: none, depends: T-6
+
+No errors.
+Warnings (1)
+  line 54: triage_kept: T-3 is triaged ready in the store and backlog in the file; re-import keeps the store's (change it with shogen triage)

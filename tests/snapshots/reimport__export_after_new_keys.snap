@@ -1,0 +1,70 @@
+---
+source: tests/reimport.rs
+expression: markdown
+---
+# Demo
+
+```yaml
+id: PLAN-1
+item_checks: []
+base: 2
+```
+
+Pending revisions, not in this export (it shows these items as stored; re-importing them unchanged withdraws the revision):
+- T-1: v2 changes spec
+
+## Goal
+
+Ship it.
+
+## Items
+
+### T-1: First
+
+```yaml
+id: T-1
+```
+
+One.
+
+### T-2: Second
+
+```yaml
+id: T-2
+depends: [T-1, T-5]
+```
+
+Two, revised.
+
+### T-5: Added one
+
+```yaml
+id: T-5
+```
+
+New one.
+
+### T-6: Added two
+
+```yaml
+id: T-6
+depends: [T-5]
+```
+
+New two.
+
+### OP-1: Sign off
+
+```yaml
+id: OP-1
+depends: [T-6]
+```
+
+### T-3: Third
+
+```yaml
+id: T-3
+depends: [T-2]
+```
+
+Three.

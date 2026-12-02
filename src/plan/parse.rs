@@ -214,12 +214,13 @@ fn parse_yaml(content: &str, first_line: usize) -> Result<YamlBlock, Problem> {
 }
 
 /// `Some(id)` if a `###` heading text is an item heading (`T-3: Title`),
-/// with the title. IDs must match `(T|OP)-[0-9]+`.
+/// with the title. IDs must match `(T|OP|new)-[0-9]+`: `new-<n>` is the key
+/// of an item a revised plan adds, which gets its real ID on import.
 pub fn item_heading(text: &str) -> Option<(&str, &str)> {
     let (id, title) = text.split_once(':')?;
     let id = id.trim();
     let (prefix, num) = id.split_once('-')?;
-    let prefix_ok = prefix == "T" || prefix == "OP";
+    let prefix_ok = prefix == "T" || prefix == "OP" || prefix == "new";
     let num_ok = !num.is_empty() && num.bytes().all(|b| b.is_ascii_digit());
     (prefix_ok && num_ok).then(|| (id, title.trim()))
 }
@@ -300,7 +301,7 @@ pub fn parse(source: &str) -> ParsedPlan {
                     None if looks_like_item(text) => plan.warnings.push(Problem::new(
                         line,
                         "not_an_item",
-                        format!("{text:?} looks like an item heading but doesn't match \"### T-n: Title\" or \"### OP-n: Title\", so it is ignored"),
+                        format!("{text:?} looks like an item heading but doesn't match \"### T-n: Title\", \"### OP-n: Title\" or \"### new-n: Title\", so it is ignored"),
                     )),
                     None => {}
                 }
@@ -563,6 +564,7 @@ Ignored.
     fn item_heading_pattern() {
         assert_eq!(item_heading("T-3: Title"), Some(("T-3", "Title")));
         assert_eq!(item_heading("OP-12:  Cutover "), Some(("OP-12", "Cutover")));
+        assert_eq!(item_heading("new-1: Added"), Some(("new-1", "Added")));
         for no in [
             "WP-3: x",
             "t-3: x",
@@ -570,6 +572,8 @@ Ignored.
             "T-: x",
             "T-3a: x",
             "PLAN-1: x",
+            "New-1: x",
+            "new-: x",
             "Goal",
         ] {
             assert_eq!(item_heading(no), None, "{no}");
