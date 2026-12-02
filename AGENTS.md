@@ -2,30 +2,12 @@
 
 Local-first planning and plan-execution assistant for one operator running AI coding agents. One SQLite store in `~/.shogen`, a CLI that agents and the operator both use, and later a TUI board. Rust.
 
-- Design references: `docs/SCOPE.md` is the charter (goals, principles, use cases, stages, success measures) and `docs/DESIGN.md` holds the design notes. `docs/IMPLEMENTATION_PLAN.md` wins where they differ. In the plan, section numbers like (5.5) and "design 8" refer to the design notes; sections 1 to 3, 6, 7 and 9 and the success measures refer to the charter.
+- Design references: `docs/SCOPE.md` is the charter (goals, principles, use cases, stages, success measures) and `docs/DESIGN.md` holds the design notes. The plan in Shogen (`shogen show <id>`) wins where they differ. In plan and item text, section numbers like (5.5) and "design 8" refer to the design notes; sections 1 to 3, 6, 7 and 9 and the success measures refer to the charter.
 - The operator is fluent in TypeScript and newer to Rust. Prefer plain, idiomatic code over clever abstractions (no macro-heavy designs, no trait towers, no premature generics). When an ownership or lifetime choice isn't obvious, explain it under Gotchas in your handoff.
 
 ## How work is tracked
 
-<!-- BOOTSTRAP: delete this section at cutover (OP-1) -->
-### Bootstrap mode (until cutover)
-
-Shogen can't track itself yet. The plan is `docs/IMPLEMENTATION_PLAN.md`.
-
-- You will be given one task (`T-n`). Read its spec and criteria, the plan's Goal/Constraints/Non-goals, and the specs of its `depends` tasks. Don't read ahead into unrelated tasks.
-- Work on a branch named `task/<id>-<short-slug>`, e.g. `task/T-4-derived-state`, cut from `main` (not from another task branch).
-- **Don't edit the plan file.** If the spec is wrong or incomplete, do the sensible thing, then record it under "Deviations from spec". If it's a real design question, stop and ask.
-- Finish with a handoff (template below) as your final message, and put the same text in the body of your last commit message.
-- End your final message with two extra lines after the handoff, in this order:
-  - `Review: <recommended|optional> (<why>)`, for the task you just did. It's a rule, not a judgment: `recommended (risk: high — <risk_reason>)` when the task's yaml block has `risk: high`; else `recommended (unplanned deviations)` when "Deviations from spec" lists anything the operator didn't agree at plan time; else `optional (no risk flag)`.
-  - `Next: <id> (<model class>, <current model name>)`, e.g. `Next: T-5 (advanced, Claude Opus 5.5)`. It's the next task by the `/next` rule (lowest-numbered not yet landed, counting this one as landed, with its `depends` satisfied), with its `model` class mapped to a model via the plan's "Reference: model classes". For OP-1, write `Next: OP-1 (operator task, no model)`.
-
-  Both lines are shown to the operator only: don't put them in `HANDOFF.md` or the commit message.
-- Also write that handoff to `HANDOFF.md` at the repo root, **overwriting** whatever is there (never append). Start it with a line naming the task, branch and your model ID, e.g. `# T-4 handoff (branch task/T-4-derived-state, model claude-opus-5-5)`. If you stop partway (context running out, blocked), still write it, saying so in "Not done". `HANDOFF.md` is git-ignored: don't commit it. It's how the operator passes your handoff to the next session, and the one Markdown file allowed in the repo before cutover.
-- At the start of a session, read `HANDOFF.md` if it exists: it's the previous task's handoff.
-<!-- /BOOTSTRAP -->
-
-### Shogen workflow (after cutover)
+### Shogen workflow
 
 The installed `shogen` on PATH is the tracker and the source of truth for this work. Always type the full `shogen`, never the operator's `sg` alias: permission rules match on `shogen`.
 
@@ -41,6 +23,7 @@ The installed `shogen` on PATH is the tracker and the source of truth for this w
 ```
 ## Summary
 ## What changed
+## Verification
 ## Deviations from spec
 ## Not done
 ## Follow-ups created
