@@ -13,6 +13,7 @@ pub mod graph;
 pub mod order;
 pub mod plans;
 pub mod readiness;
+pub mod revisions;
 pub mod status;
 
 #[cfg(test)]
@@ -45,11 +46,14 @@ pub struct Snapshot {
     pub events: Vec<Event>,
 }
 
-/// Where an item sits in its plan: the `plan` edge and its `ord` attribute.
+/// Where an item sits in its plan: the `plan` edge and its attributes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlanSlot {
     pub plan: ItemId,
     pub ord: i64,
+    /// The plan version that dropped the item (re-import marks it, never
+    /// deletes it). `None` while the plan's latest version still has it.
+    pub orphaned: Option<u32>,
 }
 
 #[derive(Debug, Clone)]

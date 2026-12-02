@@ -229,6 +229,12 @@ impl Render for Status {
                         .iter()
                         .map(|f| f.item.id.to_string().len()),
                 )
+                .chain(
+                    needs
+                        .pending_revisions
+                        .iter()
+                        .map(|r| r.item.id.to_string().len()),
+                )
                 .max()
                 .unwrap_or(0);
             for line in &needs.operator_items {
@@ -249,6 +255,16 @@ impl Render for Status {
                     "  {}  (check failed: {})",
                     title_line(&failed.item, width, ""),
                     failed.failed.join(", ")
+                ));
+            }
+            for pending in &needs.pending_revisions {
+                let rev = &pending.revision;
+                out.push(format!(
+                    "  {}  (revision pending: {} v{} changes {})",
+                    title_line(&pending.item, width, ""),
+                    rev.plan,
+                    rev.version,
+                    rev.fields.join(", ")
                 ));
             }
         }

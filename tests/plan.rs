@@ -483,28 +483,6 @@ fn apply_activate_then_ready() {
 }
 
 #[test]
-fn reimport_is_refused_and_writes_nothing() {
-    let w = world();
-    run(&w, &["add", "Standalone"]);
-    let path = write_plan(&w, "gated.md", GATED);
-    let path = path.to_str().unwrap();
-    let (code, _) = run(&w, &["plan", "import", path, "--apply"]);
-    assert_eq!(code, 0);
-    let before = counts(&w);
-
-    for args in [
-        vec!["plan", "import", path],
-        vec!["plan", "import", path, "--apply"],
-    ] {
-        let (code, err) = run_json(&w, &args);
-        assert_eq!(code, 4, "{args:?}");
-        assert_eq!(err["error"]["code"], "reimport_unsupported");
-        assert_eq!(err["error"]["details"]["id"], "PLAN-2");
-    }
-    assert_eq!(counts(&w), before);
-}
-
-#[test]
 fn import_of_a_missing_file_is_bad_path() {
     let w = world();
     let (code, err) = run_json(&w, &["plan", "import", "nope.md"]);

@@ -1,12 +1,15 @@
-//! Plans: create-only import (dry run and `--apply`), activation, and the
-//! `plan list` and `plan show` views.
+//! Plans: import and re-import (dry run and `--apply`), activation, export,
+//! and the `plan list` and `plan show` views.
 //!
 //! `parse` turns Markdown into a `ParsedPlan`, `validate` turns that into a
 //! `PlanSpec` plus every problem, and this module builds the preflight and
-//! writes the result in one transaction.
+//! writes the result in one transaction. A plan that already exists is
+//! re-imported: `reimport` computes the diff and writes it.
 
+pub mod export;
 pub mod keys;
 pub mod parse;
+pub mod reimport;
 pub mod validate;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -97,6 +100,15 @@ pub struct ItemSpec {
 pub struct PlanSpec {
     pub header: PlanHeader,
     pub items: Vec<ItemSpec>,
+    /// The file's `new-<n>` keys and the IDs their items get.
+    pub new_ids: Vec<NewId>,
+}
+
+/// A `new-<n>` key and its ID: provisional on a dry run, allocated by apply.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct NewId {
+    pub key: String,
+    pub id: ItemId,
 }
 
 // ----------------------------------------------------------------- preflight
@@ -146,16 +158,67 @@ pub struct Wave {
     pub items: Vec<ItemId>,
 }
 
-/// The wave of every item in `spec`, computed over the store's `depends`
-/// edges plus the plan's own, so a plan item that depends on an item
-/// already in the store sits after it.
-pub fn spec_waves(spec: &PlanSpec, snapshot: &Snapshot) -> BTreeMap<ItemId, u32> {
-    let mut depends = snapshot.depends.clone();
-    for item in &spec.items {
+/// How the file's items relate to the stored plan they re-import. Both sets
+/// are empty on a first import.
+pub(crate) struct Roles {
+    /// In the stored plan and started: they keep their stored `depends`,
+    /// and the file's become part of a pending revision.
+    pub started: BTreeSet<ItemId>,
+    /// In the stored plan and open: the file's `depends` replace theirs.
+    pub replaced: BTreeSet<ItemId>,
+}
+
+pub(crate) fn roles<'a>(
+    plan: Option<&ItemId>,
+    ids: impl IntoIterator<Item = &'a ItemId>,
+    snapshot: &Snapshot,
+) -> Roles {
+    let mut roles = Roles {
+        started: BTreeSet::new(),
+        replaced: BTreeSet::new(),
+    };
+    let Some(plan) = plan.filter(|p| snapshot.plans.contains_key(*p)) else {
+        return roles;
+    };
+    for id in ids {
+        let in_plan = snapshot.plan_of.get(id).is_some_and(|s| &s.plan == plan);
+        match snapshot.item(id).filter(|_| in_plan) {
+            Some(item) if item.state == State::Open => roles.replaced.insert(id.clone()),
+            Some(_) => roles.started.insert(id.clone()),
+            None => false,
+        };
+    }
+    roles
+}
+
+/// The `depends` graph the import leaves: the store's edges, except those
+/// of open items the file replaces, plus the file's edges for every item
+/// that isn't started. Validation's cycle check and the waves both use it.
+pub(crate) fn import_graph(spec: &PlanSpec, snapshot: &Snapshot) -> Vec<(ItemId, ItemId)> {
+    let roles = roles(
+        spec.header.id.as_ref(),
+        spec.items.iter().map(|i| &i.id),
+        snapshot,
+    );
+    let mut depends: Vec<(ItemId, ItemId)> = snapshot
+        .depends
+        .iter()
+        .filter(|(from, _)| !roles.replaced.contains(from))
+        .cloned()
+        .collect();
+    for item in spec.items.iter().filter(|i| !roles.started.contains(&i.id)) {
         for dep in &item.depends {
             depends.push((item.id.clone(), dep.clone()));
         }
     }
+    depends
+}
+
+/// The wave of every item in `spec`, computed over the graph the import
+/// leaves (`import_graph`), so a plan item that depends on an item already
+/// in the store sits after it, and a re-import's waves match its result.
+pub fn spec_waves(spec: &PlanSpec, snapshot: &Snapshot) -> BTreeMap<ItemId, u32> {
+    let depends = import_graph(spec, snapshot);
     let nodes = snapshot
         .items
         .keys()
@@ -250,8 +313,12 @@ pub struct Source {
 #[derive(Debug, Clone, Serialize)]
 pub struct ImportReport {
     pub applied: bool,
-    /// The store version written; `None` on a dry run.
+    /// The store version written; `None` on a dry run or an unchanged file.
     pub version: Option<u32>,
+    /// The file is byte for byte the plan's latest version: nothing to write.
+    pub unchanged: bool,
+    /// For a plan that already exists: its latest version before this import.
+    pub latest_version: Option<u32>,
     pub plan: PlanHeader,
     pub source: Source,
     pub preflight: Preflight,
@@ -259,6 +326,14 @@ pub struct ImportReport {
     pub items: Vec<ItemSpec>,
     /// The same items grouped by wave.
     pub waves: Vec<Wave>,
+    /// `new-<n>` keys and their IDs. On a dry run the IDs are the ones apply
+    /// would allocate if nothing else is created first.
+    pub new_ids: Vec<NewId>,
+    /// A re-import's changes against the store; `None` on a first import
+    /// and for an unchanged file.
+    pub diff: Option<reimport::PlanDiff>,
+    /// Set when the file's `base` is behind the latest version.
+    pub stale_base: Option<reimport::StaleBase>,
     pub errors: Vec<Problem>,
     pub warnings: Vec<Problem>,
 }
@@ -293,41 +368,179 @@ fn read_source(path: &Path) -> Result<(String, Source), Error> {
     Ok((text, source))
 }
 
-/// Parse and validate `text` against `snapshot`. Fails only when the plan
-/// already exists (create-only); validation problems go in the report.
-fn build_report(
-    text: &str,
-    source: Source,
+/// The stored plan a re-import revises.
+struct Existing {
+    record: PlanRecord,
+    latest: PlanVersion,
+    /// The file's `base`, or the latest version when it has none.
+    base: u32,
+}
+
+/// A validated file and what it is checked against.
+struct Prepared {
+    spec: PlanSpec,
+    errors: Vec<Problem>,
+    warnings: Vec<Problem>,
+    existing: Option<Existing>,
+    stale_base: Option<reimport::StaleBase>,
+    /// The file matches the latest version byte for byte.
+    unchanged: bool,
+}
+
+/// Parse and validate `text` against `snapshot`. For a plan that already
+/// exists, also check `base` against the stored versions: a missing base is
+/// a warning, an unknown one an error, a stale one a warning that names
+/// what the versions in between changed.
+///
+/// A file whose sha256 matches the latest version is that version, which
+/// was validated when it was imported: the result is the plan as stored,
+/// with no problems, no base checks and no provisional IDs.
+fn prepare(
+    conn: &Connection,
+    project: &Project,
     snapshot: &Snapshot,
+    text: &str,
+    source: &Source,
     registry: &Registry,
-) -> Result<(PlanSpec, ImportReport), Error> {
+) -> Result<Prepared, Error> {
     let parsed = parse::parse(text);
     let defaults = crate::item::default_checks(&snapshot.project);
-    let (spec, errors) = validate::validate(&parsed, snapshot, registry, &defaults);
-    if let Some(id) = &spec.header.id {
-        if snapshot.plans.contains_key(id) {
-            return Err(Error::ReimportUnsupported { id: id.to_string() });
+    let (spec, mut errors) = validate::validate(&parsed, snapshot, registry, &defaults);
+    let mut warnings = parsed.warnings.clone();
+    let record = match &spec.header.id {
+        Some(id) if snapshot.plans.contains_key(id) => plans::find_plan(conn, project.id, id)?,
+        _ => None,
+    };
+    let mut existing = None;
+    let mut stale_base = None;
+    if let Some(record) = record {
+        let latest = plans::latest_version(conn, project.id, &record.id)?.ok_or_else(|| {
+            Error::StoreCorrupt {
+                message: format!("{} has no version", record.id),
+            }
+        })?;
+        let newest = latest.version;
+        if latest.source_sha256 == source.sha256 {
+            return Ok(Prepared {
+                spec: PlanSpec {
+                    header: stored_header(&record, Some(&latest)),
+                    items: stored_items(snapshot, &record.id),
+                    new_ids: Vec::new(),
+                },
+                errors: Vec::new(),
+                warnings: Vec::new(),
+                existing: Some(Existing {
+                    record,
+                    latest,
+                    base: newest,
+                }),
+                stale_base: None,
+                unchanged: true,
+            });
         }
+        let base = match spec.header.base {
+            None => {
+                warnings.push(Problem::new(
+                    1,
+                    "no_base",
+                    format!(
+                        "the file has no base, so it is treated as written against v{newest}; add base: {newest} to the plan's yaml block"
+                    ),
+                ));
+                newest
+            }
+            Some(b) => match u32::try_from(b) {
+                Ok(b) if b <= newest => b,
+                _ => {
+                    errors.push(Problem::new(
+                        1,
+                        "base_unknown",
+                        format!("base is {b}, but {} has versions 1 to {newest}", record.id),
+                    ));
+                    newest
+                }
+            },
+        };
+        stale_base = reimport::stale_base(conn, project.id, &record.id, base, newest)?;
+        if let Some(stale) = &stale_base {
+            let between: Vec<String> = stale
+                .versions
+                .iter()
+                .map(|v| format!("v{}: {}", v.version, v.changes.describe()))
+                .collect();
+            warnings.push(Problem::new(
+                1,
+                "stale_base",
+                format!(
+                    "base is v{base}, but the latest version is v{newest}. Check that this file doesn't undo what changed since. {}",
+                    between.join(". ")
+                ),
+            ));
+        }
+        existing = Some(Existing {
+            record,
+            latest,
+            base,
+        });
     }
+    errors.sort_by_key(|p| p.line);
+    Ok(Prepared {
+        spec,
+        errors,
+        warnings,
+        existing,
+        stale_base,
+        unchanged: false,
+    })
+}
+
+/// The report for a prepared file. `spec` may have real IDs by now (apply).
+fn report(prepared: Prepared, source: Source, snapshot: &Snapshot) -> ImportReport {
+    let Prepared {
+        spec,
+        errors,
+        mut warnings,
+        existing,
+        stale_base,
+        unchanged,
+    } = prepared;
+    let diff = match &existing {
+        Some(e) if !unchanged => {
+            let (diff, triage) =
+                reimport::diff(&spec, &e.record, snapshot, e.latest.version, e.base);
+            warnings.extend(triage);
+            Some(diff)
+        }
+        _ => None,
+    };
+    warnings.sort_by_key(|p| p.line);
     let waves = spec_waves(&spec, snapshot);
-    let report = ImportReport {
+    ImportReport {
         applied: false,
         version: None,
+        unchanged,
+        latest_version: existing.as_ref().map(|e| e.latest.version),
         plan: spec.header.clone(),
         source,
         preflight: preflight(&spec, &waves),
         items: spec.items.clone(),
         waves: group_by_wave(spec.items.iter().map(|i| &i.id), &waves),
+        new_ids: spec.new_ids,
+        diff,
+        stale_base,
         errors,
-        warnings: parsed.warnings.clone(),
-    };
-    Ok((spec, report))
+        warnings,
+    }
 }
 
 /// `plan import <file> [--apply]`. A dry run reads the store and writes
 /// nothing. `--apply` validates again inside the write transaction (so a
 /// concurrent change can't slip between check and write) and refuses a plan
 /// with errors (`plan_invalid`), or operator items from a non-operator actor.
+///
+/// A plan that already exists is re-imported (see `reimport`). A file whose
+/// sha256 matches the latest version reports `unchanged` and writes nothing,
+/// even with `--apply`.
 pub fn import(
     store: &mut Store,
     project: &Project,
@@ -336,18 +549,24 @@ pub fn import(
 ) -> Result<ImportReport, Error> {
     let (text, source) = read_source(req.path)?;
     if !req.apply {
-        let snapshot = load_snapshot(store.conn(), project)?;
-        return Ok(build_report(&text, source, &snapshot, registry)?.1);
+        let conn = store.conn();
+        let snapshot = load_snapshot(conn, project)?;
+        let prepared = prepare(conn, project, &snapshot, &text, &source, registry)?;
+        return Ok(report(prepared, source, &snapshot));
     }
     store.write(|tx| {
         let snapshot = load_snapshot_in_tx(tx, project)?;
-        let (spec, mut report) = build_report(&text, source, &snapshot, registry)?;
-        if !report.errors.is_empty() {
+        let mut prepared = prepare(tx, project, &snapshot, &text, &source, registry)?;
+        if prepared.unchanged {
+            return Ok(report(prepared, source, &snapshot));
+        }
+        if !prepared.errors.is_empty() {
             return Err(Error::PlanInvalid {
-                errors: report.errors,
+                errors: prepared.errors,
             });
         }
-        let operator_items: Vec<String> = spec
+        let operator_items: Vec<String> = prepared
+            .spec
             .items
             .iter()
             .filter(|i| i.kind == ItemKind::Operator)
@@ -359,7 +578,33 @@ pub fn import(
                 actor: req.actor.to_string(),
             });
         }
-        let version = write_plan(tx, project.id, &spec, &report.source, &text, req)?;
+        reimport::allocate_new_ids(tx, project.id, &mut prepared.spec, &snapshot)?;
+        let record = prepared.existing.as_ref().map(|e| e.record.clone());
+        let spec = prepared.spec.clone();
+        let mut report = report(prepared, source, &snapshot);
+        let version = match (record, &report.diff) {
+            (Some(record), Some(diff)) => {
+                reimport::write_revision(
+                    tx,
+                    project.id,
+                    &record,
+                    &spec,
+                    diff,
+                    &snapshot,
+                    &report.source,
+                    &text,
+                    req,
+                )?;
+                diff.version
+            }
+            (Some(_), None) => {
+                // `report` computes a diff for every changed re-import.
+                return Err(Error::StoreCorrupt {
+                    message: "a re-import without a diff".to_string(),
+                });
+            }
+            (None, _) => write_plan(tx, project.id, &spec, &report.source, &text, req)?,
+        };
         report.applied = true;
         report.version = Some(version);
         Ok(report)
@@ -516,18 +761,27 @@ fn add_edge(
 
 // ------------------------------------------------------------------ activate
 
-/// The plan's items in plan order, as specs, read back from the snapshot.
-fn stored_items(snapshot: &Snapshot, plan: &ItemId) -> Vec<ItemSpec> {
+/// The plan's members in plan order, orphaned ones included when asked.
+fn members<'a>(snapshot: &'a Snapshot, plan: &ItemId, orphaned: bool) -> Vec<&'a Item> {
     let mut members: Vec<(&ItemId, i64)> = snapshot
         .plan_of
         .iter()
-        .filter(|(_, slot)| &slot.plan == plan)
+        .filter(|(_, slot)| &slot.plan == plan && (orphaned || slot.orphaned.is_none()))
         .map(|(id, slot)| (id, slot.ord))
         .collect();
     members.sort_by_key(|(id, ord)| (*ord, (*id).clone()));
     members
         .into_iter()
         .filter_map(|(id, _)| snapshot.item(id))
+        .collect()
+}
+
+/// The plan's items in plan order, as specs, read back from the snapshot.
+/// Orphaned items are left out: they are no longer in the plan's latest
+/// version.
+fn stored_items(snapshot: &Snapshot, plan: &ItemId) -> Vec<ItemSpec> {
+    members(snapshot, plan, false)
+        .into_iter()
         .map(|item| stored_spec(snapshot, item))
         .collect()
 }
@@ -599,6 +853,7 @@ pub fn activate(
         let spec = PlanSpec {
             header: stored_header(&record, version.as_ref()),
             items: stored_items(&snapshot, id),
+            new_ids: Vec::new(),
         };
         let now = time::format(now);
         // Compare-and-set on the status just read. Inside `BEGIN IMMEDIATE`
@@ -656,6 +911,9 @@ pub struct PlanItemRow {
     /// The display label for the same thing.
     #[serde(skip)]
     pub label: &'static str,
+    /// The version that dropped the item from the plan (re-import).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub orphaned: Option<u32>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -728,13 +986,12 @@ pub fn show(
     let snapshot = load_snapshot(conn, project)?;
     let eval = evaluate(&snapshot, registry, now);
     let all_waves = graph::waves(&snapshot);
-    let rows: Vec<PlanItemRow> = stored_items(&snapshot, id)
+    let rows: Vec<PlanItemRow> = members(&snapshot, id, true)
         .into_iter()
-        .filter_map(|spec| {
-            let item = snapshot.item(&spec.id)?;
-            let (column, label) = placement_names(eval.item(&spec.id)?.placement);
+        .filter_map(|item| {
+            let (column, label) = placement_names(eval.item(&item.id)?.placement);
             Some(PlanItemRow {
-                id: spec.id,
+                id: item.id.clone(),
                 kind: item.kind,
                 title: item.title.clone(),
                 summary: item.summary.clone(),
@@ -743,6 +1000,7 @@ pub fn show(
                 wave: all_waves.get(&item.id).copied().unwrap_or(0),
                 column,
                 label,
+                orphaned: snapshot.plan_of.get(&item.id).and_then(|s| s.orphaned),
             })
         })
         .collect();

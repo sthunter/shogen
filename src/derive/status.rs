@@ -7,6 +7,7 @@ use serde::Serialize;
 use super::columns::{Column, Placement};
 use super::order::{ready_items, ready_tasks};
 use super::plans::PlanProgress;
+use super::revisions::{PendingRevision, pending_revision};
 use super::{Evaluation, Snapshot};
 use crate::model::{Item, ItemId, ItemKind, time};
 
@@ -99,6 +100,8 @@ pub struct NeedsYou {
     pub plans_awaiting_approval: Vec<PlanLine>,
     /// Done items with a failed check, by ID.
     pub check_failed: Vec<FailedItem>,
+    /// Started items a re-import couldn't update, by ID.
+    pub pending_revisions: Vec<RevisionLine>,
 }
 
 impl NeedsYou {
@@ -106,7 +109,16 @@ impl NeedsYou {
         self.operator_items.is_empty()
             && self.plans_awaiting_approval.is_empty()
             && self.check_failed.is_empty()
+            && self.pending_revisions.is_empty()
     }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct RevisionLine {
+    #[serde(flatten)]
+    pub item: Line,
+    #[serde(flatten)]
+    pub revision: PendingRevision,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -183,6 +195,17 @@ pub fn status(eval: &Evaluation, snapshot: &Snapshot) -> StatusReport {
         })
         .collect();
 
+    let pending_revisions = snapshot
+        .items
+        .values()
+        .filter_map(|item| {
+            Some(RevisionLine {
+                item: Line::of(item),
+                revision: pending_revision(snapshot, item)?,
+            })
+        })
+        .collect();
+
     let in_progress = eval
         .items
         .iter()
@@ -214,6 +237,7 @@ pub fn status(eval: &Evaluation, snapshot: &Snapshot) -> StatusReport {
             operator_items,
             plans_awaiting_approval,
             check_failed,
+            pending_revisions,
         },
         in_progress,
         next,

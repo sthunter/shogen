@@ -108,9 +108,9 @@ pub const KEYS: &[KeySpec] = &[
     key("merge_target", Scope::Plan, Allowed::Text, KeyDefault::Empty("main"), "The branch the merged check looks at"),
     key("base", Scope::Plan, Allowed::Integer, KeyDefault::Empty("none"), "The store version this file was revised from; omitted on a first import"),
 
-    required("id", Scope::Item, "The item's ID; must equal the heading ID"),
+    required("id", Scope::Item, "The item's ID, or new-<n> for an item a revised plan adds; must equal the heading"),
     key("summary", Scope::Item, Allowed::OneLine { max_chars: SUMMARY_MAX }, KeyDefault::Empty("none"), "One line saying what the item delivers"),
-    key("kind", Scope::Item, Allowed::OneOf(KINDS), KeyDefault::Rule("from the prefix: T-n is task, OP-n is operator"), "task, or operator for a task only the operator does"),
+    key("kind", Scope::Item, Allowed::OneOf(KINDS), KeyDefault::Rule("from the prefix: T-n is task, OP-n is operator; new-<n> is task"), "task, or operator for a task only the operator does"),
     key("depends", Scope::Item, Allowed::IdList, KeyDefault::Value("[]"), "Items this one waits for; each must be accepted first"),
     key("checks", Scope::Item, Allowed::CheckList, KeyDefault::Rule("the plan's item_checks"), "The item's checks, overriding the plan's item_checks"),
     key("risk", Scope::Item, Allowed::OneOf(RISKS), KeyDefault::Empty("normal"), "high, for items whose results need more checking"),

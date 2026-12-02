@@ -172,9 +172,6 @@ pub enum Error {
         why: String,
     },
 
-    #[error("{id} already exists in this project; re-importing a plan arrives with T-8")]
-    ReimportUnsupported { id: String },
-
     #[error("plan not found: {id}")]
     PlanNotFound { id: String },
 
@@ -226,7 +223,6 @@ impl Error {
             Error::EmptyHandoff => "empty_handoff",
             Error::HandoffRequired { .. } => "handoff_required",
             Error::ReasonRequired { .. } => "reason_required",
-            Error::ReimportUnsupported { .. } => "reimport_unsupported",
             Error::PlanNotFound { .. } => "plan_not_found",
             Error::PlanInvalid { .. } => "plan_invalid",
             Error::NothingToEdit => "nothing_to_edit",
@@ -247,8 +243,7 @@ impl Error {
             | Error::PlanOwned { .. }
             | Error::AlreadyClaimed { .. }
             | Error::InvalidTransition { .. }
-            | Error::NotReady { .. }
-            | Error::ReimportUnsupported { .. } => ErrorKind::Refused,
+            | Error::NotReady { .. } => ErrorKind::Refused,
             Error::PlanNotFound { .. } => ErrorKind::NotFound,
             Error::PlanInvalid { .. } => ErrorKind::Validation,
             Error::Json(_) => ErrorKind::Internal,
@@ -301,7 +296,6 @@ impl Error {
             | Error::UnknownTarget { id }
             | Error::SelfEdge { id }
             | Error::PlanOwned { id }
-            | Error::ReimportUnsupported { id }
             | Error::PlanNotFound { id } => {
                 json!({ "id": id })
             }
@@ -410,9 +404,6 @@ mod tests {
                 reasons: vec!["triage is backlog, not ready".into()],
             },
             Error::EmptyHandoff,
-            Error::ReimportUnsupported {
-                id: "PLAN-1".into(),
-            },
             Error::PlanNotFound {
                 id: "PLAN-9".into(),
             },

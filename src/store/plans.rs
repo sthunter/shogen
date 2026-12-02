@@ -72,7 +72,7 @@ impl RawPlan {
     }
 }
 
-/// Insert a plan row. The caller checks the ID is free (create-only import).
+/// Insert a plan row. The caller checks the ID is free (first import).
 pub fn insert_plan(conn: &Connection, project_id: i64, plan: &PlanRecord) -> Result<(), Error> {
     conn.execute(
         "INSERT INTO plans (project_id, id, title, status, checks, item_checks, merge_target,
@@ -92,6 +92,32 @@ pub fn insert_plan(conn: &Connection, project_id: i64, plan: &PlanRecord) -> Res
             plan.success_criteria,
             plan.track,
             plan.created_at,
+            plan.updated_at,
+        ],
+    )?;
+    Ok(())
+}
+
+/// Write a re-imported plan's header fields over the stored ones. Status and
+/// `created_at` stay as they are.
+pub fn update_header(conn: &Connection, project_id: i64, plan: &PlanRecord) -> Result<(), Error> {
+    conn.execute(
+        "UPDATE plans SET title = ?3, checks = ?4, item_checks = ?5, merge_target = ?6,
+            goal = ?7, constraints = ?8, non_goals = ?9, success_criteria = ?10, track = ?11,
+            updated_at = ?12
+         WHERE project_id = ?1 AND id = ?2",
+        params![
+            project_id,
+            plan.id.to_string(),
+            plan.title,
+            serde_json::to_string(&plan.checks)?,
+            serde_json::to_string(&plan.item_checks)?,
+            plan.merge_target,
+            plan.goal,
+            plan.constraints,
+            plan.non_goals,
+            plan.success_criteria,
+            plan.track,
             plan.updated_at,
         ],
     )?;
@@ -154,6 +180,8 @@ pub fn all_plans(conn: &Connection, project_id: i64) -> Result<Vec<PlanRecord>, 
 }
 
 /// The plan's newest version, without its source text.
+///
+/// `source_sha256` is how re-import spots an unchanged file.
 pub fn latest_version(
     conn: &Connection,
     project_id: i64,

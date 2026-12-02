@@ -1,0 +1,25 @@
+---
+source: tests/reimport.rs
+expression: show
+---
+PLAN-1  Demo
+Progress: active (0 of 7 items accepted, 0 cancelled)
+Version: v2, imported just now
+Plan checks: none
+Item checks: none
+Merge target: main
+
+Goal:
+  Ship it.
+
+Items (7) in 3 waves
+  Wave 0
+    T-1   In progress  First
+    T-4   Blocked      Fourth  (orphaned in v2)
+    T-5   Ready        Added one
+  Wave 1
+    T-2   Upcoming     Second
+    T-6   Upcoming     Added two
+  Wave 2
+    T-3   Upcoming     Third
+    OP-1  Upcoming     Sign off

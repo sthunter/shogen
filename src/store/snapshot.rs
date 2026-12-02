@@ -16,7 +16,7 @@ use crate::store::items;
 /// and ages), but with an empty payload, so heavy payloads such as claim
 /// slices (T-7) never get read. A package whose check needs a payload adds
 /// its kind here, and keeps large text (such as verify output, T-25) out of it.
-pub const PAYLOAD_KINDS: &[&str] = &["check_waived", "approved", "verified"];
+pub const PAYLOAD_KINDS: &[&str] = &["check_waived", "approved", "verified", "revision_pending"];
 
 fn corrupt(e: Error) -> Error {
     Error::StoreCorrupt {
@@ -54,7 +54,8 @@ fn load(conn: &Connection, project: &Project) -> Result<Snapshot, Error> {
     let mut depends = Vec::new();
     let mut plan_of = BTreeMap::new();
     let mut stmt = conn.prepare(
-        "SELECT from_id, to_id, type, json_extract(attrs, '$.ord') FROM edges
+        "SELECT from_id, to_id, type, json_extract(attrs, '$.ord'),
+                json_extract(attrs, '$.orphaned') FROM edges
          WHERE project_id = ?1 ORDER BY from_id, to_id",
     )?;
     let rows = stmt.query_map([project.id], |r| {
@@ -63,10 +64,11 @@ fn load(conn: &Connection, project: &Project) -> Result<Snapshot, Error> {
             r.get::<_, String>(1)?,
             r.get::<_, String>(2)?,
             r.get::<_, Option<i64>>(3)?,
+            r.get::<_, Option<u32>>(4)?,
         ))
     })?;
     for row in rows {
-        let (from, to, ty, ord) = row?;
+        let (from, to, ty, ord, orphaned) = row?;
         let (from, to) = (parse_id(&from)?, parse_id(&to)?);
         match ty.as_str() {
             "depends" => depends.push((from, to)),
@@ -76,6 +78,7 @@ fn load(conn: &Connection, project: &Project) -> Result<Snapshot, Error> {
                     PlanSlot {
                         plan: to,
                         ord: ord.unwrap_or(0),
+                        orphaned,
                     },
                 );
             }
@@ -227,7 +230,8 @@ mod tests {
             snap.plan_of.get(&id("T-2")),
             Some(&PlanSlot {
                 plan: id("PLAN-2"),
-                ord: 4
+                ord: 4,
+                orphaned: None,
             })
         );
         let plan = snap.plans.get(&id("PLAN-2")).unwrap();
