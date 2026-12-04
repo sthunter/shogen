@@ -572,12 +572,24 @@ fn status_flags_a_cancelled_upstream_until_it_is_waived() {
         v["needs_you"]["upstream_flags"],
         json!([{
             "id": "T-2",
-            "kind": "dependency_cancelled",
+            "kind": "task",
             "summary": null,
-            "text": "dependency T-1 cancelled: waive, cancel or replan",
             "title": "Second",
-            "upstream": "T-1",
+            "flag": {
+                "kind": "dependency_cancelled",
+                "text": "dependency T-1 cancelled: waive, cancel or replan",
+                "upstream": "T-1",
+            },
         }])
+    );
+    // Parsing into a `Value` would hide a repeated key, so check the raw
+    // text: each flag line has exactly the item's and the flag's `kind`.
+    let (_, raw) = run(&w, None, &["--json", "status"]);
+    assert_eq!(raw.matches("\"kind\": \"task\"").count(), 1, "{raw}");
+    assert_eq!(
+        raw.matches("\"kind\": \"dependency_cancelled\"").count(),
+        1,
+        "{raw}"
     );
 
     ok(
@@ -610,7 +622,8 @@ fn status_flags_an_in_progress_dependent_when_its_upstream_is_reopened() {
     let (_, v) = json_run(&w, None, &["status"]);
     let flags = &v["needs_you"]["upstream_flags"];
     assert_eq!(flags.as_array().unwrap().len(), 1, "{flags}");
-    assert_eq!(flags[0]["kind"], "upstream_reopened");
+    assert_eq!(flags[0]["kind"], "task");
+    assert_eq!(flags[0]["flag"]["kind"], "upstream_reopened");
 
     // Once T-1 is accepted again, the flag clears by itself.
     finish(&w, "T-1");

@@ -11,7 +11,7 @@
 //!
 //! Every waiver that lets the item go ahead gets its own `ok` line with its
 //! reason: a dependency waiver replaces the upstream's line, and each waived
-//! check on an accepted upstream follows that upstream's `accepted` line.
+//! check on an upstream follows that upstream's line, accepted or not.
 
 use std::collections::BTreeMap;
 
@@ -151,15 +151,18 @@ fn upstream(
         )];
     };
     let outcomes = checks.get(up).map(Vec::as_slice).unwrap_or_default();
+    // Each waived check follows the upstream's own line, whether or not the
+    // upstream is accepted yet: a waiver is shown as soon as it is made.
+    let waived = outcomes
+        .iter()
+        .filter(|c| c.outcome == Outcome::Waived)
+        .map(|c| {
+            let reason = c.reason.as_deref().unwrap_or("");
+            Precondition::ok(format!("{up} check {} waived: {reason}", c.name))
+        });
     if is_accepted(item, outcomes) {
         let mut lines = vec![Precondition::ok(format!("{up} accepted"))];
-        for c in outcomes.iter().filter(|c| c.outcome == Outcome::Waived) {
-            let reason = c.reason.as_deref().unwrap_or("");
-            lines.push(Precondition::ok(format!(
-                "{up} check {} waived: {reason}",
-                c.name
-            )));
-        }
+        lines.extend(waived);
         return lines;
     }
     let line = match item.state {
@@ -188,7 +191,9 @@ fn upstream(
             format!("{up} not done ({})", item.state.as_str()),
         ),
     };
-    vec![line]
+    let mut lines = vec![line];
+    lines.extend(waived);
+    lines
 }
 
 #[cfg(test)]
@@ -310,8 +315,8 @@ mod tests {
     }
 
     /// Each waiver gets its own `ok` line with its reason (T-10): a
-    /// dependency waiver replaces the upstream's line, and a waived check on
-    /// an accepted upstream follows its `accepted` line.
+    /// dependency waiver replaces the upstream's line, and a waived check
+    /// follows its upstream's line, accepted or not.
     #[test]
     fn every_waiver_gets_a_readiness_line() {
         let snap = Fx::new()
@@ -357,6 +362,45 @@ mod tests {
         assert!(view.readiness.ready);
         assert_eq!(view.placement, READY);
         assert!(view.flags.is_empty());
+    }
+
+    /// A check waiver shows before the upstream is accepted: `lint` waived
+    /// while `tests` is still pending.
+    #[test]
+    fn a_waived_check_shows_while_its_upstream_still_waits() {
+        let snap = Fx::new()
+            .item("T-1", |i| {
+                i.state = State::Done;
+                i.checks = vec!["tests".into(), "lint".into()];
+            })
+            .item("T-2", |_| {})
+            .dep("T-2", "T-1")
+            .event(
+                "T-1",
+                "check_waived",
+                json!({"check": "lint", "reason": "lint is broken upstream"}),
+            )
+            .build();
+        let eval = evaluate(&snap, &test_registry(), now());
+        let lines: Vec<(bool, String)> = eval
+            .item(&id("T-2"))
+            .unwrap()
+            .readiness
+            .preconditions
+            .iter()
+            .skip(3)
+            .map(|p| (p.ok, p.text.clone()))
+            .collect();
+        assert_eq!(
+            lines,
+            [
+                (false, "T-1 done, awaiting check: tests".to_string()),
+                (
+                    true,
+                    "T-1 check lint waived: lint is broken upstream".to_string()
+                ),
+            ]
+        );
     }
 
     #[test]

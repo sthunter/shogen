@@ -122,7 +122,7 @@ impl NeedsYou {
 pub struct FlaggedItem {
     #[serde(flatten)]
     pub item: Line,
-    #[serde(flatten)]
+    /// Nested, not flattened: the flag's `kind` would clash with the item's.
     pub flag: UpstreamFlag,
 }
 

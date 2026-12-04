@@ -45,12 +45,15 @@ expression: value
     ],
     "upstream_flags": [
       {
+        "flag": {
+          "kind": "dependency_cancelled",
+          "text": "dependency T-8 cancelled: waive, cancel or replan",
+          "upstream": "T-8"
+        },
         "id": "T-9",
-        "kind": "dependency_cancelled",
+        "kind": "task",
         "summary": null,
-        "text": "dependency T-8 cancelled: waive, cancel or replan",
-        "title": "Needs dropped",
-        "upstream": "T-8"
+        "title": "Needs dropped"
       }
     ]
   },
