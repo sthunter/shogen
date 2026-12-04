@@ -235,6 +235,12 @@ impl Render for Status {
                         .iter()
                         .map(|r| r.item.id.to_string().len()),
                 )
+                .chain(
+                    needs
+                        .upstream_flags
+                        .iter()
+                        .map(|f| f.item.id.to_string().len()),
+                )
                 .max()
                 .unwrap_or(0);
             for line in &needs.operator_items {
@@ -265,6 +271,13 @@ impl Render for Status {
                     rev.plan,
                     rev.version,
                     rev.fields.join(", ")
+                ));
+            }
+            for flagged in &needs.upstream_flags {
+                out.push(format!(
+                    "  {}  ({})",
+                    title_line(&flagged.item, width, ""),
+                    flagged.flag.text
                 ));
             }
         }

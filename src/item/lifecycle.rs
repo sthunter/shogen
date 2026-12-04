@@ -1,4 +1,5 @@
-//! Lifecycle verbs: claim, release, done, note, triage, cancel, reopen and close.
+//! Lifecycle verbs: claim, release, done, note, triage, cancel, reopen, close
+//! and waive.
 //!
 //! Every verb runs its checks, updates and event writes inside one
 //! `BEGIN IMMEDIATE` transaction (`Store::write`), and takes an explicit
@@ -11,7 +12,7 @@ use rusqlite::Connection;
 use serde::Serialize;
 use serde_json::json;
 
-use crate::derive::checks::{REOPENED_EVENT, Registry, WAIVED_EVENT};
+use crate::derive::checks::{DEP_WAIVED_EVENT, REOPENED_EVENT, Registry, WAIVED_EVENT};
 use crate::derive::evaluate;
 use crate::error::Error;
 use crate::model::transitions::{self, Requirement, TransitionCtx, Verb};
@@ -668,6 +669,128 @@ pub fn close(
             state: next_state,
             reason,
             waived,
+            note_id: note.id,
+        })
+    })
+}
+
+// --------------------------------------------------------------------- waive
+
+/// What `waive` lets go: one check on the item, or one of its upstreams.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Waiver {
+    Check(String),
+    Dep(ItemId),
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Waived {
+    pub id: ItemId,
+    pub state: State,
+    /// The waived check, for `waive --check`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub check: Option<String>,
+    /// The waived upstream, for `waive --dep`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dep: Option<ItemId>,
+    pub reason: String,
+    /// The `override` note, shown in the slice of the item and of its dependents.
+    pub note_id: i64,
+}
+
+/// Waive a check on `id` (`check_waived`) or let `id` go ahead without one
+/// of its upstreams (`dep_waived`): an operator override that counts as a
+/// pass and keeps its reason. The item's state is unchanged. A reopen of the
+/// item voids its earlier waivers (`derive::checks`).
+///
+/// The check must be one the item lists, and the upstream one it depends
+/// on; anything else is `invalid_value`, so a typo never records a waiver
+/// that does nothing.
+pub fn waive(
+    store: &mut Store,
+    project: &Project,
+    id: &ItemId,
+    waiver: &Waiver,
+    reason: &str,
+    actor: &str,
+    now: Timestamp,
+) -> Result<Waived, Error> {
+    let now_str = time::format(now);
+    store.write(|tx| {
+        let item = find_item_or_err(tx, project.id, id)?;
+        let validated = transitions::validate(
+            Verb::Waive,
+            &TransitionCtx {
+                item: &item,
+                actor,
+                active_plan: None,
+                handoff: None,
+                reason: Some(reason),
+            },
+        )?;
+        let reason = validated.reason.unwrap_or_default();
+
+        let (kind, key, value, what) = match waiver {
+            Waiver::Check(name) => {
+                if !item.checks.contains(name) {
+                    let listed = if item.checks.is_empty() {
+                        "none".to_string()
+                    } else {
+                        item.checks.join(", ")
+                    };
+                    return Err(Error::InvalidValue {
+                        field: "check".to_string(),
+                        message: format!("{id} has no check {name} (its checks: {listed})"),
+                    });
+                }
+                (WAIVED_EVENT, "check", name.clone(), format!("check {name}"))
+            }
+            Waiver::Dep(up) => {
+                let snap = snapshot::load_snapshot_in_tx(tx, project)?;
+                if !snap.upstreams(id).contains(&up) {
+                    return Err(Error::InvalidValue {
+                        field: "dep".to_string(),
+                        message: format!("{id} does not depend on {up}"),
+                    });
+                }
+                (
+                    DEP_WAIVED_EVENT,
+                    "dep",
+                    up.to_string(),
+                    format!("dependency {up}"),
+                )
+            }
+        };
+
+        let note = notes::insert_note(
+            tx,
+            project.id,
+            id,
+            NoteKind::Override,
+            None,
+            &format!("Waived {what}: {reason}"),
+            actor,
+            &now_str,
+        )?;
+        events::insert(
+            tx,
+            project.id,
+            Some(&id.to_string()),
+            kind,
+            actor,
+            &json!({ key: value, "reason": reason, "note_id": note.id }),
+            &now_str,
+        )?;
+        let (check, dep) = match waiver {
+            Waiver::Check(name) => (Some(name.clone()), None),
+            Waiver::Dep(up) => (None, Some(up.clone())),
+        };
+        Ok(Waived {
+            id: id.clone(),
+            state: item.state,
+            check,
+            dep,
+            reason,
             note_id: note.id,
         })
     })

@@ -150,6 +150,10 @@ pub struct CheckOutcome {
 /// The event that waives a check: payload `{"check": <name>, "reason": <text>}`.
 /// Written by `waive` (T-10).
 pub const WAIVED_EVENT: &str = "check_waived";
+/// The event that lets a dependent go ahead without one upstream, written on
+/// the dependent by `waive --dep` (T-10): payload
+/// `{"dep": <upstream id>, "reason": <text>, "note_id": <n>}`.
+pub const DEP_WAIVED_EVENT: &str = "dep_waived";
 /// The event `reopen` writes (T-9). Waivers before it no longer count.
 pub const REOPENED_EVENT: &str = "reopened";
 
@@ -208,6 +212,31 @@ fn evaluate_one(ctx: &CheckCtx<'_>, target: Target<'_>, name: &str) -> CheckOutc
 /// event, so an old waiver never passes a check again after a reopen. It may
 /// come before or after `done`.
 fn waiver(snapshot: &Snapshot, subject: &ItemId, check: &str) -> Option<String> {
+    latest_waiver(snapshot, subject, WAIVED_EVENT, "check", check)
+}
+
+/// The reason `dependent` may go ahead without `upstream` (`waive --dep`),
+/// if a waiver counts. Like a check waiver, a reopen of the dependent voids
+/// it: the reopened work is judged afresh.
+pub fn dep_waiver(snapshot: &Snapshot, dependent: &ItemId, upstream: &ItemId) -> Option<String> {
+    latest_waiver(
+        snapshot,
+        dependent,
+        DEP_WAIVED_EVENT,
+        "dep",
+        &upstream.to_string(),
+    )
+}
+
+/// The reason of the latest `kind` event on `subject` whose payload `key`
+/// equals `value`, among those after the subject's latest `reopened` event.
+fn latest_waiver(
+    snapshot: &Snapshot,
+    subject: &ItemId,
+    kind: &str,
+    key: &str,
+    value: &str,
+) -> Option<String> {
     let reopened = snapshot
         .events_for(subject)
         .filter(|e| e.kind == REOPENED_EVENT)
@@ -216,8 +245,8 @@ fn waiver(snapshot: &Snapshot, subject: &ItemId, check: &str) -> Option<String> 
         .unwrap_or(0);
     snapshot
         .events_for(subject)
-        .filter(|e| e.kind == WAIVED_EVENT && e.id > reopened)
-        .filter(|e| e.payload.get("check").and_then(|c| c.as_str()) == Some(check))
+        .filter(|e| e.kind == kind && e.id > reopened)
+        .filter(|e| e.payload.get(key).and_then(|c| c.as_str()) == Some(value))
         .last()
         .map(|e| {
             e.payload

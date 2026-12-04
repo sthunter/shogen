@@ -26,6 +26,7 @@ pub enum Verb {
     Cancel,
     Reopen,
     Close,
+    Waive,
 }
 
 impl Named for Verb {
@@ -38,6 +39,7 @@ impl Named for Verb {
         ("cancel", Verb::Cancel),
         ("reopen", Verb::Reopen),
         ("close", Verb::Close),
+        ("waive", Verb::Waive),
     ];
 }
 
@@ -143,6 +145,17 @@ pub const TRANSITIONS: &[Transition] = &[
         verb: Verb::Close,
         from: &[State::Open, State::InProgress],
         to: Some(State::Done),
+        requires: Requirement::Reason,
+        role: Role::Operator,
+        enforce_role: true,
+    },
+    // `waive --check` and `waive --dep` (T-10): a waiver counts as a pass
+    // and keeps its reason. It leaves `state` alone; a cancelled item has
+    // nothing left to waive.
+    Transition {
+        verb: Verb::Waive,
+        from: &[State::Open, State::InProgress, State::Done],
+        to: None,
         requires: Requirement::Reason,
         role: Role::Operator,
         enforce_role: true,
@@ -449,12 +462,12 @@ mod tests {
             (
                 State::Open,
                 &[Verb::Release, Verb::Done, Verb::Reopen],
-                &["claim", "triage", "cancel", "close"],
+                &["claim", "triage", "cancel", "close", "waive"],
             ),
             (
                 State::InProgress,
                 &[Verb::Triage, Verb::Reopen],
-                &["release", "done", "cancel", "close"],
+                &["release", "done", "cancel", "close", "waive"],
             ),
             (
                 State::Done,
@@ -465,7 +478,7 @@ mod tests {
                     Verb::Triage,
                     Verb::Close,
                 ],
-                &["cancel", "reopen"],
+                &["cancel", "reopen", "waive"],
             ),
             (
                 State::Cancelled,
@@ -477,6 +490,7 @@ mod tests {
                     Verb::Cancel,
                     Verb::Reopen,
                     Verb::Close,
+                    Verb::Waive,
                 ],
                 &[],
             ),
@@ -600,6 +614,37 @@ mod tests {
         c.reason = Some("x");
         assert_eq!(
             validate(Verb::Close, &c).unwrap_err().code(),
+            "invalid_transition"
+        );
+    }
+
+    #[test]
+    fn waive_is_an_operator_override_that_leaves_state_alone() {
+        let cancelled = sample_item("T-1", ItemKind::Task, State::Cancelled);
+        for state in [State::Open, State::InProgress, State::Done] {
+            let item = sample_item("T-1", ItemKind::Task, state);
+            let mut c = ctx(&item, "agent-1");
+            c.reason = Some("why");
+            assert_eq!(
+                validate(Verb::Waive, &c).unwrap_err().code(),
+                "operator_only"
+            );
+            assert_eq!(
+                validate(Verb::Waive, &ctx(&item, OPERATOR))
+                    .unwrap_err()
+                    .code(),
+                "reason_required"
+            );
+            let mut c = ctx(&item, OPERATOR);
+            c.reason = Some(" check is flaky ");
+            let ok = validate(Verb::Waive, &c).unwrap();
+            assert_eq!(ok.transition.to, None);
+            assert_eq!(ok.reason.as_deref(), Some("check is flaky"));
+        }
+        let mut c = ctx(&cancelled, OPERATOR);
+        c.reason = Some("x");
+        assert_eq!(
+            validate(Verb::Waive, &c).unwrap_err().code(),
             "invalid_transition"
         );
     }

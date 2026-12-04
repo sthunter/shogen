@@ -5,6 +5,7 @@ use jiff::Timestamp;
 use serde::Serialize;
 
 use super::columns::{Column, Placement};
+use super::flags::UpstreamFlag;
 use super::order::{ready_items, ready_tasks};
 use super::plans::PlanProgress;
 use super::revisions::{PendingRevision, pending_revision};
@@ -102,6 +103,9 @@ pub struct NeedsYou {
     pub check_failed: Vec<FailedItem>,
     /// Started items a re-import couldn't update, by ID.
     pub pending_revisions: Vec<RevisionLine>,
+    /// Items whose upstream was cancelled or reopened (T-10), one line per
+    /// flag, by item ID then upstream.
+    pub upstream_flags: Vec<FlaggedItem>,
 }
 
 impl NeedsYou {
@@ -110,7 +114,16 @@ impl NeedsYou {
             && self.plans_awaiting_approval.is_empty()
             && self.check_failed.is_empty()
             && self.pending_revisions.is_empty()
+            && self.upstream_flags.is_empty()
     }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct FlaggedItem {
+    #[serde(flatten)]
+    pub item: Line,
+    #[serde(flatten)]
+    pub flag: UpstreamFlag,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -206,6 +219,18 @@ pub fn status(eval: &Evaluation, snapshot: &Snapshot) -> StatusReport {
         })
         .collect();
 
+    let upstream_flags = eval
+        .items
+        .iter()
+        .filter_map(|(id, v)| Some((snapshot.item(id)?, v)))
+        .flat_map(|(item, v)| {
+            v.flags.iter().map(move |flag| FlaggedItem {
+                item: Line::of(item),
+                flag: flag.clone(),
+            })
+        })
+        .collect();
+
     let in_progress = eval
         .items
         .iter()
@@ -238,6 +263,7 @@ pub fn status(eval: &Evaluation, snapshot: &Snapshot) -> StatusReport {
             plans_awaiting_approval,
             check_failed,
             pending_revisions,
+            upstream_flags,
         },
         in_progress,
         next,

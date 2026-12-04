@@ -9,6 +9,7 @@
 
 pub mod checks;
 pub mod columns;
+pub mod flags;
 pub mod graph;
 pub mod order;
 pub mod plans;
@@ -28,6 +29,7 @@ use crate::model::{Item, ItemId, Plan, Project};
 
 use checks::{CheckCtx, CheckOutcome, Registry};
 use columns::Placement;
+use flags::UpstreamFlag;
 use plans::PlanView;
 use readiness::Readiness;
 
@@ -114,6 +116,8 @@ pub struct ItemView {
     pub accepted: bool,
     pub readiness: Readiness,
     pub placement: Placement,
+    /// Upstream changes the operator has to act on (T-10).
+    pub flags: Vec<UpstreamFlag>,
 }
 
 /// Derived state for a whole snapshot, computed once per command.
@@ -150,6 +154,7 @@ pub fn evaluate(snapshot: &Snapshot, registry: &Registry, now: Timestamp) -> Eva
         let readiness = readiness::readiness(snapshot, item, &outcomes);
         let placement = columns::placement(item, &readiness, &item_checks);
         let accepted = checks::is_accepted(item, &item_checks);
+        let flags = flags::upstream_flags(snapshot, item, &outcomes);
         items.insert(
             item.id.clone(),
             ItemView {
@@ -157,6 +162,7 @@ pub fn evaluate(snapshot: &Snapshot, registry: &Registry, now: Timestamp) -> Eva
                 accepted,
                 readiness,
                 placement,
+                flags,
             },
         );
     }

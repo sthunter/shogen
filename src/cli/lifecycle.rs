@@ -1,5 +1,5 @@
 //! `claim`, `release`, `done`, `note`, `triage`, `cancel` and the operator
-//! overrides `approve`, `reopen` and `close`: clap
+//! overrides `approve`, `reopen`, `close` and `waive`: clap
 //! definitions, stdin/file input reading, result types and text rendering.
 
 use std::io::Read;
@@ -11,7 +11,7 @@ use serde::Serialize;
 use shogen::Error;
 use shogen::derive::checks::Registry;
 use shogen::item::lifecycle::{
-    self, Cancelled, Claimed, Closed, Completed, Released, Reopened, Triaged,
+    self, Cancelled, Claimed, Closed, Completed, Released, Reopened, Triaged, Waived, Waiver,
 };
 use shogen::model::{ItemId, Named, Note, NoteKind, Triage};
 use shogen::output::Render;
@@ -129,6 +129,25 @@ pub struct CloseArgs {
     /// Open or in-progress item whose work happened elsewhere.
     pub id: String,
     /// Why it counts as done; remaining checks are waived with it.
+    #[arg(long, value_name = "TEXT|-", allow_hyphen_values = true)]
+    pub reason: String,
+    #[command(flatten)]
+    pub actor: ActorArg,
+}
+
+#[derive(Debug, Args)]
+#[command(group(clap::ArgGroup::new("what").required(true).args(["check", "dep"])))]
+pub struct WaiveArgs {
+    /// Item the waiver is for.
+    pub id: String,
+    /// A check on the item that counts as passed: the work is right, but the
+    /// check is wrong or not worth waiting for.
+    #[arg(long, value_name = "NAME")]
+    pub check: Option<String>,
+    /// An upstream the item may go ahead without.
+    #[arg(long, value_name = "ID")]
+    pub dep: Option<String>,
+    /// Why; kept with the waiver and shown to the item's sessions.
     #[arg(long, value_name = "TEXT|-", allow_hyphen_values = true)]
     pub reason: String,
     #[command(flatten)]
@@ -261,6 +280,26 @@ pub fn close(store: &mut Store, ctx: &Ctx<'_>, args: &CloseArgs) -> Result<Strin
         now,
     )?;
     emit(&CloseResult(closed), ctx.json)
+}
+
+pub fn waive(store: &mut Store, ctx: &Ctx<'_>, args: &WaiveArgs) -> Result<String, Error> {
+    let id = ItemId::parse_item(&args.id)?;
+    let waiver = match (&args.check, &args.dep) {
+        (Some(check), _) => Waiver::Check(check.clone()),
+        (None, Some(dep)) => Waiver::Dep(ItemId::parse_item(dep)?),
+        // clap's required `what` group means one of the two is always set.
+        (None, None) => {
+            return Err(Error::Usage {
+                message: "waive needs --check or --dep".to_string(),
+            });
+        }
+    };
+    let project = ctx.resolve(store)?.project;
+    let now = ctx.now()?;
+    let actor = ctx.actor(args.actor.actor.as_deref());
+    let reason = reason_text(&args.reason)?;
+    let waived = lifecycle::waive(store, &project, &id, &waiver, &reason, &actor, now)?;
+    emit(&WaiveResult(waived), ctx.json)
 }
 
 /// `--reason -` reads the text from stdin, like `--handoff -`.
@@ -431,6 +470,27 @@ impl Render for CloseResult {
             format!("; waived: {}", self.0.waived.join(", "))
         };
         format!("closed {} ({}{waived})", self.0.id, self.0.state.as_str())
+    }
+}
+
+#[derive(Debug, Serialize)]
+#[serde(transparent)]
+pub struct WaiveResult(pub Waived);
+
+impl Render for WaiveResult {
+    fn render_text(&self) -> String {
+        let w = &self.0;
+        let what = match (&w.check, &w.dep) {
+            (Some(check), _) => format!("check {check}"),
+            (None, Some(dep)) => format!("dependency {dep}"),
+            (None, None) => "nothing".to_string(),
+        };
+        format!(
+            "waived {what} for {} ({}; override note #{})",
+            w.id,
+            w.state.as_str(),
+            w.note_id
+        )
     }
 }
 
