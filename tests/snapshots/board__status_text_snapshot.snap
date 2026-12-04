@@ -7,6 +7,7 @@ Upcoming 1 · Ready 4 · In progress 1 · Blocked 1 · Checking 1 · Check faile
 Needs you:
   OP-1    Cutover — import the plan  (operator item ready)
   PLAN-1  Groundwork  (awaiting approval)
+  T-9     Needs dropped  (dependency T-8 cancelled: waive, cancel or replan)
 In progress:
   T-3  Derived state — readiness and columns  (agent-7, claimed 3h ago, last event 5m ago)
 Next:

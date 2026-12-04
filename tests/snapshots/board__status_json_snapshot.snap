@@ -42,6 +42,19 @@ expression: value
         "id": "PLAN-1",
         "title": "Groundwork"
       }
+    ],
+    "upstream_flags": [
+      {
+        "flag": {
+          "kind": "dependency_cancelled",
+          "text": "dependency T-8 cancelled: waive, cancel or replan",
+          "upstream": "T-8"
+        },
+        "id": "T-9",
+        "kind": "task",
+        "summary": null,
+        "title": "Needs dropped"
+      }
     ]
   },
   "next": [

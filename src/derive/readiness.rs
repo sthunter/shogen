@@ -6,14 +6,19 @@
 //! - triage is `ready`;
 //! - the item has no plan, or its plan is `active`;
 //! - the item is still in its plan's latest version (not orphaned);
-//! - each upstream in `depends` is accepted.
+//! - each upstream in `depends` is accepted, or waived for this item
+//!   (`waive --dep`, T-10).
+//!
+//! Every waiver that lets the item go ahead gets its own `ok` line with its
+//! reason: a dependency waiver replaces the upstream's line, and each waived
+//! check on an upstream follows that upstream's line, accepted or not.
 
 use std::collections::BTreeMap;
 
 use serde::Serialize;
 
 use super::Snapshot;
-use super::checks::{CheckOutcome, Outcome, is_accepted};
+use super::checks::{CheckOutcome, Outcome, dep_waiver, is_accepted};
 use crate::model::{Item, ItemId, Named, PlanStatus, State, Triage};
 
 /// Why a failing precondition fails, which decides the item's column.
@@ -115,7 +120,7 @@ pub fn readiness(
     }
 
     for up in snapshot.upstreams(&item.id) {
-        pre.push(upstream(snapshot, up, checks));
+        pre.extend(upstream(snapshot, &item.id, up, checks));
     }
 
     Readiness {
@@ -124,21 +129,43 @@ pub fn readiness(
     }
 }
 
+/// The lines for one upstream of `dependent`: usually one, plus one per
+/// waived check when the upstream is accepted.
 fn upstream(
     snapshot: &Snapshot,
+    dependent: &ItemId,
     up: &ItemId,
     checks: &BTreeMap<ItemId, Vec<CheckOutcome>>,
-) -> Precondition {
+) -> Vec<Precondition> {
+    // A dependency waiver wins over whatever the upstream's state is: the
+    // operator said this item goes ahead without it.
+    if let Some(reason) = dep_waiver(snapshot, dependent, up) {
+        return vec![Precondition::ok(format!("{up} waived: {reason}"))];
+    }
     let Some(item) = snapshot.item(up) else {
         // The edge validator never lets this in, so a damaged store is the
         // only cause: something is wrong, so the dependent shows as Blocked.
-        return Precondition::fails(Problem::Wrong, format!("{up} upstream not found"));
+        return vec![Precondition::fails(
+            Problem::Wrong,
+            format!("{up} upstream not found"),
+        )];
     };
     let outcomes = checks.get(up).map(Vec::as_slice).unwrap_or_default();
+    // Each waived check follows the upstream's own line, whether or not the
+    // upstream is accepted yet: a waiver is shown as soon as it is made.
+    let waived = outcomes
+        .iter()
+        .filter(|c| c.outcome == Outcome::Waived)
+        .map(|c| {
+            let reason = c.reason.as_deref().unwrap_or("");
+            Precondition::ok(format!("{up} check {} waived: {reason}", c.name))
+        });
     if is_accepted(item, outcomes) {
-        return Precondition::ok(format!("{up} accepted"));
+        let mut lines = vec![Precondition::ok(format!("{up} accepted"))];
+        lines.extend(waived);
+        return lines;
     }
-    match item.state {
+    let line = match item.state {
         State::Cancelled => Precondition::fails(Problem::Wrong, format!("{up} upstream cancelled")),
         State::Done => {
             let named = |want: Outcome| -> Vec<&str> {
@@ -163,7 +190,10 @@ fn upstream(
             Problem::Waiting,
             format!("{up} not done ({})", item.state.as_str()),
         ),
-    }
+    };
+    let mut lines = vec![line];
+    lines.extend(waived);
+    lines
 }
 
 #[cfg(test)]
@@ -236,6 +266,13 @@ mod tests {
             ("in progress is not ready", Fx::new().state("T-1", InProgress), "T-1", false, &["state is in_progress, not open"], Placement::Column(Column::InProgress)),
             ("done is not ready", Fx::new().state("T-1", Done), "T-1", false, &["state is done, not open"], Placement::Column(Column::Accepted)),
             ("cancelled is hidden", Fx::new().state("T-1", Cancelled), "T-1", false, &["state is cancelled, not open"], Placement::Hidden),
+            // T-10: waivers and upstream changes.
+            ("dependency waiver releases a waiting item", chain().item("T-1", |_| {}).item("T-2", |_| {}).event("T-2", "dep_waived", json!({"dep": "T-1", "reason": "r"})), "T-2", true, &[], READY),
+            ("dependency waiver answers a cancelled upstream", chain().state("T-1", Cancelled).item("T-2", |_| {}).event("T-2", "dep_waived", json!({"dep": "T-1", "reason": "r"})), "T-2", true, &[], READY),
+            ("a waiver for another upstream does not count", chain().state("T-1", Cancelled).item("T-2", |_| {}).event("T-2", "dep_waived", json!({"dep": "T-9", "reason": "r"})), "T-2", false, &["T-1 upstream cancelled"], BLOCKED),
+            ("a reopen of the dependent voids its dependency waiver", chain().item("T-1", |_| {}).item("T-2", |_| {}).event("T-2", "dep_waived", json!({"dep": "T-1", "reason": "r"})).event("T-2", "reopened", json!({})), "T-2", false, &["T-1 not done (open)"], UPCOMING),
+            ("reopened upstream: open again, the dependent waits", chain().item("T-1", |_| {}).item("T-2", |_| {}).event("T-1", "done", json!({})).event("T-1", "reopened", json!({"reason": "r"})), "T-2", false, &["T-1 not done (open)"], UPCOMING),
+            ("reopened upstream with an in-progress dependent", chain().item("T-1", |_| {}).state("T-2", InProgress).event("T-1", "done", json!({})).event("T-2", "claimed", json!({})).event("T-1", "reopened", json!({"reason": "r"})), "T-2", false, &["state is in_progress, not open", "T-1 not done (open)"], Placement::Column(Column::InProgress)),
         ];
         for (name, fx, item, ready, failing, placement) in cases {
             let (got_ready, got_failing, got_placement) = check(fx, item);
@@ -274,6 +311,95 @@ mod tests {
         assert_eq!(
             placements(fx().event("T-1", "tests_passed", json!({}))),
             (Placement::Column(Column::Accepted), READY)
+        );
+    }
+
+    /// Each waiver gets its own `ok` line with its reason (T-10): a
+    /// dependency waiver replaces the upstream's line, and a waived check
+    /// follows its upstream's line, accepted or not.
+    #[test]
+    fn every_waiver_gets_a_readiness_line() {
+        let snap = Fx::new()
+            .item("T-1", |i| {
+                i.state = State::Done;
+                i.checks = vec!["tests".into(), "lint".into()];
+            })
+            .state("T-2", State::Cancelled)
+            .item("T-3", |_| {})
+            .dep("T-3", "T-1")
+            .dep("T-3", "T-2")
+            .event("T-1", "tests_passed", json!({}))
+            .event(
+                "T-1",
+                "check_waived",
+                json!({"check": "lint", "reason": "lint is broken upstream"}),
+            )
+            .event(
+                "T-3",
+                "dep_waived",
+                json!({"dep": "T-2", "reason": "replanned without it"}),
+            )
+            .build();
+        let eval = evaluate(&snap, &test_registry(), now());
+        let view = eval.item(&id("T-3")).unwrap();
+        let lines: Vec<(bool, &str)> = view
+            .readiness
+            .preconditions
+            .iter()
+            .map(|p| (p.ok, p.text.as_str()))
+            .collect();
+        assert_eq!(
+            lines,
+            [
+                (true, "state is open"),
+                (true, "triaged ready"),
+                (true, "no plan"),
+                (true, "T-1 accepted"),
+                (true, "T-1 check lint waived: lint is broken upstream"),
+                (true, "T-2 waived: replanned without it"),
+            ]
+        );
+        assert!(view.readiness.ready);
+        assert_eq!(view.placement, READY);
+        assert!(view.flags.is_empty());
+    }
+
+    /// A check waiver shows before the upstream is accepted: `lint` waived
+    /// while `tests` is still pending.
+    #[test]
+    fn a_waived_check_shows_while_its_upstream_still_waits() {
+        let snap = Fx::new()
+            .item("T-1", |i| {
+                i.state = State::Done;
+                i.checks = vec!["tests".into(), "lint".into()];
+            })
+            .item("T-2", |_| {})
+            .dep("T-2", "T-1")
+            .event(
+                "T-1",
+                "check_waived",
+                json!({"check": "lint", "reason": "lint is broken upstream"}),
+            )
+            .build();
+        let eval = evaluate(&snap, &test_registry(), now());
+        let lines: Vec<(bool, String)> = eval
+            .item(&id("T-2"))
+            .unwrap()
+            .readiness
+            .preconditions
+            .iter()
+            .skip(3)
+            .map(|p| (p.ok, p.text.clone()))
+            .collect();
+        assert_eq!(
+            lines,
+            [
+                (false, "T-1 done, awaiting check: tests".to_string()),
+                (
+                    true,
+                    "T-1 check lint waived: lint is broken upstream".to_string()
+                ),
+            ]
         );
     }
 

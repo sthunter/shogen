@@ -1,6 +1,7 @@
-//! Integration tests for the operator overrides (T-9): `approve`, `reopen`
-//! and `close`, the plan-level `operator` check, and how overrides show up
-//! in the context slice.
+//! Integration tests for the operator overrides: `approve`, `reopen` and
+//! `close` with the plan-level `operator` check (T-9), `waive` and the
+//! upstream flags in `status` (T-10), and how overrides show up in the
+//! context slice.
 
 mod common;
 
@@ -224,7 +225,7 @@ fn reopen_is_operator_only_and_needs_a_reason() {
     assert_eq!(v["error"]["code"], "invalid_transition");
     assert_eq!(
         v["error"]["details"]["allowed"],
-        json!(["claim", "triage", "cancel", "close"])
+        json!(["claim", "triage", "cancel", "close", "waive"])
     );
 }
 
@@ -421,6 +422,215 @@ fn close_waives_the_checks_that_have_not_passed() {
     assert_eq!(waived[0].payload["check"], "tests");
 }
 
+// -------------------------------------------------------------------- waive
+
+/// Give T-1 a `tests` check. This build registers no item check kinds, so
+/// it stays pending (unknown kind) until it is waived.
+fn add_tests_check(w: &World) {
+    w.sql("UPDATE items SET checks = '[\"tests\"]' WHERE id = 'T-1'");
+}
+
+#[test]
+fn waive_is_operator_only_for_checks_and_deps() {
+    let w = world();
+    add_tests_check(&w);
+    finish(&w, "T-1");
+    for args in [
+        ["waive", "T-1", "--check", "tests", "--reason", "flaky"],
+        ["waive", "T-2", "--dep", "T-1", "--reason", "not needed"],
+    ] {
+        for session in ["agent-1", "claude-code-claude-opus-5-5"] {
+            let (code, v) = json_run(&w, Some(session), &args);
+            assert_eq!(code, 4, "{args:?} as {session}: {v}");
+            assert_eq!(v["error"]["code"], "operator_only");
+            assert_eq!(v["error"]["details"]["actor"], session);
+        }
+    }
+    let kinds = |id| w.event_kinds("alpha", id);
+    assert!(!kinds("T-1").contains(&"check_waived".into()));
+    assert!(!kinds("T-2").contains(&"dep_waived".into()));
+
+    // The operator succeeds.
+    for args in [
+        ["waive", "T-1", "--check", "tests", "--reason", "flaky"],
+        ["waive", "T-2", "--dep", "T-1", "--reason", "not needed"],
+    ] {
+        let (code, v) = json_run(&w, None, &args);
+        assert_eq!(code, 0, "{args:?}: {v}");
+    }
+    assert!(kinds("T-1").contains(&"check_waived".into()));
+    assert!(kinds("T-2").contains(&"dep_waived".into()));
+}
+
+#[test]
+fn waive_check_accepts_the_item_and_releases_its_dependents() {
+    let w = world();
+    add_tests_check(&w);
+    finish(&w, "T-1");
+    // T-1 is done but its check is pending, so T-2 waits.
+    let (code, v) = json_run(&w, None, &["claim", "T-2"]);
+    assert_eq!((code, v["error"]["code"].as_str()), (4, Some("not_ready")));
+
+    let text = ok(
+        &w,
+        &["waive", "T-1", "--check", "tests", "--reason", "ran in CI"],
+    );
+    assert!(
+        text.starts_with("waived check tests for T-1 (done; override note #"),
+        "{text}"
+    );
+    assert!(
+        w.event_kinds("alpha", "T-1")
+            .contains(&"check_waived".into())
+    );
+
+    let (_, show) = json_run(&w, None, &["show", "T-2"]);
+    let readiness = section(&show, "readiness").unwrap();
+    assert_eq!(readiness["ready"], true);
+    let texts: Vec<&str> = readiness["preconditions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["text"].as_str().unwrap())
+        .collect();
+    assert!(texts.contains(&"T-1 accepted"), "{texts:?}");
+    assert!(
+        texts.contains(&"T-1 check tests waived: ran in CI"),
+        "{texts:?}"
+    );
+    ok(&w, &["claim", "T-2"]);
+}
+
+#[test]
+fn waive_dep_lets_a_dependent_go_ahead() {
+    let w = world();
+    let text = ok(
+        &w,
+        &["waive", "T-2", "--dep", "T-1", "--reason", "replanned"],
+    );
+    assert!(
+        text.starts_with("waived dependency T-1 for T-2 (open; override note #"),
+        "{text}"
+    );
+    let (_, show) = json_run(&w, None, &["show", "T-2"]);
+    let readiness = section(&show, "readiness").unwrap();
+    assert_eq!(readiness["ready"], true);
+    assert_eq!(
+        readiness["preconditions"]
+            .as_array()
+            .unwrap()
+            .last()
+            .unwrap()["text"],
+        "T-1 waived: replanned"
+    );
+    ok(&w, &["claim", "T-2"]);
+}
+
+#[test]
+fn waive_refuses_a_check_or_dep_the_item_does_not_have() {
+    let w = world();
+    let (code, v) = json_run(
+        &w,
+        None,
+        &["waive", "T-1", "--check", "tests", "--reason", "x"],
+    );
+    assert_eq!(
+        (code, v["error"]["code"].as_str()),
+        (5, Some("invalid_value"))
+    );
+    assert_eq!(v["error"]["details"]["field"], "check");
+    let (code, v) = json_run(&w, None, &["waive", "T-1", "--dep", "T-2", "--reason", "x"]);
+    assert_eq!(
+        (code, v["error"]["code"].as_str()),
+        (5, Some("invalid_value"))
+    );
+    assert_eq!(v["error"]["details"]["field"], "dep");
+    // A reason is required, and one of --check or --dep.
+    let (code, _) = run(&w, None, &["waive", "T-2", "--dep", "T-1"]);
+    assert_eq!(code, 2);
+    let (code, _) = run(&w, None, &["waive", "T-2", "--reason", "x"]);
+    assert_eq!(code, 2);
+    let (code, v) = json_run(&w, None, &["waive", "T-2", "--dep", "T-1", "--reason", " "]);
+    assert_eq!(
+        (code, v["error"]["code"].as_str()),
+        (5, Some("invalid_value"))
+    );
+    assert!(!w.event_kinds("alpha", "T-2").contains(&"dep_waived".into()));
+}
+
+#[test]
+fn status_flags_a_cancelled_upstream_until_it_is_waived() {
+    let w = world();
+    ok(&w, &["cancel", "T-1", "--reason", "dropped"]);
+    let text = ok(&w, &["status"]);
+    assert!(
+        text.contains("T-2  Second  (dependency T-1 cancelled: waive, cancel or replan)"),
+        "{text}"
+    );
+    let (_, v) = json_run(&w, None, &["status"]);
+    assert_eq!(
+        v["needs_you"]["upstream_flags"],
+        json!([{
+            "id": "T-2",
+            "kind": "task",
+            "summary": null,
+            "title": "Second",
+            "flag": {
+                "kind": "dependency_cancelled",
+                "text": "dependency T-1 cancelled: waive, cancel or replan",
+                "upstream": "T-1",
+            },
+        }])
+    );
+    // Parsing into a `Value` would hide a repeated key, so check the raw
+    // text: each flag line has exactly the item's and the flag's `kind`.
+    let (_, raw) = run(&w, None, &["--json", "status"]);
+    assert_eq!(raw.matches("\"kind\": \"task\"").count(), 1, "{raw}");
+    assert_eq!(
+        raw.matches("\"kind\": \"dependency_cancelled\"").count(),
+        1,
+        "{raw}"
+    );
+
+    ok(
+        &w,
+        &[
+            "waive",
+            "T-2",
+            "--dep",
+            "T-1",
+            "--reason",
+            "not needed after all",
+        ],
+    );
+    let (_, v) = json_run(&w, None, &["status"]);
+    assert_eq!(v["needs_you"]["upstream_flags"], json!([]));
+}
+
+#[test]
+fn status_flags_an_in_progress_dependent_when_its_upstream_is_reopened() {
+    let w = world();
+    finish(&w, "T-1");
+    ok(&w, &["claim", "T-2"]);
+    ok(&w, &["reopen", "T-1", "--reason", "broke the build"]);
+
+    let text = ok(&w, &["status"]);
+    assert!(
+        text.contains("T-2  Second  (upstream T-1 reopened)"),
+        "{text}"
+    );
+    let (_, v) = json_run(&w, None, &["status"]);
+    let flags = &v["needs_you"]["upstream_flags"];
+    assert_eq!(flags.as_array().unwrap().len(), 1, "{flags}");
+    assert_eq!(flags[0]["kind"], "task");
+    assert_eq!(flags[0]["flag"]["kind"], "upstream_reopened");
+
+    // Once T-1 is accepted again, the flag clears by itself.
+    finish(&w, "T-1");
+    let (_, v) = json_run(&w, None, &["status"]);
+    assert_eq!(v["needs_you"]["upstream_flags"], json!([]));
+}
+
 // ------------------------------------------------------------ JSON contract
 
 #[test]
@@ -437,5 +647,31 @@ fn override_json_shapes() {
         "reopen": reopened,
         "approve": approved,
         "approve_by_agent": refused,
+    }));
+}
+
+#[test]
+fn waive_json_shapes() {
+    let w = world();
+    add_tests_check(&w);
+    let (_, check) = json_run(
+        &w,
+        None,
+        &["waive", "T-1", "--check", "tests", "--reason", "flaky"],
+    );
+    let (_, dep) = json_run(
+        &w,
+        None,
+        &["waive", "T-2", "--dep", "T-1", "--reason", "replanned"],
+    );
+    let (_, refused) = json_run(
+        &w,
+        Some("agent-1"),
+        &["waive", "T-2", "--dep", "T-1", "--reason", "x"],
+    );
+    insta::assert_json_snapshot!(json!({
+        "waive_check": check,
+        "waive_dep": dep,
+        "waive_by_agent": refused,
     }));
 }

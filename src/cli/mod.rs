@@ -82,6 +82,8 @@ pub enum Command {
     Reopen(lifecycle::ReopenArgs),
     /// Operator: mark an item done because the work happened elsewhere.
     Close(lifecycle::CloseArgs),
+    /// Operator: waive a check on an item, or let it go ahead without an upstream.
+    Waive(lifecycle::WaiveArgs),
     /// Import, activate, list and show plans.
     #[command(subcommand)]
     Plan(plan::PlanCommand),
@@ -164,6 +166,7 @@ pub fn dispatch(cli: &Cli, command: &Command, home: &Path) -> Result<String, Err
         Command::Approve(args) => lifecycle::approve(&mut store, &ctx, args),
         Command::Reopen(args) => lifecycle::reopen(&mut store, &ctx, args),
         Command::Close(args) => lifecycle::close(&mut store, &ctx, args),
+        Command::Waive(args) => lifecycle::waive(&mut store, &ctx, args),
         Command::Plan(sub) => plan::run(&mut store, &ctx, sub),
     }
 }

@@ -1,0 +1,30 @@
+---
+source: tests/operator.rs
+assertion_line: 659
+expression: "json!({ \"waive_check\": check, \"waive_dep\": dep, \"waive_by_agent\": refused, })"
+---
+{
+  "waive_by_agent": {
+    "error": {
+      "code": "operator_only",
+      "details": {
+        "actor": "agent-1"
+      },
+      "message": "only the operator can waive T-2 (acting as agent-1)"
+    }
+  },
+  "waive_check": {
+    "check": "tests",
+    "id": "T-1",
+    "note_id": 1,
+    "reason": "flaky",
+    "state": "open"
+  },
+  "waive_dep": {
+    "dep": "T-1",
+    "id": "T-2",
+    "note_id": 2,
+    "reason": "replanned",
+    "state": "open"
+  }
+}

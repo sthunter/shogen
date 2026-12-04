@@ -16,7 +16,13 @@ use crate::store::items;
 /// and ages), but with an empty payload, so heavy payloads such as claim
 /// slices (T-7) never get read. A package whose check needs a payload adds
 /// its kind here, and keeps large text (such as verify output, T-25) out of it.
-pub const PAYLOAD_KINDS: &[&str] = &["check_waived", "approved", "verified", "revision_pending"];
+pub const PAYLOAD_KINDS: &[&str] = &[
+    "check_waived",
+    "dep_waived",
+    "approved",
+    "verified",
+    "revision_pending",
+];
 
 fn corrupt(e: Error) -> Error {
     Error::StoreCorrupt {

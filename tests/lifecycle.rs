@@ -225,7 +225,7 @@ fn claim_refuses_not_ready_and_invalid_states() {
     assert_eq!(v["error"]["code"], "invalid_transition");
     assert_eq!(
         v["error"]["details"]["allowed"],
-        json!(["cancel", "reopen"])
+        json!(["cancel", "reopen", "waive"])
     );
 
     // Now T-2 is ready because T-1 is accepted; claim succeeds.
