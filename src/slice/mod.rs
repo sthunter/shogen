@@ -8,8 +8,9 @@
 //!   transaction and write nothing. `claim` calls [`prompt_in_tx`] on its
 //!   open write transaction and stores the result in its `claimed` event.
 //!
-//! Later packages add sections (overrides and findings first, then declared
-//! verification) without reordering these.
+//! Rejection and override notes get their own section above section 1.
+//! Later packages add sections (findings, then declared verification)
+//! without reordering these.
 
 mod load;
 mod render;
@@ -56,6 +57,9 @@ pub struct Slice {
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "key", rename_all = "snake_case")]
 pub enum Section {
+    /// Above the numbered sections: why work came back (`reopen`) or was
+    /// overridden (`close`), so a session reads that first.
+    Overrides { notes: Vec<Note> },
     /// 1: the item itself.
     Item(ItemSection),
     /// 2: the plan the item belongs to.
@@ -119,6 +123,9 @@ pub struct UpstreamEntry {
     pub open_checks: Vec<CheckOutcome>,
     /// Its most recent handoff, done or release.
     pub latest_handoff: Option<Note>,
+    /// Operator overrides on it (`close`), so a dependent sees why it counts as done.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub overrides: Vec<Note>,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -184,7 +191,19 @@ pub fn build(loaded: &Loaded, id: &ItemId) -> Result<Slice, Error> {
             .map_or_else(String::new, |i| i.title.clone()),
     };
 
-    let mut sections = vec![Section::Item(ItemSection {
+    // Above section 1: rejections and overrides on this item, oldest first.
+    let mut sections = Vec::new();
+    let flagged: Vec<Note> = loaded
+        .notes
+        .iter()
+        .filter(|n| &n.item_id == id && is_flag(n))
+        .cloned()
+        .collect();
+    if !flagged.is_empty() {
+        sections.push(Section::Overrides { notes: flagged });
+    }
+
+    sections.push(Section::Item(ItemSection {
         id: item.id.clone(),
         title: item.title.clone(),
         summary: item.summary.clone(),
@@ -197,7 +216,7 @@ pub fn build(loaded: &Loaded, id: &ItemId) -> Result<Slice, Error> {
         model: item.model_class,
         spec: item.spec.clone(),
         criteria: item.criteria.clone(),
-    })];
+    }));
 
     // 2: the plan header.
     if let Some(plan) = &loaded.plan {
@@ -239,6 +258,12 @@ pub fn build(loaded: &Loaded, id: &ItemId) -> Result<Slice, Error> {
                     .filter(|n| &n.item_id == *up && n.kind == NoteKind::Handoff)
                     .max_by_key(|n| n.id)
                     .cloned(),
+                overrides: loaded
+                    .notes
+                    .iter()
+                    .filter(|n| &n.item_id == *up && n.kind == NoteKind::Override)
+                    .cloned()
+                    .collect(),
             })
         })
         .collect();
@@ -250,7 +275,7 @@ pub fn build(loaded: &Loaded, id: &ItemId) -> Result<Slice, Error> {
     let (releases, others): (Vec<Note>, Vec<Note>) = loaded
         .notes
         .iter()
-        .filter(|n| &n.item_id == id)
+        .filter(|n| &n.item_id == id && !is_flag(n))
         .cloned()
         .partition(|n| n.kind == NoteKind::Handoff && n.subkind == Some(HandoffSubkind::Release));
     if !releases.is_empty() {
@@ -303,6 +328,11 @@ pub fn build(loaded: &Loaded, id: &ItemId) -> Result<Slice, Error> {
         risk_reason: item.risk_reason.clone(),
         sections,
     })
+}
+
+/// Rejection and override notes: shown above the numbered sections.
+fn is_flag(note: &Note) -> bool {
+    matches!(note.kind, NoteKind::Rejection | NoteKind::Override)
 }
 
 /// Everything upstream of `id` except its direct upstreams, sorted.

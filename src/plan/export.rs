@@ -83,11 +83,9 @@ pub fn render(
     if let Some(track) = &record.track {
         meta.push(format!("track: {}", quoted(track)));
     }
-    if !record.checks.is_empty() {
-        meta.push(format!("checks: {}", name_list(&record.checks)));
-    }
-    // Always written, so the project's default can't change what re-import
-    // resolves for items without their own checks.
+    // Always written, so a default (`operator`, T-9) can't change what
+    // re-import resolves for the plan or for items without their own checks.
+    meta.push(format!("checks: {}", name_list(&record.checks)));
     meta.push(format!("item_checks: {}", name_list(&record.item_checks)));
     if let Some(target) = &record.merge_target {
         meta.push(format!("merge_target: {}", quoted(target)));

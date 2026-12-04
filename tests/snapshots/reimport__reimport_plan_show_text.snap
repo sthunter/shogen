@@ -1,11 +1,12 @@
 ---
 source: tests/reimport.rs
+assertion_line: 382
 expression: show
 ---
 PLAN-1  Demo
 Progress: active (0 of 7 items accepted, 0 cancelled)
 Version: v2, imported just now
-Plan checks: none
+Plan checks: operator
 Item checks: none
 Merge target: main
 

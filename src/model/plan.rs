@@ -21,10 +21,13 @@ impl Named for PlanStatus {
         &[("draft", PlanStatus::Draft), ("active", PlanStatus::Active)];
 }
 
-/// Stored plan status changes, as data: `(verb, from, to)`. A new plan verb
-/// is a new row here, not an `if` in its handler.
-pub const PLAN_TRANSITIONS: &[(&str, PlanStatus, PlanStatus)] =
-    &[("activate", PlanStatus::Draft, PlanStatus::Active)];
+/// Plan verbs, as data: `(verb, from, to)`. A new plan verb is a new row
+/// here, not an `if` in its handler. `approve` leaves the stored status
+/// alone (`to == from`): approval is an event the `operator` check reads.
+pub const PLAN_TRANSITIONS: &[(&str, PlanStatus, PlanStatus)] = &[
+    ("activate", PlanStatus::Draft, PlanStatus::Active),
+    ("approve", PlanStatus::Active, PlanStatus::Active),
+];
 
 /// The status `verb` moves a plan in `from` to, if the table allows it.
 pub fn plan_transition(verb: &str, from: PlanStatus) -> Option<PlanStatus> {
@@ -105,6 +108,11 @@ mod tests {
         assert_eq!(plan_transition("activate", PlanStatus::Active), None);
         assert_eq!(plan_transition("archive", PlanStatus::Draft), None);
         assert_eq!(plan_verbs_from(PlanStatus::Draft), ["activate"]);
-        assert!(plan_verbs_from(PlanStatus::Active).is_empty());
+        assert_eq!(plan_verbs_from(PlanStatus::Active), ["approve"]);
+        assert_eq!(
+            plan_transition("approve", PlanStatus::Active),
+            Some(PlanStatus::Active)
+        );
+        assert_eq!(plan_transition("approve", PlanStatus::Draft), None);
     }
 }

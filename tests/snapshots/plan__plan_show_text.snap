@@ -1,11 +1,12 @@
 ---
 source: tests/plan.rs
+assertion_line: 483
 expression: show
 ---
 PLAN-2  Gated
 Progress: active (0 of 6 items accepted, 0 cancelled)
 Version: v1, imported just now
-Plan checks: none
+Plan checks: operator
 Item checks: none
 Merge target: main
 

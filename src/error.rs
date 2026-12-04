@@ -175,6 +175,9 @@ pub enum Error {
     #[error("plan not found: {id}")]
     PlanNotFound { id: String },
 
+    #[error("cannot approve {id}: {} item(s) not yet accepted ({})", items.len(), items.join(", "))]
+    PlanNotFinished { id: String, items: Vec<String> },
+
     #[error("the plan has {} validation error(s):\n{}", errors.len(), format_problems(errors))]
     PlanInvalid { errors: Vec<Problem> },
 
@@ -224,6 +227,7 @@ impl Error {
             Error::HandoffRequired { .. } => "handoff_required",
             Error::ReasonRequired { .. } => "reason_required",
             Error::PlanNotFound { .. } => "plan_not_found",
+            Error::PlanNotFinished { .. } => "plan_not_finished",
             Error::PlanInvalid { .. } => "plan_invalid",
             Error::NothingToEdit => "nothing_to_edit",
             Error::StoreCorrupt { .. } => "store_corrupt",
@@ -243,6 +247,7 @@ impl Error {
             | Error::PlanOwned { .. }
             | Error::AlreadyClaimed { .. }
             | Error::InvalidTransition { .. }
+            | Error::PlanNotFinished { .. }
             | Error::NotReady { .. } => ErrorKind::Refused,
             Error::PlanNotFound { .. } => ErrorKind::NotFound,
             Error::PlanInvalid { .. } => ErrorKind::Validation,
@@ -312,6 +317,7 @@ impl Error {
                 allowed,
             } => json!({ "id": id, "verb": verb, "state": state, "allowed": allowed }),
             Error::NotReady { id, reasons } => json!({ "id": id, "reasons": reasons }),
+            Error::PlanNotFinished { id, items } => json!({ "id": id, "items": items }),
             Error::HandoffRequired { id, verb } => json!({ "id": id, "verb": verb }),
             Error::ReasonRequired { id, verb, why } => {
                 json!({ "id": id, "verb": verb, "why": why })
@@ -406,6 +412,10 @@ mod tests {
             Error::EmptyHandoff,
             Error::PlanNotFound {
                 id: "PLAN-9".into(),
+            },
+            Error::PlanNotFinished {
+                id: "PLAN-1".into(),
+                items: vec!["T-2 (open)".into()],
             },
             Error::PlanInvalid {
                 errors: vec![Problem::new(3, "unknown_key", "x")],

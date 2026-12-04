@@ -186,7 +186,8 @@ fn golden_plan_dry_run() {
     assert_eq!(items, golden_ids());
 
     let pre = &report["preflight"];
-    assert_eq!(pre["plan_checks"], json!([]));
+    // The golden file has no `checks:`, so it gets the new default (T-9).
+    assert_eq!(pre["plan_checks"], json!(["operator"]));
     assert_eq!(pre["item_checks"], json!([]));
     assert_eq!(pre["custom_checks"], json!([]));
     assert_eq!(ids(&pre["operator_items"]), ["OP-1", "OP-2", "OP-3"]);

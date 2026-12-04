@@ -1,4 +1,4 @@
-//! Lifecycle verbs: claim, release, done, note, triage and cancel.
+//! Lifecycle verbs: claim, release, done, note, triage, cancel, reopen and close.
 //!
 //! Every verb runs its checks, updates and event writes inside one
 //! `BEGIN IMMEDIATE` transaction (`Store::write`), and takes an explicit
@@ -11,7 +11,7 @@ use rusqlite::Connection;
 use serde::Serialize;
 use serde_json::json;
 
-use crate::derive::checks::Registry;
+use crate::derive::checks::{REOPENED_EVENT, Registry, WAIVED_EVENT};
 use crate::derive::evaluate;
 use crate::error::Error;
 use crate::model::transitions::{self, Requirement, TransitionCtx, Verb};
@@ -494,6 +494,181 @@ pub fn cancel(
         Ok(Cancelled {
             items: results,
             reason: normalized_reason,
+        })
+    })
+}
+
+// -------------------------------------------------------------------- reopen
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Reopened {
+    pub id: ItemId,
+    pub state: State,
+    pub reason: String,
+    /// The `rejection` note, which opens the item's slice.
+    pub note_id: i64,
+}
+
+/// Return a `done` item to `open`: an operator override. The reason is
+/// stored as a `rejection` note, so the next session sees first why the
+/// work came back. Waivers made before this no longer count (`derive::checks`).
+pub fn reopen(
+    store: &mut Store,
+    project: &Project,
+    id: &ItemId,
+    reason: &str,
+    actor: &str,
+    now: Timestamp,
+) -> Result<Reopened, Error> {
+    let now_str = time::format(now);
+    store.write(|tx| {
+        let item = find_item_or_err(tx, project.id, id)?;
+        let validated = transitions::validate(
+            Verb::Reopen,
+            &TransitionCtx {
+                item: &item,
+                actor,
+                active_plan: None,
+                handoff: None,
+                reason: Some(reason),
+            },
+        )?;
+        let next_state = validated.transition.to.unwrap_or(item.state);
+        let reason = validated.reason.unwrap_or_default();
+
+        if !items::reopen_item(tx, project.id, id, &now_str)? {
+            return Err(Error::StoreCorrupt {
+                message: format!("reopen {id} updated no row"),
+            });
+        }
+        let note = notes::insert_note(
+            tx,
+            project.id,
+            id,
+            NoteKind::Rejection,
+            None,
+            &reason,
+            actor,
+            &now_str,
+        )?;
+        events::insert(
+            tx,
+            project.id,
+            Some(&id.to_string()),
+            REOPENED_EVENT,
+            actor,
+            &json!({ "reason": reason, "note_id": note.id }),
+            &now_str,
+        )?;
+        Ok(Reopened {
+            id: id.clone(),
+            state: next_state,
+            reason,
+            note_id: note.id,
+        })
+    })
+}
+
+// --------------------------------------------------------------------- close
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Closed {
+    pub id: ItemId,
+    pub state: State,
+    pub reason: String,
+    /// The checks that hadn't passed, now waived with the same reason.
+    pub waived: Vec<String>,
+    /// The `override` note, shown in the slice of the item and of its dependents.
+    pub note_id: i64,
+}
+
+/// Mark an `open` or `in_progress` item `done` because the work happened
+/// elsewhere: an operator override. Every check that hasn't passed is
+/// waived with the same reason, so the item is accepted at once.
+pub fn close(
+    store: &mut Store,
+    project: &Project,
+    id: &ItemId,
+    reason: &str,
+    actor: &str,
+    registry: &Registry,
+    now: Timestamp,
+) -> Result<Closed, Error> {
+    let now_str = time::format(now);
+    store.write(|tx| {
+        let item = find_item_or_err(tx, project.id, id)?;
+        let validated = transitions::validate(
+            Verb::Close,
+            &TransitionCtx {
+                item: &item,
+                actor,
+                active_plan: None,
+                handoff: None,
+                reason: Some(reason),
+            },
+        )?;
+        let next_state = validated.transition.to.unwrap_or(item.state);
+        let reason = validated.reason.unwrap_or_default();
+
+        let snap = snapshot::load_snapshot_in_tx(tx, project)?;
+        let eval = evaluate(&snap, registry, now);
+        let waived: Vec<String> = eval
+            .item(id)
+            .map(|view| {
+                view.checks
+                    .iter()
+                    .filter(|c| !c.outcome.is_pass())
+                    .map(|c| c.name.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        if !items::close_item(tx, project.id, id, &now_str)? {
+            return Err(Error::StoreCorrupt {
+                message: format!("close {id} updated no row"),
+            });
+        }
+        for check in &waived {
+            events::insert(
+                tx,
+                project.id,
+                Some(&id.to_string()),
+                WAIVED_EVENT,
+                actor,
+                &json!({ "check": check, "reason": reason }),
+                &now_str,
+            )?;
+        }
+        let note = notes::insert_note(
+            tx,
+            project.id,
+            id,
+            NoteKind::Override,
+            None,
+            &reason,
+            actor,
+            &now_str,
+        )?;
+        events::insert(
+            tx,
+            project.id,
+            Some(&id.to_string()),
+            "closed",
+            actor,
+            &json!({
+                "from": item.state.as_str(),
+                "reason": reason,
+                "waived": waived,
+                "note_id": note.id,
+            }),
+            &now_str,
+        )?;
+        Ok(Closed {
+            id: id.clone(),
+            state: next_state,
+            reason,
+            waived,
+            note_id: note.id,
         })
     })
 }

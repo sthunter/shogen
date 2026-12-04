@@ -103,7 +103,7 @@ const fn required(key: &'static str, scope: Scope, description: &'static str) ->
 pub const KEYS: &[KeySpec] = &[
     required("id", Scope::Plan, "The plan's ID, such as PLAN-1"),
     key("track", Scope::Plan, Allowed::Text, KeyDefault::Empty("none"), "A label for grouping the plan in lists"),
-    key("checks", Scope::Plan, Allowed::CheckList, KeyDefault::Value("[]"), "The plan's own checks, which must pass once every item is accepted"),
+    key("checks", Scope::Plan, Allowed::CheckList, KeyDefault::Value("[operator]"), "The plan's own checks, which must pass once every item is accepted; the default `operator` is your approval (`shogen approve`). A re-import that omits it keeps the stored checks"),
     key("item_checks", Scope::Plan, Allowed::CheckList, KeyDefault::Rule("the project default ([] until T-11)"), "The default checks for the plan's items"),
     key("merge_target", Scope::Plan, Allowed::Text, KeyDefault::Empty("main"), "The branch the merged check looks at"),
     key("base", Scope::Plan, Allowed::Integer, KeyDefault::Empty("none"), "The store version this file was revised from; omitted on a first import"),
@@ -146,7 +146,6 @@ pub const REMOVED: &[(&str, &str)] = &[
 /// plan that the build doesn't register is `check_unknown`; this table
 /// only makes the message say when it arrives.
 pub const PLANNED_CHECKS: &[(&str, &str)] = &[
-    ("operator", "T-9"),
     ("commit", "T-11"),
     ("merged", "T-11"),
     ("code-review", "T-17"),
