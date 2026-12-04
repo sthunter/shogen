@@ -76,6 +76,12 @@ pub enum Command {
     Triage(lifecycle::TriageArgs),
     /// Cancel one or more items.
     Cancel(lifecycle::CancelArgs),
+    /// Operator: record approval of a finished plan.
+    Approve(lifecycle::ApproveArgs),
+    /// Operator: return a done item to open, with the reason it came back.
+    Reopen(lifecycle::ReopenArgs),
+    /// Operator: mark an item done because the work happened elsewhere.
+    Close(lifecycle::CloseArgs),
     /// Import, activate, list and show plans.
     #[command(subcommand)]
     Plan(plan::PlanCommand),
@@ -155,6 +161,9 @@ pub fn dispatch(cli: &Cli, command: &Command, home: &Path) -> Result<String, Err
         Command::Note(args) => lifecycle::note(&mut store, &ctx, args),
         Command::Triage(args) => lifecycle::triage(&mut store, &ctx, args),
         Command::Cancel(args) => lifecycle::cancel(&mut store, &ctx, args),
+        Command::Approve(args) => lifecycle::approve(&mut store, &ctx, args),
+        Command::Reopen(args) => lifecycle::reopen(&mut store, &ctx, args),
+        Command::Close(args) => lifecycle::close(&mut store, &ctx, args),
         Command::Plan(sub) => plan::run(&mut store, &ctx, sub),
     }
 }

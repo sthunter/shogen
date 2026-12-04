@@ -1,4 +1,5 @@
-//! `claim`, `release`, `done`, `note`, `triage` and `cancel`: clap
+//! `claim`, `release`, `done`, `note`, `triage`, `cancel` and the operator
+//! overrides `approve`, `reopen` and `close`: clap
 //! definitions, stdin/file input reading, result types and text rendering.
 
 use std::io::Read;
@@ -9,9 +10,12 @@ use clap::builder::PossibleValuesParser;
 use serde::Serialize;
 use shogen::Error;
 use shogen::derive::checks::Registry;
-use shogen::item::lifecycle::{self, Cancelled, Claimed, Completed, Released, Triaged};
+use shogen::item::lifecycle::{
+    self, Cancelled, Claimed, Closed, Completed, Released, Reopened, Triaged,
+};
 use shogen::model::{ItemId, Named, Note, NoteKind, Triage};
 use shogen::output::Render;
+use shogen::plan::{self, Approved};
 use shogen::store::Store;
 
 use super::item::ActorArg;
@@ -97,6 +101,36 @@ pub struct CancelArgs {
     /// Why the item is being cancelled (required once started or in an active plan).
     #[arg(long, value_name = "TEXT")]
     pub reason: Option<String>,
+    #[command(flatten)]
+    pub actor: ActorArg,
+}
+
+#[derive(Debug, Args)]
+pub struct ApproveArgs {
+    /// Plan ID to approve, such as PLAN-1.
+    pub plan: String,
+    #[command(flatten)]
+    pub actor: ActorArg,
+}
+
+#[derive(Debug, Args)]
+pub struct ReopenArgs {
+    /// Done item to send back to open.
+    pub id: String,
+    /// Why the work came back; the next session sees it first.
+    #[arg(long, value_name = "TEXT|-", allow_hyphen_values = true)]
+    pub reason: String,
+    #[command(flatten)]
+    pub actor: ActorArg,
+}
+
+#[derive(Debug, Args)]
+pub struct CloseArgs {
+    /// Open or in-progress item whose work happened elsewhere.
+    pub id: String,
+    /// Why it counts as done; remaining checks are waived with it.
+    #[arg(long, value_name = "TEXT|-", allow_hyphen_values = true)]
+    pub reason: String,
     #[command(flatten)]
     pub actor: ActorArg,
 }
@@ -190,6 +224,52 @@ pub fn cancel(store: &mut Store, ctx: &Ctx<'_>, args: &CancelArgs) -> Result<Str
     let actor = ctx.actor(args.actor.actor.as_deref());
     let cancelled = lifecycle::cancel(store, &project, &ids, args.reason.as_deref(), &actor, now)?;
     emit(&CancelResult(cancelled), ctx.json)
+}
+
+pub fn approve(store: &mut Store, ctx: &Ctx<'_>, args: &ApproveArgs) -> Result<String, Error> {
+    let id = ItemId::parse_plan(&args.plan)?;
+    let project = ctx.resolve(store)?.project;
+    let now = ctx.now()?;
+    let actor = ctx.actor(args.actor.actor.as_deref());
+    let approved = plan::approve(store, &project, &id, &actor, &Registry::builtin(), now)?;
+    emit(&ApproveResult(approved), ctx.json)
+}
+
+pub fn reopen(store: &mut Store, ctx: &Ctx<'_>, args: &ReopenArgs) -> Result<String, Error> {
+    let id = ItemId::parse_item(&args.id)?;
+    let project = ctx.resolve(store)?.project;
+    let now = ctx.now()?;
+    let actor = ctx.actor(args.actor.actor.as_deref());
+    let reason = reason_text(&args.reason)?;
+    let reopened = lifecycle::reopen(store, &project, &id, &reason, &actor, now)?;
+    emit(&ReopenResult(reopened), ctx.json)
+}
+
+pub fn close(store: &mut Store, ctx: &Ctx<'_>, args: &CloseArgs) -> Result<String, Error> {
+    let id = ItemId::parse_item(&args.id)?;
+    let project = ctx.resolve(store)?.project;
+    let now = ctx.now()?;
+    let actor = ctx.actor(args.actor.actor.as_deref());
+    let reason = reason_text(&args.reason)?;
+    let closed = lifecycle::close(
+        store,
+        &project,
+        &id,
+        &reason,
+        &actor,
+        &Registry::builtin(),
+        now,
+    )?;
+    emit(&CloseResult(closed), ctx.json)
+}
+
+/// `--reason -` reads the text from stdin, like `--handoff -`.
+fn reason_text(arg: &str) -> Result<String, Error> {
+    if arg == "-" {
+        read_stdin("--reason")
+    } else {
+        Ok(arg.to_string())
+    }
 }
 
 fn read_stdin(label: &str) -> Result<String, Error> {
@@ -311,6 +391,46 @@ impl Render for CancelResult {
             .map(|item| format!("cancelled {}{suffix}", item.id))
             .collect::<Vec<_>>()
             .join("\n")
+    }
+}
+
+#[derive(Debug, Serialize)]
+#[serde(transparent)]
+pub struct ApproveResult(pub Approved);
+
+impl Render for ApproveResult {
+    fn render_text(&self) -> String {
+        format!("approved {} ({})", self.0.id, self.0.progress.label())
+    }
+}
+
+#[derive(Debug, Serialize)]
+#[serde(transparent)]
+pub struct ReopenResult(pub Reopened);
+
+impl Render for ReopenResult {
+    fn render_text(&self) -> String {
+        format!(
+            "reopened {} ({}; rejection note #{})",
+            self.0.id,
+            self.0.state.as_str(),
+            self.0.note_id
+        )
+    }
+}
+
+#[derive(Debug, Serialize)]
+#[serde(transparent)]
+pub struct CloseResult(pub Closed);
+
+impl Render for CloseResult {
+    fn render_text(&self) -> String {
+        let waived = if self.0.waived.is_empty() {
+            String::new()
+        } else {
+            format!("; waived: {}", self.0.waived.join(", "))
+        };
+        format!("closed {} ({}{waived})", self.0.id, self.0.state.as_str())
     }
 }
 

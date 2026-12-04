@@ -281,12 +281,24 @@ pub fn validate(
     project_item_checks: &[String],
 ) -> (PlanSpec, Vec<Problem>) {
     let mut problems = parsed.errors.clone();
-    let header = header(parsed, registry, project_item_checks, &mut problems);
+    let mut header = header(parsed, registry, project_item_checks, &mut problems);
     // The plan being re-imported, if it already exists.
     let existing_plan = header
         .id
         .clone()
         .filter(|id| snapshot.plans.contains_key(id));
+    // A plan keeps the checks it was imported with unless the file says
+    // otherwise, so a default that changed since (`operator`, T-9) never
+    // reaches a plan that was imported before it.
+    let checks_written = parsed
+        .meta
+        .as_ref()
+        .is_some_and(|block| block.map.get("checks").is_some());
+    if let (false, Some(id)) = (checks_written, &existing_plan) {
+        if let Some(stored) = snapshot.plans.get(id) {
+            header.checks = stored.checks.clone();
+        }
+    }
     let in_existing_plan = |id: &ItemId| {
         existing_plan.is_some()
             && snapshot.plan_of.get(id).map(|slot| &slot.plan) == existing_plan.as_ref()
@@ -461,8 +473,20 @@ fn header(
     header.track = f.text("track").map(str::to_string);
     header.merge_target = f.text("merge_target").map(str::to_string);
     header.base = f.int("base");
-    if let Some(names) = f.list("checks") {
-        header.checks = checks(names, Scope::Plan, registry, f.line("checks"), problems);
+    if f.has("checks") {
+        if let Some(names) = f.list("checks") {
+            header.checks = checks(names, Scope::Plan, registry, f.line("checks"), problems);
+        }
+    } else {
+        // The table's default (`operator`), for builds that register it.
+        // A registry without it (tests) gets no plan checks, not an error.
+        header.checks = f
+            .list("checks")
+            .unwrap_or_default()
+            .iter()
+            .filter(|name| registry.scope_of(name) == Some(CheckScope::Plan))
+            .cloned()
+            .collect();
     }
     if let Some(names) = f.list("item_checks") {
         header.item_checks = checks(
@@ -814,7 +838,7 @@ mod tests {
             ("plan id missing", "# P\n\n```yaml\ntrack: core\n```\n".to_string(), vec![(4, "missing_id")]),
             ("plan id not a plan", "# P\n\n```yaml\nid: T-1\n```\n".to_string(), vec![(4, "invalid_value")]),
             ("base not an integer", "# P\n\n```yaml\nid: PLAN-1\nbase: two\n```\n".to_string(), vec![(5, "invalid_value")]),
-            ("unknown plan check", "# P\n\n```yaml\nid: PLAN-1\nchecks: [operator]\n```\n".to_string(), vec![(5, "check_unknown")]),
+            ("unknown plan check", "# P\n\n```yaml\nid: PLAN-1\nchecks: [signoff]\n```\n".to_string(), vec![(5, "check_unknown")]),
             ("leading zero heading", plan(&item("T-01", "")), vec![(7, "invalid_value")]),
         ];
         let snap = empty_snapshot();
@@ -866,11 +890,18 @@ mod tests {
             ### T-1: Task\n\n```yaml\nid: T-1\n```\n\n\
             ### OP-1: Gate\n\n```yaml\nid: OP-1\n```\n";
         let project_default = vec!["from-project".to_string()];
-        let registry = Registry::new(vec![CheckKind {
-            name: "from-project",
-            scope: CheckScope::Item,
-            eval: pass,
-        }]);
+        let registry = Registry::new(vec![
+            CheckKind {
+                name: "from-project",
+                scope: CheckScope::Item,
+                eval: pass,
+            },
+            CheckKind {
+                name: "operator",
+                scope: CheckScope::Plan,
+                eval: pass,
+            },
+        ]);
         let (spec, problems) = validate(
             &parse(source),
             &empty_snapshot(),
@@ -883,7 +914,9 @@ mod tests {
             match (key.scope, key.key, key.default) {
                 (_, "id", _) => assert!(key.required),
                 (Scope::Plan, "track", KeyDefault::Empty(_)) => assert_eq!(h.track, None),
-                (Scope::Plan, "checks", KeyDefault::Value("[]")) => assert!(h.checks.is_empty()),
+                (Scope::Plan, "checks", KeyDefault::Value("[operator]")) => {
+                    assert_eq!(h.checks, ["operator"])
+                }
                 (Scope::Plan, "item_checks", KeyDefault::Rule(_)) => {
                     assert_eq!(h.item_checks, project_default)
                 }
@@ -1084,5 +1117,47 @@ mod tests {
         let open_first = plan(&(item("T-51", "depends: [T-50]\n") + &item("T-50", "depends: [T-51]\n")));
         assert_eq!(run(&started_first, &snap, &Registry::builtin()).1, [(11, "cycle")]);
         assert_eq!(run(&open_first, &snap, &Registry::builtin()).1, [(20, "cycle")]);
+    }
+
+    #[test]
+    fn plan_checks_default_to_operator_only_where_it_is_registered() {
+        let source = "# P\n\n```yaml\nid: PLAN-1\n```\n";
+        let (spec, got) = run(source, &empty_snapshot(), &Registry::builtin());
+        assert_eq!(got, []);
+        assert_eq!(spec.header.checks, ["operator"]);
+
+        // A registry without `operator` gets no plan checks, and no error.
+        let (spec, got) = run(source, &empty_snapshot(), &Registry::new(Vec::new()));
+        assert_eq!(got, []);
+        assert!(spec.header.checks.is_empty());
+
+        // Writing `checks: []` opts out.
+        let none = "# P\n\n```yaml\nid: PLAN-1\nchecks: []\n```\n";
+        let (spec, got) = run(none, &empty_snapshot(), &Registry::builtin());
+        assert_eq!(got, []);
+        assert!(spec.header.checks.is_empty());
+    }
+
+    #[test]
+    fn a_reimport_without_checks_keeps_the_stored_plan_checks() {
+        let mut snap = empty_snapshot();
+        snap.plans.insert(
+            ItemId::parse("PLAN-1").unwrap(),
+            crate::model::Plan {
+                id: ItemId::parse("PLAN-1").unwrap(),
+                title: "P".into(),
+                status: crate::model::PlanStatus::Active,
+                checks: Vec::new(),
+            },
+        );
+        let source = "# P\n\n```yaml\nid: PLAN-1\n```\n";
+        let (spec, got) = run(source, &snap, &Registry::builtin());
+        assert_eq!(got, []);
+        assert!(spec.header.checks.is_empty(), "stored [] kept");
+
+        // Written, it wins.
+        let written = "# P\n\n```yaml\nid: PLAN-1\nchecks: [operator]\n```\n";
+        let (spec, _) = run(written, &snap, &Registry::builtin());
+        assert_eq!(spec.header.checks, ["operator"]);
     }
 }

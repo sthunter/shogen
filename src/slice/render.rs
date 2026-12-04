@@ -11,7 +11,7 @@ use serde::Serialize;
 use super::{Capped, ItemSection, PlanSection, Pointer, Pointers, Section, Slice, UpstreamEntry};
 use crate::derive::checks::CheckOutcome;
 use crate::derive::readiness::Readiness;
-use crate::model::{HANDOFF_HEADINGS, ItemId, ItemKind, Named, Note, Risk, State, time};
+use crate::model::{HANDOFF_HEADINGS, ItemId, ItemKind, Named, Note, NoteKind, Risk, State, time};
 use crate::plan::sha256_hex;
 
 /// What `show` and `prompt` return. Text and JSON both come from this:
@@ -84,6 +84,7 @@ fn body(slice: &Slice, now: Timestamp) -> String {
         .sections
         .iter()
         .map(|section| match section {
+            Section::Overrides { notes } => overrides_section(notes, now),
             Section::Item(item) => item_section(item),
             Section::Plan(plan) => plan_section(plan),
             Section::Readiness(r) => readiness_section(r),
@@ -220,6 +221,16 @@ fn upstream_section(items: &[UpstreamEntry], now: Timestamp) -> String {
             upstream_status(up)
         ));
         lines.push(String::new());
+        for note in &up.overrides {
+            lines.push(format!(
+                "Override (by {}, {}):",
+                note.author,
+                time::relative(&note.created_at, now)
+            ));
+            lines.push(String::new());
+            lines.push(quote(&note.body));
+            lines.push(String::new());
+        }
         match &up.latest_handoff {
             Some(note) => {
                 let subkind = note.subkind.map_or("handoff", |s| s.as_str());
@@ -233,6 +244,26 @@ fn upstream_section(items: &[UpstreamEntry], now: Timestamp) -> String {
             }
             None => lines.push("No handoff yet.".to_string()),
         }
+    }
+    lines.join("\n")
+}
+
+/// Rejections (`reopen`) and overrides (`close`) on the item, first in the slice.
+fn overrides_section(notes: &[Note], now: Timestamp) -> String {
+    let mut lines = vec!["## Overrides and rejections".to_string()];
+    for note in notes {
+        let what = match note.kind {
+            NoteKind::Rejection => "Rejected (reopened)",
+            _ => "Overridden (closed)",
+        };
+        lines.push(String::new());
+        lines.push(format!(
+            "### {what}, by {}, {}",
+            note.author,
+            time::relative(&note.created_at, now)
+        ));
+        lines.push(String::new());
+        lines.push(quote(&note.body));
     }
     lines.join("\n")
 }

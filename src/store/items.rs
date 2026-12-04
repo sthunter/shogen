@@ -366,6 +366,36 @@ pub fn complete_item(
     Ok(changed == 1)
 }
 
+/// Return a `done` item to `open`, clearing its claim (an open item has none).
+pub fn reopen_item(
+    conn: &Connection,
+    project_id: i64,
+    id: &ItemId,
+    now: &str,
+) -> Result<bool, Error> {
+    let changed = conn.execute(
+        "UPDATE items SET state = 'open', owner = NULL, claimed_at = NULL, updated_at = ?3
+         WHERE project_id = ?1 AND id = ?2 AND state = 'done'",
+        params![project_id, id.to_string(), now],
+    )?;
+    Ok(changed == 1)
+}
+
+/// Mark an `open` or `in_progress` item `done`, keeping any claim.
+pub fn close_item(
+    conn: &Connection,
+    project_id: i64,
+    id: &ItemId,
+    now: &str,
+) -> Result<bool, Error> {
+    let changed = conn.execute(
+        "UPDATE items SET state = 'done', updated_at = ?3
+         WHERE project_id = ?1 AND id = ?2 AND state IN ('open', 'in_progress')",
+        params![project_id, id.to_string(), now],
+    )?;
+    Ok(changed == 1)
+}
+
 /// Change an `open` item's `triage`, leaving `state` alone.
 pub fn set_triage(
     conn: &Connection,

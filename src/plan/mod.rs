@@ -881,6 +881,91 @@ pub fn activate(
     })
 }
 
+// ------------------------------------------------------------------ approve
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Approved {
+    pub id: ItemId,
+    /// The plan's progress right after approving: `complete` when the
+    /// `operator` check was the last thing it waited for.
+    pub progress: PlanProgress,
+    pub checks: Vec<crate::derive::checks::CheckOutcome>,
+}
+
+/// `approve <plan>`: record that the operator has read the finished plan.
+/// Only the operator may. Refused while any item is open, in progress or
+/// not yet accepted (cancelled items don't count), listing them. The
+/// `approved` event is what the `operator` check reads: it holds only until
+/// an item in the plan changes again.
+pub fn approve(
+    store: &mut Store,
+    project: &Project,
+    id: &ItemId,
+    actor: &str,
+    registry: &Registry,
+    now: Timestamp,
+) -> Result<Approved, Error> {
+    if actor != OPERATOR {
+        return Err(Error::OperatorOnly {
+            action: format!("approve {id}"),
+            actor: actor.to_string(),
+        });
+    }
+    store.write(|tx| {
+        let record = plans::find_plan(tx, project.id, id)?
+            .ok_or_else(|| Error::PlanNotFound { id: id.to_string() })?;
+        let verb = "approve";
+        if plan_transition(verb, record.status).is_none() {
+            return Err(Error::InvalidTransition {
+                id: id.to_string(),
+                verb,
+                state: record.status.as_str(),
+                allowed: plan_verbs_from(record.status),
+            });
+        }
+        let snapshot = load_snapshot_in_tx(tx, project)?;
+        let eval = evaluate(&snapshot, registry, now);
+        let unfinished: Vec<String> = snapshot
+            .plan_of
+            .iter()
+            .filter(|(_, slot)| slot.plan == *id)
+            .filter_map(|(item_id, _)| {
+                let item = snapshot.item(item_id)?;
+                let accepted = eval.item(item_id).is_some_and(|v| v.accepted);
+                (!accepted && item.state != State::Cancelled)
+                    .then(|| format!("{item_id} ({})", item.state.as_str()))
+            })
+            .collect();
+        if !unfinished.is_empty() {
+            return Err(Error::PlanNotFinished {
+                id: id.to_string(),
+                items: unfinished,
+            });
+        }
+
+        let now_str = time::format(now);
+        events::insert(
+            tx,
+            project.id,
+            Some(&id.to_string()),
+            crate::derive::checks::APPROVED_EVENT,
+            actor,
+            &json!({}),
+            &now_str,
+        )?;
+        let snapshot = load_snapshot_in_tx(tx, project)?;
+        let eval = evaluate(&snapshot, registry, now);
+        let view = eval.plans.get(id).ok_or_else(|| Error::StoreCorrupt {
+            message: format!("{id} vanished from snapshot"),
+        })?;
+        Ok(Approved {
+            id: id.clone(),
+            progress: view.progress,
+            checks: view.checks.clone(),
+        })
+    })
+}
+
 // --------------------------------------------------------------- list, show
 
 /// A plan with its derived progress.

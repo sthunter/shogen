@@ -223,7 +223,10 @@ fn claim_refuses_not_ready_and_invalid_states() {
     let (code, v) = run_json(&w, Some("agent-2"), None, &["claim", "T-1"]);
     assert_eq!(code, 4);
     assert_eq!(v["error"]["code"], "invalid_transition");
-    assert_eq!(v["error"]["details"]["allowed"], json!(["cancel"]));
+    assert_eq!(
+        v["error"]["details"]["allowed"],
+        json!(["cancel", "reopen"])
+    );
 
     // Now T-2 is ready because T-1 is accepted; claim succeeds.
     let (code, _) = run_json(&w, Some("agent-2"), None, &["claim", "T-2"]);

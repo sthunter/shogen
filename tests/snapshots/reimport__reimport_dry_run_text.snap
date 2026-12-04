@@ -1,5 +1,6 @@
 ---
 source: tests/reimport.rs
+assertion_line: 287
 expression: text
 ---
 PLAN-1  Demo
@@ -15,7 +16,7 @@ Plan
   Non-goals: none
 
 Preflight
-  Plan checks: none
+  Plan checks: operator
   Item checks: none
   Items with their own checks: none
   Operator items:

@@ -1,0 +1,40 @@
+---
+source: tests/operator.rs
+expression: "json!({\n    \"close\": closed, \"reopen\": reopened, \"approve\": approved,\n    \"approve_by_agent\": refused,\n})"
+---
+{
+  "approve": {
+    "checks": [
+      {
+        "name": "operator",
+        "outcome": "passed",
+        "reason": null,
+        "text": "approved by operator"
+      }
+    ],
+    "id": "PLAN-1",
+    "progress": "complete"
+  },
+  "approve_by_agent": {
+    "error": {
+      "code": "operator_only",
+      "details": {
+        "actor": "agent-1"
+      },
+      "message": "only the operator can approve PLAN-1 (acting as agent-1)"
+    }
+  },
+  "close": {
+    "id": "T-1",
+    "note_id": 1,
+    "reason": "done elsewhere",
+    "state": "done",
+    "waived": []
+  },
+  "reopen": {
+    "id": "T-1",
+    "note_id": 2,
+    "reason": "needs rework",
+    "state": "open"
+  }
+}

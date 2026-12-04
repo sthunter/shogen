@@ -1,11 +1,13 @@
 ---
 source: tests/reimport.rs
+assertion_line: 662
 expression: markdown
 ---
 # Demo
 
 ```yaml
 id: PLAN-1
+checks: ["operator"]
 item_checks: []
 base: 2
 ```

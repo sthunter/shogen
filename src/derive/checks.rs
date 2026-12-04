@@ -91,10 +91,14 @@ impl Registry {
         Registry { kinds }
     }
 
-    /// The kinds this build ships. None yet: `operator` (T-9), `commit` and
-    /// `merged` (T-11), `code-review` (T-17) and `verify` (T-25) add theirs.
+    /// The kinds this build ships: `operator` (T-9). `commit` and `merged`
+    /// (T-11), `code-review` (T-17) and `verify` (T-25) add theirs.
     pub fn builtin() -> Registry {
-        Registry::new(Vec::new())
+        Registry::new(vec![CheckKind {
+            name: OPERATOR_CHECK,
+            scope: CheckScope::Plan,
+            eval: operator_check,
+        }])
     }
 
     pub fn get(&self, name: &str) -> Option<&CheckKind> {
@@ -222,6 +226,86 @@ fn waiver(snapshot: &Snapshot, subject: &ItemId, check: &str) -> Option<String> 
                 .unwrap_or("")
                 .to_string()
         })
+}
+
+/// The plan check the operator approves: `approve <plan>` (T-9).
+pub const OPERATOR_CHECK: &str = "operator";
+/// The event `approve` writes on the plan.
+pub const APPROVED_EVENT: &str = "approved";
+/// Events on a plan's items that change what the operator would be approving.
+/// An approval counts only if it comes after every one of them.
+const ITEM_CHANGE_EVENTS: &[&str] = &[
+    "claimed",
+    "released",
+    "done",
+    "cancelled",
+    REOPENED_EVENT,
+    "closed",
+    WAIVED_EVENT,
+];
+
+/// The `operator` check, for plans: every item is accepted or cancelled, and
+/// the plan's latest `approved` event is newer than the last change to any
+/// of its items. Compares `events.id`, not timestamps, so a change in the
+/// same millisecond as the approval still counts, and read-time checks such
+/// as `merged` can't disagree with it.
+fn operator_check(ctx: &CheckCtx<'_>, target: Target<'_>) -> CheckResult {
+    let Target::Plan(plan) = target else {
+        // Registered for plans only (`CheckScope::Plan`), so validation never
+        // attaches it to an item.
+        return CheckResult::new(CheckStatus::Failed, "operator applies to plans only");
+    };
+    let snap = ctx.snapshot;
+    let members: Vec<&ItemId> = snap
+        .plan_of
+        .iter()
+        .filter(|(_, slot)| slot.plan == plan.id)
+        .map(|(id, _)| id)
+        .collect();
+
+    let mut unfinished = 0;
+    for id in &members {
+        let Some(item) = snap.item(id) else { continue };
+        if item.state == State::Cancelled {
+            continue;
+        }
+        if !is_accepted(item, &evaluate_item(ctx, item)) {
+            unfinished += 1;
+        }
+    }
+    if unfinished > 0 {
+        return CheckResult::new(
+            CheckStatus::Pending,
+            format!("{unfinished} item(s) not yet accepted"),
+        );
+    }
+
+    let Some(approval) = snap
+        .events_for(&plan.id)
+        .filter(|e| e.kind == APPROVED_EVENT)
+        .last()
+    else {
+        return CheckResult::new(CheckStatus::Pending, "awaiting approval");
+    };
+    let last_change = snap
+        .events
+        .iter()
+        .filter(|e| ITEM_CHANGE_EVENTS.contains(&e.kind.as_str()))
+        .filter(|e| e.subject.as_ref().is_some_and(|s| members.contains(&s)))
+        .map(|e| e.id)
+        .max()
+        .unwrap_or(0);
+    if approval.id > last_change {
+        CheckResult::new(
+            CheckStatus::Passed,
+            format!("approved by {}", approval.actor),
+        )
+    } else {
+        CheckResult::new(
+            CheckStatus::Pending,
+            "awaiting approval: items changed since the last approval",
+        )
+    }
 }
 
 /// Accepted: done, and every check passed or was waived. An item with no
@@ -405,5 +489,129 @@ mod tests {
         assert_eq!(reg.scope_of("tests"), Some(CheckScope::Item));
         assert_eq!(reg.scope_of("signoff"), Some(CheckScope::Plan));
         assert_eq!(reg.scope_of("nope"), None);
+    }
+
+    // ------------------------------------------------------------ operator
+
+    fn operator_status(fx: Fx) -> (CheckStatus, String) {
+        let snap = fx.build();
+        let mut kinds = vec![*Registry::builtin().get(OPERATOR_CHECK).unwrap()];
+        kinds.push(*test_registry().get("tests").unwrap());
+        let reg = Registry::new(kinds);
+        let ctx = CheckCtx {
+            snapshot: &snap,
+            registry: &reg,
+        };
+        let result = operator_check(&ctx, Target::Plan(snap.plans.get(&id("PLAN-1")).unwrap()));
+        (result.status, result.text)
+    }
+
+    /// An active plan with `operator`, and T-1 and T-2 done.
+    fn finished_plan() -> Fx {
+        Fx::new()
+            .plan("PLAN-1", crate::model::PlanStatus::Active, &["operator"])
+            .item("T-1", |i| i.state = State::Done)
+            .item("T-2", |i| i.state = State::Done)
+            .in_plan("T-1", "PLAN-1", 1)
+            .in_plan("T-2", "PLAN-1", 2)
+            .event("T-1", "done", json!({}))
+            .event("T-2", "done", json!({}))
+    }
+
+    #[test]
+    fn operator_check_table() {
+        use CheckStatus::*;
+        let cases: Vec<(&str, Fx, CheckStatus)> = vec![
+            (
+                "items not accepted",
+                finished_plan().state("T-2", State::InProgress),
+                Pending,
+            ),
+            (
+                "an item awaiting its own check",
+                finished_plan().item("T-2", |i| {
+                    i.state = State::Done;
+                    i.checks = vec!["tests".into()];
+                }),
+                Pending,
+            ),
+            ("accepted but never approved", finished_plan(), Pending),
+            (
+                "approved after the last change",
+                finished_plan().event("PLAN-1", APPROVED_EVENT, json!({})),
+                Passed,
+            ),
+            (
+                "a cancelled item doesn't hold it up",
+                finished_plan()
+                    .state("T-2", State::Cancelled)
+                    .event("T-2", "cancelled", json!({}))
+                    .event("PLAN-1", APPROVED_EVENT, json!({})),
+                Passed,
+            ),
+            (
+                "an item change after the approval voids it",
+                finished_plan()
+                    .event("PLAN-1", APPROVED_EVENT, json!({}))
+                    .event("T-1", REOPENED_EVENT, json!({}))
+                    .event("T-1", "claimed", json!({}))
+                    .event("T-1", "done", json!({})),
+                Pending,
+            ),
+            (
+                "a waiver after the approval voids it",
+                finished_plan()
+                    .event("PLAN-1", APPROVED_EVENT, json!({}))
+                    .event("T-1", WAIVED_EVENT, json!({"check": "x", "reason": "r"})),
+                Pending,
+            ),
+            (
+                "approving again after a change passes",
+                finished_plan()
+                    .event("PLAN-1", APPROVED_EVENT, json!({}))
+                    .event("T-1", "closed", json!({}))
+                    .event("PLAN-1", APPROVED_EVENT, json!({})),
+                Passed,
+            ),
+            (
+                "events on other plans' items don't count",
+                finished_plan()
+                    .item("T-9", |_| {})
+                    .event("PLAN-1", APPROVED_EVENT, json!({}))
+                    .event("T-9", "claimed", json!({})),
+                Passed,
+            ),
+            (
+                "an empty plan only needs the approval",
+                Fx::new()
+                    .plan("PLAN-1", crate::model::PlanStatus::Active, &["operator"])
+                    .event("PLAN-1", APPROVED_EVENT, json!({})),
+                Passed,
+            ),
+        ];
+        for (name, fx, want) in cases {
+            assert_eq!(operator_status(fx).0, want, "{name}");
+        }
+    }
+
+    #[test]
+    fn operator_check_text_says_what_is_missing() {
+        assert_eq!(
+            operator_status(finished_plan().state("T-2", State::Open)).1,
+            "1 item(s) not yet accepted"
+        );
+        assert_eq!(operator_status(finished_plan()).1, "awaiting approval");
+        assert_eq!(
+            operator_status(finished_plan().event("PLAN-1", APPROVED_EVENT, json!({}))).1,
+            "approved by operator"
+        );
+    }
+
+    #[test]
+    fn operator_is_registered_for_plans_only() {
+        assert_eq!(
+            Registry::builtin().scope_of(OPERATOR_CHECK),
+            Some(CheckScope::Plan)
+        );
     }
 }

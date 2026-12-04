@@ -24,6 +24,8 @@ pub enum Verb {
     Done,
     Triage,
     Cancel,
+    Reopen,
+    Close,
 }
 
 impl Named for Verb {
@@ -34,6 +36,8 @@ impl Named for Verb {
         ("done", Verb::Done),
         ("triage", Verb::Triage),
         ("cancel", Verb::Cancel),
+        ("reopen", Verb::Reopen),
+        ("close", Verb::Close),
     ];
 }
 
@@ -68,6 +72,8 @@ pub enum Requirement {
     /// Optional for open items outside an active plan; required once started
     /// (`in_progress`/`done`) or inside an `active` plan.
     ReasonWhenActiveOrStarted,
+    /// Always required (an override): empty or whitespace-only text is rejected.
+    Reason,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -124,6 +130,22 @@ pub const TRANSITIONS: &[Transition] = &[
         requires: Requirement::ReasonWhenActiveOrStarted,
         role: Role::Operator,
         enforce_role: false,
+    },
+    Transition {
+        verb: Verb::Reopen,
+        from: &[State::Done],
+        to: Some(State::Open),
+        requires: Requirement::Reason,
+        role: Role::Operator,
+        enforce_role: true,
+    },
+    Transition {
+        verb: Verb::Close,
+        from: &[State::Open, State::InProgress],
+        to: Some(State::Done),
+        requires: Requirement::Reason,
+        role: Role::Operator,
+        enforce_role: true,
     },
 ];
 
@@ -229,19 +251,7 @@ impl Transition {
                 }
             },
             Requirement::ReasonWhenActiveOrStarted => {
-                let reason = match ctx.reason {
-                    Some(raw) => {
-                        let trimmed = raw.trim();
-                        if trimmed.is_empty() {
-                            return Err(Error::InvalidValue {
-                                field: "reason".to_string(),
-                                message: "reason cannot be empty".to_string(),
-                            });
-                        }
-                        Some(trimmed.to_string())
-                    }
-                    None => None,
-                };
+                let reason = trimmed_reason(ctx.reason)?;
                 if reason.is_none() {
                     if matches!(ctx.item.state, State::InProgress | State::Done) {
                         return Err(Error::ReasonRequired {
@@ -260,8 +270,37 @@ impl Transition {
                 }
                 out.reason = reason;
             }
+            Requirement::Reason => {
+                let reason = trimmed_reason(ctx.reason)?;
+                if reason.is_none() {
+                    return Err(Error::ReasonRequired {
+                        id: ctx.item.id.to_string(),
+                        verb: self.verb.as_str(),
+                        why: "an override records why".to_string(),
+                    });
+                }
+                out.reason = reason;
+            }
         }
         Ok(out)
+    }
+}
+
+/// The trimmed reason, `None` when none was given; supplied text that is
+/// empty or whitespace-only is always an error.
+fn trimmed_reason(raw: Option<&str>) -> Result<Option<String>, Error> {
+    match raw {
+        Some(raw) => {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                return Err(Error::InvalidValue {
+                    field: "reason".to_string(),
+                    message: "reason cannot be empty".to_string(),
+                });
+            }
+            Ok(Some(trimmed.to_string()))
+        }
+        None => Ok(None),
     }
 }
 
@@ -409,18 +448,24 @@ mod tests {
         let cases: &[(State, &[Verb], &[&str])] = &[
             (
                 State::Open,
-                &[Verb::Release, Verb::Done],
-                &["claim", "triage", "cancel"],
+                &[Verb::Release, Verb::Done, Verb::Reopen],
+                &["claim", "triage", "cancel", "close"],
             ),
             (
                 State::InProgress,
-                &[Verb::Triage],
-                &["release", "done", "cancel"],
+                &[Verb::Triage, Verb::Reopen],
+                &["release", "done", "cancel", "close"],
             ),
             (
                 State::Done,
-                &[Verb::Claim, Verb::Release, Verb::Done, Verb::Triage],
-                &["cancel"],
+                &[
+                    Verb::Claim,
+                    Verb::Release,
+                    Verb::Done,
+                    Verb::Triage,
+                    Verb::Close,
+                ],
+                &["cancel", "reopen"],
             ),
             (
                 State::Cancelled,
@@ -430,6 +475,8 @@ mod tests {
                     Verb::Done,
                     Verb::Triage,
                     Verb::Cancel,
+                    Verb::Reopen,
+                    Verb::Close,
                 ],
                 &[],
             ),
@@ -508,6 +555,52 @@ mod tests {
                 .unwrap_err()
                 .code(),
             "operator_only"
+        );
+    }
+
+    #[test]
+    fn reopen_and_close_are_operator_overrides_that_need_a_reason() {
+        let done = sample_item("T-1", ItemKind::Task, State::Done);
+        let open = sample_item("T-1", ItemKind::Task, State::Open);
+        let in_prog = sample_item("T-1", ItemKind::Task, State::InProgress);
+
+        // Agents are refused first, whatever the state or reason.
+        for (verb, item) in [(Verb::Reopen, &done), (Verb::Close, &open)] {
+            let mut c = ctx(item, "agent-1");
+            c.reason = Some("why");
+            let err = validate(verb, &c).unwrap_err();
+            assert_eq!(err.code(), "operator_only", "{}", verb.as_str());
+        }
+
+        // The operator needs a non-blank reason.
+        for (verb, item, to) in [
+            (Verb::Reopen, &done, State::Open),
+            (Verb::Close, &open, State::Done),
+            (Verb::Close, &in_prog, State::Done),
+        ] {
+            let err = validate(verb, &ctx(item, OPERATOR)).unwrap_err();
+            assert_eq!(err.code(), "reason_required", "{}", verb.as_str());
+            let mut c = ctx(item, OPERATOR);
+            c.reason = Some("  ");
+            assert_eq!(validate(verb, &c).unwrap_err().code(), "invalid_value");
+            c.reason = Some(" done elsewhere ");
+            let ok = validate(verb, &c).unwrap();
+            assert_eq!(ok.transition.to, Some(to));
+            assert_eq!(ok.reason.as_deref(), Some("done elsewhere"));
+        }
+
+        // State is checked: reopen only from done, close only before done.
+        let mut c = ctx(&open, OPERATOR);
+        c.reason = Some("x");
+        assert_eq!(
+            validate(Verb::Reopen, &c).unwrap_err().code(),
+            "invalid_transition"
+        );
+        let mut c = ctx(&done, OPERATOR);
+        c.reason = Some("x");
+        assert_eq!(
+            validate(Verb::Close, &c).unwrap_err().code(),
+            "invalid_transition"
         );
     }
 }

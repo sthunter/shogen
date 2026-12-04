@@ -1,5 +1,6 @@
 ---
 source: tests/plan.rs
+assertion_line: 481
 expression: show
 ---
 {
@@ -14,7 +15,9 @@ expression: show
     "version": 1
   },
   "plan": {
-    "checks": [],
+    "checks": [
+      "operator"
+    ],
     "constraints": "",
     "created_at": "2026-11-28T12:00:00.000Z",
     "goal": "",

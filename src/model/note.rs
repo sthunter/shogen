@@ -16,6 +16,8 @@ pub enum NoteKind {
     Gap,
     Assumption,
     Rejection,
+    /// Why an operator override (`close`, later `waive`) was made.
+    Override,
 }
 
 impl Named for NoteKind {
@@ -27,6 +29,7 @@ impl Named for NoteKind {
         ("gap", NoteKind::Gap),
         ("assumption", NoteKind::Assumption),
         ("rejection", NoteKind::Rejection),
+        ("override", NoteKind::Override),
     ];
 }
 

@@ -1,5 +1,6 @@
 ---
 source: tests/plan.rs
+assertion_line: 249
 expression: text
 ---
 PLAN-1  Shogen Stage 1: bootstrap and agent loop
@@ -30,7 +31,7 @@ Plan
     - `$EDITOR` round trips and interactive confirmations. Agents pass text on stdin.
 
 Preflight
-  Plan checks: none
+  Plan checks: operator
   Item checks: none
   Items with their own checks: none
   Operator items:
