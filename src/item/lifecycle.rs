@@ -14,7 +14,7 @@ use serde_json::json;
 
 use crate::derive::checks::{DEP_WAIVED_EVENT, REOPENED_EVENT, Registry, WAIVED_EVENT};
 use crate::derive::evaluate;
-use crate::derive::githeads::{GIT_HEAD_EVENT, Phase};
+use crate::derive::githeads::{self, GIT_HEAD_EVENT, MergedKey, Phase};
 use crate::error::Error;
 use crate::model::transitions::{self, Requirement, TransitionCtx, Verb};
 use crate::model::{
@@ -61,6 +61,7 @@ pub fn claim(
     // Git is asked before the write lock is taken; the transaction only uses
     // the answers, so readiness and the stored prompt match `show`/`prompt`.
     let git = snapshot::probe_git(store.conn(), project)?;
+    let head_read = read_head(workspace, Phase::Claim)?;
     store.write(|tx| {
         let item = find_item_or_err(tx, project.id, id)?;
         let validated = transitions::validate(
@@ -121,6 +122,7 @@ pub fn claim(
             project,
             id,
             workspace,
+            head_read,
             Phase::Claim,
             None,
             actor,
@@ -257,7 +259,31 @@ pub fn done(
     now: Timestamp,
 ) -> Result<Completed, Error> {
     let now_str = time::format(now);
-    let facts = snapshot::probe_git(store.conn(), project)?;
+    // All git runs here, before the write lock is taken: the facts for every
+    // other done item, then this worktree's status and HEAD, then whether
+    // that HEAD is already in the merge target (so `accepted` below sees the
+    // item's own `merged` check evaluated). A missing item or an operator
+    // item skips the status read; the transaction reports the real error.
+    let pre = snapshot::load_snapshot(store.conn(), project)?;
+    let mut facts = pre.git.clone();
+    let pre_item = pre.items.get(id);
+    let is_task = pre_item.is_some_and(|i| i.kind == crate::model::ItemKind::Task);
+    let pre_dirty = match git.workspace {
+        Some(ws) if is_task => git::dirty_paths(&ws.work_dir)?,
+        _ => Vec::new(),
+    };
+    let head_read = read_head(git.workspace, Phase::Done)?;
+    if let (Some(item), Some(ws), Some(Some(head))) = (pre_item, git.workspace, head_read.as_ref())
+        && item.checks.iter().any(|c| c == "merged")
+    {
+        let key = MergedKey {
+            repo_path: ws.repo_path.to_string_lossy().into_owned(),
+            head: head.clone(),
+            target: githeads::merge_target(&pre, item),
+        };
+        let answer = git::probe_key(&key);
+        facts.merged.insert(key, answer);
+    }
     store.write(|tx| {
         let item = find_item_or_err(tx, project.id, id)?;
         let validated = transitions::validate(
@@ -272,15 +298,10 @@ pub fn done(
         )?;
         let next_state = validated.transition.to.unwrap_or(item.state);
 
-        // Refuse before writing anything. Reads only: `status --porcelain`.
+        // Refuse before writing anything, from the status read above.
         // Operator items have no commit and no git check, so the tree is
         // none of their business.
-        let dirty = match git.workspace {
-            Some(ws) if item.kind == crate::model::ItemKind::Task => {
-                git::dirty_paths(&ws.work_dir)?
-            }
-            _ => Vec::new(),
-        };
+        let dirty = pre_dirty;
         let allow_reason = git.allow_dirty.map(str::trim).filter(|r| !r.is_empty());
         if !dirty.is_empty() && allow_reason.is_none() {
             return Err(Error::DirtyWorktree {
@@ -331,6 +352,7 @@ pub fn done(
             project,
             id,
             git.workspace,
+            head_read,
             Phase::Done,
             Some((dirty.is_empty(), dirty_reason)),
             actor,
@@ -869,16 +891,32 @@ pub fn waive(
 
 // ------------------------------------------------------------------- helpers
 
+/// Read HEAD for a claim or a done, before any write transaction is open.
+/// `None`: no workspace, no git call was made. `Some(None)`: the repo has no
+/// commits and nothing is recorded. An unborn HEAD at claim becomes
+/// `Some(Some(""))`, a base the first commit differs from.
+fn read_head(workspace: Option<&Workspace>, phase: Phase) -> Result<Option<Option<String>>, Error> {
+    let Some(ws) = workspace else {
+        return Ok(None);
+    };
+    Ok(Some(match git::head(&ws.work_dir)? {
+        Some(head) => Some(head),
+        None if phase == Phase::Claim => Some(String::new()),
+        None => None,
+    }))
+}
+
 /// Write the `git_head` event for a claim or a done and return the HEAD it
-/// holds. Does nothing, with no git call, when there is no workspace, and
-/// when the repo has no commits yet. `done` passes `(clean, allow-dirty
-/// reason)`.
+/// holds. Makes no git call: `head` came from [`read_head`] before the
+/// transaction. Does nothing without a workspace or a commit. `done` passes
+/// `(clean, allow-dirty reason)`.
 #[allow(clippy::too_many_arguments)]
 fn record_head(
     tx: &Connection,
     project: &Project,
     id: &ItemId,
     workspace: Option<&Workspace>,
+    head: Option<Option<String>>,
     phase: Phase,
     tree: Option<(bool, Option<&str>)>,
     actor: &str,
@@ -887,12 +925,8 @@ fn record_head(
     let Some(ws) = workspace else {
         return Ok(None);
     };
-    let head = match git::head(&ws.work_dir)? {
-        Some(head) => head,
-        // An unborn HEAD at claim is still a base: the empty string means
-        // "no commits yet", so the first commit counts as a commit.
-        None if phase == Phase::Claim => String::new(),
-        None => return Ok(None),
+    let Some(Some(head)) = head else {
+        return Ok(None);
     };
     let (clean, reason) = tree.unwrap_or((true, None));
     events::insert(

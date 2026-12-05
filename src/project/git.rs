@@ -200,6 +200,16 @@ pub fn probe_merged(snapshot: &Snapshot) -> GitFacts {
     GitFacts { merged }
 }
 
+/// Ask git about one (repo, commit, target) triple, for a commit recorded
+/// just now that no snapshot has seen yet.
+pub fn probe_key(key: &MergedKey) -> Merged {
+    let repo = Path::new(&key.repo_path);
+    match resolve_target(repo, &key.target) {
+        Ok(target_sha) => is_ancestor(repo, &key.head, &target_sha),
+        Err(why) => Merged::Unknown(why),
+    }
+}
+
 /// The commit a branch name points at, as a hash.
 fn resolve_target(repo: &Path, target: &str) -> Result<String, String> {
     // A name that starts with '-' could be read as an option.

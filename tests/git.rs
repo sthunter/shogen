@@ -472,3 +472,17 @@ fn approve_accepts_a_plan_whose_items_are_merged() {
     let (code, v) = f.run(&f.repo, &["approve", "PLAN-1"]);
     assert_eq!(code, 0, "{v}");
 }
+
+#[test]
+fn done_reports_accepted_when_its_head_is_already_merged() {
+    let f = Fixture::new(r#"["merged"]"#);
+    git(&f.repo, &["checkout", "-q", "-b", "task/T-1-work"]);
+    f.ok(&["claim", "T-1"]);
+    f.commit("a.txt");
+    // Landed first, then done from the target branch (the `/land` order).
+    git(&f.repo, &["checkout", "-q", "main"]);
+    git(&f.repo, &["merge", "-q", "task/T-1-work"]);
+    let done = f.ok_done(&[]);
+    assert_eq!(done["accepted"], true, "{done}");
+    assert_eq!(f.check("merged").0, "passed");
+}
