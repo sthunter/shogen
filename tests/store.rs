@@ -222,6 +222,57 @@ fn a_store_file_that_is_read_only_is_store_unreachable() {
     assert_eq!(err.kind(), shogen::error::ErrorKind::Internal);
 }
 
+/// The sandbox case that allows reads but denies writes after the open already
+/// succeeded (for example, another process holds the store with `-wal` and
+/// `-shm` present, and this process's writes are refused). Opening is fine, so
+/// the first write must fail as `store_unreachable`, not `store_io`.
+///
+/// This reproduces the refusal with SQLite's `query_only`, which makes every
+/// write fail with `SQLITE_READONLY` ("attempt to write a readonly database")
+/// without needing a sandbox or root-sensitive file modes.
+#[test]
+fn a_write_refused_after_open_is_store_unreachable() {
+    let tmp = TempDir::new().unwrap();
+    let home = tmp.path().to_path_buf();
+    let mut store = Store::open(&home).unwrap();
+    store
+        .conn()
+        .pragma_update(None, "query_only", true)
+        .unwrap();
+
+    let err = store
+        .write(|tx| {
+            tx.execute(
+                "INSERT INTO projects (name, created_at) VALUES ('p', '2026-11-23T00:00:00.000Z')",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap_err();
+    assert_eq!(err.code(), "store_unreachable", "{err}");
+    assert_eq!(err.kind(), shogen::error::ErrorKind::Internal);
+    assert!(
+        err.to_string().contains(&home.display().to_string()),
+        "message should name the store: {err}"
+    );
+}
+
+/// The write path maps only SQLite access failures. Any other error the write
+/// closure returns (here a usage error) reaches the caller unchanged.
+#[test]
+fn a_write_closure_error_is_not_remapped() {
+    let tmp = TempDir::new().unwrap();
+    let mut store = Store::open(tmp.path()).unwrap();
+    let err = store
+        .write(|_tx| -> Result<(), shogen::Error> {
+            Err(shogen::Error::Usage {
+                message: "bad input".into(),
+            })
+        })
+        .unwrap_err();
+    assert_eq!(err.code(), "usage");
+}
+
 #[test]
 fn a_file_at_the_home_path_is_store_not_dir() {
     let tmp = TempDir::new().unwrap();

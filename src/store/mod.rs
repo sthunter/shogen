@@ -11,7 +11,7 @@ pub mod projects;
 pub mod snapshot;
 
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use rusqlite::{Connection, ErrorCode, Transaction, TransactionBehavior};
@@ -29,6 +29,8 @@ pub const BACKUPS_DIR: &str = "backups";
 /// serialize the writers.
 pub struct Store {
     conn: Connection,
+    /// The store directory, kept so write failures can name it.
+    home: PathBuf,
 }
 
 impl Store {
@@ -52,17 +54,15 @@ impl Store {
     /// transaction tries to upgrade.
     ///
     /// Every mutation and its `events` row must happen inside the same call.
+    ///
+    /// A SQLite access failure here (for example `SQLITE_READONLY` when the
+    /// sandbox allows reads but not writes, after the open succeeded) maps to
+    /// `store_unreachable`, the same as one at open.
     pub fn write<T, F>(&mut self, f: F) -> Result<T, Error>
     where
         F: FnOnce(&Transaction<'_>) -> Result<T, Error>,
     {
-        let tx = self
-            .conn
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        // On `Err` (or a panic) `tx` is dropped here, which rolls it back.
-        let value = f(&tx)?;
-        tx.commit()?;
-        Ok(value)
+        write_tx(&mut self.conn, f).map_err(|err| unreachable_if_denied(&self.home, err))
     }
 
     /// Shared, read-only access for queries.
@@ -87,7 +87,23 @@ fn open_db(home: &Path, backups: &Path) -> Result<Store, Error> {
     let mut conn = Connection::open(home.join(STORE_FILE))?;
     configure(&conn)?;
     migrate::migrate(&mut conn, migrate::MIGRATIONS, backups)?;
-    Ok(Store { conn })
+    Ok(Store {
+        conn,
+        home: home.to_path_buf(),
+    })
+}
+
+/// One `BEGIN IMMEDIATE` transaction around `f`, with no error mapping.
+/// `Store::write` maps the result.
+fn write_tx<T, F>(conn: &mut Connection, f: F) -> Result<T, Error>
+where
+    F: FnOnce(&Transaction<'_>) -> Result<T, Error>,
+{
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    // On `Err` (or a panic) `tx` is dropped here, which rolls it back.
+    let value = f(&tx)?;
+    tx.commit()?;
+    Ok(value)
 }
 
 /// Report a SQLite failure that means the store files can't be opened or
