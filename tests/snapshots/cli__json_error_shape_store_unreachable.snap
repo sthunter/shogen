@@ -8,6 +8,6 @@ expression: value
     "details": {
       "path": "[home]"
     },
-    "message": "store at [home] can't be accessed or created by this process: Permission denied (os error 13). If a harness sandbox hides it, grant the store path to the harness (for example `agy --add-dir`); otherwise check that the parent directory exists and is writable"
+    "message": "store at [home] can't be accessed or created by this process: Permission denied (os error 13). A harness sandbox may be hiding it: request permission to read and write [home] (for example `agy --add-dir [home]`), or retry the command outside the sandbox. Otherwise check that the parent directory exists and is writable"
   }
 }

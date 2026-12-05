@@ -46,10 +46,14 @@ pub enum Error {
         source: std::io::Error,
     },
 
-    /// The store directory exists or was to be created, but this process
-    /// can't access it. Usually a harness sandbox that hides `~`.
+    /// The store directory or a file in it (the database, `-wal`, `-shm`) exists
+    /// or was to be created, but this process can't access or write it. Usually
+    /// a harness sandbox that hides `~`. The message tells the operator or agent
+    /// to ask the harness for access, or to retry outside the sandbox.
     #[error(
-        "store at {} can't be accessed or created by this process: {source}. If a harness sandbox hides it, grant the store path to the harness (for example `agy --add-dir`); otherwise check that the parent directory exists and is writable",
+        "store at {} can't be accessed or created by this process: {source}. A harness sandbox may be hiding it: request permission to read and write {} (for example `agy --add-dir {}`), or retry the command outside the sandbox. Otherwise check that the parent directory exists and is writable",
+        path.display(),
+        path.display(),
         path.display()
     )]
     StoreUnreachable {

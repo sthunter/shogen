@@ -103,17 +103,17 @@ fn json_error_shape_usage() {
     insta::assert_json_snapshot!(stdout_json(&out));
 }
 
-/// A directory set to mode 000, restored to 0700 on drop, so a panic in the
-/// test still lets `TempDir` remove it. Declare it after the `TempDir` so it
-/// drops first.
+/// An existing directory set to `mode`, restored to 0700 on drop, so a panic in
+/// the test still lets `TempDir` remove it. Declare it after the `TempDir` so it
+/// drops first. Mode 000 hides the directory; 0500 allows reads but no writes.
 #[cfg(unix)]
 struct LockedDir(std::path::PathBuf);
 
 #[cfg(unix)]
 impl LockedDir {
-    fn new(dir: std::path::PathBuf) -> Self {
+    fn new(dir: std::path::PathBuf, mode: u32) -> Self {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o000)).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(mode)).unwrap();
         LockedDir(dir)
     }
 }
@@ -135,7 +135,7 @@ fn json_error_shape_store_unreachable() {
     let tmp = TempDir::new().unwrap();
     let parent = tmp.path().join("locked");
     std::fs::create_dir(&parent).unwrap();
-    let _locked = LockedDir::new(parent.clone());
+    let _locked = LockedDir::new(parent.clone(), 0o000);
     if std::fs::create_dir(parent.join("probe")).is_ok() {
         // Root ignores the mode; nothing to test here.
         eprintln!("skipped: mode 000 does not restrict this process (running as root?)");
@@ -161,6 +161,59 @@ fn json_error_shape_store_unreachable() {
     value["error"]["message"] = message.into();
     value["error"]["details"]["path"] = "[home]".into();
     insta::assert_json_snapshot!(value);
+}
+
+/// The sandbox case that allows the stat but denies writes, through the binary:
+/// the store exists, the home is readable but not writable, so SQLite can't
+/// create the `-wal` and `-shm` files. Both output modes must say
+/// `store_unreachable` and tell the harness what to do, not report `store_io`.
+#[cfg(unix)]
+#[test]
+fn read_only_store_home_is_store_unreachable_in_both_modes() {
+    let tmp = TempDir::new().unwrap();
+    let home = tmp.path().join("shogen-home");
+    drop(shogen::store::Store::open(&home).unwrap());
+    let _locked = LockedDir::new(home.clone(), 0o500);
+    if std::fs::create_dir(home.join("probe")).is_ok() {
+        // Root ignores the mode; nothing to test here.
+        eprintln!("skipped: mode 0500 does not restrict this process (running as root?)");
+        return;
+    }
+
+    let output = Command::cargo_bin("shogen")
+        .unwrap()
+        .env("SHOGEN_HOME", &home)
+        .args(["--json", "status"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let value: serde_json::Value = serde_json::from_slice(&output.stdout).expect("stdout is JSON");
+    assert_eq!(value["error"]["code"], "store_unreachable");
+    let message = value["error"]["message"].as_str().unwrap();
+    assert!(
+        message.contains("request permission to read and write"),
+        "{message}"
+    );
+    assert!(message.contains("agy --add-dir"), "{message}");
+    assert!(
+        message.contains("retry the command outside the sandbox"),
+        "{message}"
+    );
+
+    let output = Command::cargo_bin("shogen")
+        .unwrap()
+        .env("SHOGEN_HOME", &home)
+        .arg("status")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("can't be accessed or created"), "{stderr}");
+    assert!(
+        stderr.contains("retry the command outside the sandbox"),
+        "{stderr}"
+    );
 }
 
 #[test]

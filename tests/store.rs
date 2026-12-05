@@ -125,25 +125,28 @@ fn foreign_keys_are_enforced_in_writes() {
     assert_eq!(err.code(), "store_io");
 }
 
-/// A directory set to mode 000 so nothing under it can be stat-ed or created.
-/// Restored to 0700 on drop, so a panic in the test still lets `TempDir`
-/// remove it. Declare it after the `TempDir` so it drops first.
+/// An existing directory set to `mode`, restored to 0700 on drop, so a panic in
+/// the test still lets `TempDir` remove it. Declare it after the `TempDir` so it
+/// drops first.
 #[cfg(unix)]
 struct LockedDir(PathBuf);
 
 #[cfg(unix)]
 impl LockedDir {
-    /// Creates `dir` and locks it. `None` when the mode doesn't restrict this
-    /// process (root ignores it), so the caller can skip.
-    fn new(dir: PathBuf) -> Option<Self> {
+    /// Sets `dir` to `mode`. Mode 000 hides the directory from this process;
+    /// 0500 lets it read but not create or write. `None` when the mode doesn't
+    /// restrict this process (root ignores it), so the caller can skip.
+    fn lock(dir: PathBuf, mode: u32) -> Option<Self> {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::create_dir(&dir).unwrap();
-        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o000)).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(mode)).unwrap();
         let locked = LockedDir(dir);
-        if std::fs::create_dir(locked.0.join("probe")).is_ok() {
-            return None;
+        match std::fs::create_dir(locked.0.join("probe")) {
+            Ok(()) => {
+                let _ = std::fs::remove_dir(locked.0.join("probe"));
+                None
+            }
+            Err(_) => Some(locked),
         }
-        Some(locked)
     }
 }
 
@@ -160,7 +163,9 @@ impl Drop for LockedDir {
 #[test]
 fn a_home_that_cannot_be_reached_is_store_unreachable() {
     let tmp = TempDir::new().unwrap();
-    let Some(locked) = LockedDir::new(tmp.path().join("locked")) else {
+    let parent = tmp.path().join("locked");
+    std::fs::create_dir(&parent).unwrap();
+    let Some(locked) = LockedDir::lock(parent, 0o000) else {
         eprintln!("skipped: mode 000 does not restrict this process (running as root?)");
         return;
     };
@@ -168,6 +173,52 @@ fn a_home_that_cannot_be_reached_is_store_unreachable() {
         .err()
         .expect("open must fail under a locked parent");
     assert_eq!(err.code(), "store_unreachable");
+    assert_eq!(err.kind(), shogen::error::ErrorKind::Internal);
+}
+
+/// The sandbox case that allows the stat but denies writes: the home can be
+/// read, so the directory checks pass, but SQLite can't create the `-wal` and
+/// `-shm` files for the existing store. This must be `store_unreachable`, not a
+/// generic `store_io`.
+#[cfg(unix)]
+#[test]
+fn a_home_that_is_readable_but_not_writable_is_store_unreachable() {
+    let tmp = TempDir::new().unwrap();
+    let home = tmp.path().join("home");
+    // A store that already exists, so the next open must read it.
+    drop(Store::open(&home).unwrap());
+    let Some(_locked) = LockedDir::lock(home.clone(), 0o500) else {
+        eprintln!("skipped: mode 0500 does not restrict this process (running as root?)");
+        return;
+    };
+    let err = Store::open(&home)
+        .err()
+        .expect("open must fail when the home is read-only");
+    assert_eq!(err.code(), "store_unreachable", "{err}");
+    assert_eq!(err.kind(), shogen::error::ErrorKind::Internal);
+}
+
+/// A store file that can be read but not written: the first write (here, the
+/// v1 migration of an empty database) is denied by the file's mode.
+#[cfg(unix)]
+#[test]
+fn a_store_file_that_is_read_only_is_store_unreachable() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = TempDir::new().unwrap();
+    let home = tmp.path().join("home");
+    std::fs::create_dir(&home).unwrap();
+    std::fs::create_dir(home.join("backups")).unwrap();
+    let file = home.join("store.db");
+    std::fs::write(&file, b"").unwrap();
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o400)).unwrap();
+    if std::fs::OpenOptions::new().write(true).open(&file).is_ok() {
+        eprintln!("skipped: mode 0400 does not restrict this process (running as root?)");
+        return;
+    }
+    let err = Store::open(&home)
+        .err()
+        .expect("open must fail when the store file is read-only");
+    assert_eq!(err.code(), "store_unreachable", "{err}");
     assert_eq!(err.kind(), shogen::error::ErrorKind::Internal);
 }
 
