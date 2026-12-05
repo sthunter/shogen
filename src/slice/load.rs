@@ -30,10 +30,16 @@ pub fn load(
     id: &ItemId,
     registry: &Registry,
     now: Timestamp,
+    probe_git: bool,
 ) -> Result<Loaded, Error> {
     // Never `load_snapshot` here: it opens its own transaction, and the
     // caller already holds one.
-    let snapshot = snapshot::load_snapshot_in_tx(conn, project)?;
+    let mut snapshot = snapshot::load_snapshot_in_tx(conn, project)?;
+    // Read paths (`show`, `prompt`) ask git whether done items are merged.
+    // `claim` holds the write lock, so it passes false and spawns nothing.
+    if probe_git {
+        snapshot.git = crate::project::git::probe_merged(&snapshot);
+    }
     if snapshot.item(id).is_none() {
         return Err(Error::ItemNotFound { id: id.to_string() });
     }

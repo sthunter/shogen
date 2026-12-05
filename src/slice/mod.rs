@@ -245,7 +245,12 @@ pub fn build(loaded: &Loaded, id: &ItemId) -> Result<Slice, Error> {
 
     // 1b: the recorded commit range, when the project has a repo.
     if let Some(git) = githeads::item_git(snapshot, id) {
-        let done = git.done.as_ref().map(|d| d.head.clone());
+        // A done recorded in another repo than the base has no range with it.
+        let done = git
+            .done
+            .as_ref()
+            .filter(|d| d.repo == git.base.repo)
+            .map(|d| d.head.clone());
         sections.push(Section::Commits(CommitsSection {
             repo: git.base.repo.clone(),
             base: git.base.head.clone(),
@@ -428,7 +433,7 @@ pub fn show(
     now: Timestamp,
 ) -> Result<Rendered, Error> {
     read(store.conn(), |conn| {
-        let loaded = load::load(conn, project, id, registry, now)?;
+        let loaded = load::load(conn, project, id, registry, now, true)?;
         Ok(render_show(&build(&loaded, id)?, now))
     })
 }
@@ -454,7 +459,8 @@ pub fn prompt_in_tx(
     registry: &Registry,
     now: Timestamp,
 ) -> Result<Rendered, Error> {
-    let loaded = load::load(conn, project, id, registry, now)?;
+    // No git probe: `claim` calls this inside its write transaction.
+    let loaded = load::load(conn, project, id, registry, now, false)?;
     Ok(render_prompt(&build(&loaded, id)?, now))
 }
 

@@ -44,11 +44,18 @@ pub fn load_snapshot(conn: &Connection, project: &Project) -> Result<Snapshot, E
     let result = load(conn, project);
     // Nothing was written, so ending the transaction cannot lose anything.
     conn.execute_batch("COMMIT")?;
-    result
+    let mut snapshot = result?;
+    // The one place derived state reads git: ask once, here, after the read
+    // transaction has ended, so every check after this is a pure function of
+    // the snapshot. Never inside a write transaction (below): git must not
+    // run while the store's write lock is held.
+    snapshot.git = crate::project::git::probe_merged(&snapshot);
+    Ok(snapshot)
 }
 
 /// Same as [`load_snapshot`], for callers that already hold an open
-/// transaction (e.g. `claim` inside `Store::write`).
+/// transaction (e.g. `claim` inside `Store::write`). It makes no git call, so
+/// `snapshot.git` is empty and `merged` checks read as "not yet checked".
 pub fn load_snapshot_in_tx(conn: &Connection, project: &Project) -> Result<Snapshot, Error> {
     load(conn, project)
 }
@@ -98,7 +105,7 @@ fn load(conn: &Connection, project: &Project) -> Result<Snapshot, Error> {
         }
     }
 
-    let mut snapshot = Snapshot {
+    Ok(Snapshot {
         project: project.clone(),
         items,
         depends,
@@ -106,11 +113,7 @@ fn load(conn: &Connection, project: &Project) -> Result<Snapshot, Error> {
         plans: load_plans(conn, project.id)?,
         events: load_events(conn, project.id)?,
         git: GitFacts::default(),
-    };
-    // The one place derived state reads git: ask once, here, so every check
-    // after this is a pure function of the snapshot.
-    snapshot.git = crate::project::git::probe_merged(&snapshot);
-    Ok(snapshot)
+    })
 }
 
 fn load_plans(conn: &Connection, project_id: i64) -> Result<BTreeMap<ItemId, Plan>, Error> {

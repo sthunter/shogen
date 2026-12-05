@@ -405,7 +405,17 @@ fn prepare(
 ) -> Result<Prepared, Error> {
     let parsed = parse::parse(text);
     let defaults = crate::item::default_checks(conn, &snapshot.project)?;
-    let (spec, mut errors) = validate::validate(&parsed, snapshot, registry, &defaults);
+    let (mut spec, mut errors) = validate::validate(&parsed, snapshot, registry, &defaults);
+    // A plan already in the store keeps its own item_checks when the file has
+    // no such key: the project default (T-11) is for new plans only, so a
+    // re-import never changes items that were created earlier.
+    if let Some(id) = &spec.header.id
+        && snapshot.plans.contains_key(id)
+        && let Some(plan) = plans::find_plan(conn, project.id, id)?
+        && plan.item_checks != defaults
+    {
+        (spec, errors) = validate::validate(&parsed, snapshot, registry, &plan.item_checks);
+    }
     let mut warnings = parsed.warnings.clone();
     let record = match &spec.header.id {
         Some(id) if snapshot.plans.contains_key(id) => plans::find_plan(conn, project.id, id)?,

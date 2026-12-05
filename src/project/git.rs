@@ -152,6 +152,9 @@ pub fn workspace(
         }));
     }
     match repos.as_slice() {
+        // A repo that was moved or deleted (or sits on an unmounted volume)
+        // has nothing to read: record nothing rather than fail the command.
+        [only] if !Path::new(&only.path).is_dir() => Ok(None),
         [only] => Ok(Some(Workspace {
             repo: only.label.clone(),
             repo_path: PathBuf::from(&only.path),

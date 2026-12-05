@@ -402,6 +402,15 @@ fn commit_check(ctx: &CheckCtx<'_>, target: Target<'_>) -> CheckResult {
         Ok(subject) => subject,
         Err(result) => return result,
     };
+    if done.repo != git.base.repo {
+        return CheckResult::new(
+            CheckStatus::Failed,
+            format!(
+                "claimed in repo {} but done in repo {}; run done from the repo the work was in",
+                git.base.repo, done.repo
+            ),
+        );
+    }
     if done.head == git.base.head {
         return CheckResult::new(
             CheckStatus::Failed,
@@ -413,7 +422,11 @@ fn commit_check(ctx: &CheckCtx<'_>, target: Target<'_>) -> CheckResult {
     }
     let range = format!(
         "{}..{}",
-        githeads::short(&git.base.head),
+        if git.base.head.is_empty() {
+            "(no commits)"
+        } else {
+            githeads::short(&git.base.head)
+        },
         githeads::short(&done.head)
     );
     match (done.clean, &done.allow_dirty_reason) {

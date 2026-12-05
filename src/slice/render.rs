@@ -185,7 +185,15 @@ fn capped(part: &Capped, plan: &ItemId) -> String {
 fn commits_section(c: &CommitsSection) -> String {
     let mut lines = vec![format!("## Commits (repo {})", c.repo), String::new()];
     match &c.done {
+        // An empty base means the repo had no commits at claim.
+        Some(done) if c.base.is_empty() => lines.push(format!(
+            "- Item range: every commit up to {done} (the repo had none at claim): `git log {done}`"
+        )),
         Some(done) => lines.push(format!("- Item range: `git diff {}..{done}`", c.base)),
+        None if c.base.is_empty() => lines.push(
+            "- Base: none (the repo had no commits at claim; `git log` shows the work so far)"
+                .to_string(),
+        ),
         None => lines.push(format!(
             "- Base: {} (not done yet: `git diff {}..HEAD` shows the work so far)",
             c.base, c.base

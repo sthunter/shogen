@@ -269,9 +269,13 @@ pub fn done(
         let next_state = validated.transition.to.unwrap_or(item.state);
 
         // Refuse before writing anything. Reads only: `status --porcelain`.
+        // Operator items have no commit and no git check, so the tree is
+        // none of their business.
         let dirty = match git.workspace {
-            Some(ws) => git::dirty_paths(&ws.work_dir)?,
-            None => Vec::new(),
+            Some(ws) if item.kind == crate::model::ItemKind::Task => {
+                git::dirty_paths(&ws.work_dir)?
+            }
+            _ => Vec::new(),
         };
         let allow_reason = git.allow_dirty.map(str::trim).filter(|r| !r.is_empty());
         if !dirty.is_empty() && allow_reason.is_none() {
@@ -877,8 +881,12 @@ fn record_head(
     let Some(ws) = workspace else {
         return Ok(None);
     };
-    let Some(head) = git::head(&ws.work_dir)? else {
-        return Ok(None);
+    let head = match git::head(&ws.work_dir)? {
+        Some(head) => head,
+        // An unborn HEAD at claim is still a base: the empty string means
+        // "no commits yet", so the first commit counts as a commit.
+        None if phase == Phase::Claim => String::new(),
+        None => return Ok(None),
     };
     let (clean, reason) = tree.unwrap_or((true, None));
     events::insert(

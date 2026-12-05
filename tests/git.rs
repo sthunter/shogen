@@ -367,3 +367,51 @@ fn a_project_with_no_repo_makes_no_git_calls() {
         .unwrap();
     assert_eq!(checks, "[]");
 }
+
+#[test]
+fn an_operator_item_can_be_done_with_a_dirty_tree() {
+    let f = Fixture::new(r#"["commit"]"#);
+    f.ok(&["add", "Review", "--kind", "operator"]);
+    f.ok(&["triage", "OP-1", "ready"]);
+    f.ok(&["claim", "OP-1"]);
+    std::fs::write(f.repo.join("wip.txt"), "wip").unwrap();
+    let mut cmd = f.w.shogen(&f.repo);
+    cmd.args(["--json", "done", "OP-1", "--handoff", "-"])
+        .write_stdin(handoff());
+    let out = cmd.output().unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+}
+
+#[test]
+fn a_missing_repo_path_records_nothing_instead_of_failing() {
+    let f = Fixture::new(r#"["commit"]"#);
+    let moved = f.w.root().join("moved");
+    std::fs::rename(&f.repo, &moved).unwrap();
+    let outside = f.w.root();
+    let (code, value) = f.run(&outside, &["--project", "alpha", "claim", "T-1"]);
+    assert_eq!(code, 0, "{value}");
+    assert_eq!(f.git_heads().len(), 0);
+}
+
+#[test]
+fn a_claim_before_the_first_commit_still_passes_commit_after_one() {
+    let w = World::new();
+    let repo = w.root().join("fresh");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    w.shogen(&repo).args(["init", "alpha"]).assert().success();
+    let f = Fixture { w, repo };
+    f.ok(&["add", "Work"]);
+    f.w.sql(r#"UPDATE items SET checks = '["commit"]' WHERE id = 'T-1'"#);
+    f.ok(&["triage", "T-1", "ready"]);
+    f.ok(&["claim", "T-1"]);
+    f.commit("first.txt");
+    let done = f.ok_done(&[]);
+    assert_eq!(done["accepted"], true, "{done}");
+    assert_eq!(f.check("commit").0, "passed");
+}
