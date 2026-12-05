@@ -53,11 +53,24 @@ pub fn load_snapshot(conn: &Connection, project: &Project) -> Result<Snapshot, E
     Ok(snapshot)
 }
 
+/// Git answers for `project`, taken outside any write transaction. A verb
+/// that writes calls this first, then passes the result to
+/// [`load_snapshot_in_tx`], so git never runs under the store's write lock.
+pub fn probe_git(conn: &Connection, project: &Project) -> Result<GitFacts, Error> {
+    Ok(load_snapshot(conn, project)?.git)
+}
+
 /// Same as [`load_snapshot`], for callers that already hold an open
-/// transaction (e.g. `claim` inside `Store::write`). It makes no git call, so
-/// `snapshot.git` is empty and `merged` checks read as "not yet checked".
-pub fn load_snapshot_in_tx(conn: &Connection, project: &Project) -> Result<Snapshot, Error> {
-    load(conn, project)
+/// transaction (e.g. `claim` inside `Store::write`). It makes no git call:
+/// the caller passes the facts it took earlier with [`probe_git`].
+pub fn load_snapshot_in_tx(
+    conn: &Connection,
+    project: &Project,
+    git: &GitFacts,
+) -> Result<Snapshot, Error> {
+    let mut snapshot = load(conn, project)?;
+    snapshot.git = git.clone();
+    Ok(snapshot)
 }
 
 fn load(conn: &Connection, project: &Project) -> Result<Snapshot, Error> {

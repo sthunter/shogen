@@ -415,3 +415,60 @@ fn a_claim_before_the_first_commit_still_passes_commit_after_one() {
     assert_eq!(done["accepted"], true, "{done}");
     assert_eq!(f.check("commit").0, "passed");
 }
+
+/// T-2 depends on T-1, both `merged`-checked; T-1 is claimed on a task
+/// branch, committed and done there.
+fn merged_upstream() -> Fixture {
+    let f = Fixture::new(r#"["merged"]"#);
+    f.ok(&["add", "Second"]);
+    f.w.sql(
+        r#"UPDATE items SET checks = '["merged"]' WHERE id = 'T-2';
+           INSERT INTO edges (project_id, from_id, to_id, type, attrs, created_at)
+           VALUES (1, 'T-2', 'T-1', 'depends', '{}', 't');"#,
+    );
+    f.ok(&["triage", "T-2", "ready"]);
+    git(&f.repo, &["checkout", "-q", "-b", "task/T-1-work"]);
+    f.ok(&["claim", "T-1"]);
+    f.commit("a.txt");
+    f.ok_done(&[]);
+    f
+}
+
+#[test]
+fn claim_of_a_dependent_waits_for_the_merge_then_works() {
+    let f = merged_upstream();
+    // Done but only on its branch: the upstream isn't accepted yet.
+    let (code, v) = f.run(&f.repo, &["claim", "T-2"]);
+    assert_eq!(code, 4, "{v}");
+    assert_eq!(v["error"]["code"], "not_ready");
+
+    git(&f.repo, &["checkout", "-q", "main"]);
+    git(&f.repo, &["merge", "-q", "task/T-1-work"]);
+    // `prompt` says the upstream is accepted, and so does `claim`, which
+    // takes git's answer before its write lock.
+    let prompt = f.w.text(&f.repo, &["prompt", "T-2"]);
+    assert!(prompt.contains("T-1"), "{prompt}");
+    let claimed = f.ok(&["claim", "T-2"]);
+    assert_eq!(claimed["id"], "T-2", "{claimed}");
+}
+
+#[test]
+fn approve_accepts_a_plan_whose_items_are_merged() {
+    let f = merged_upstream();
+    f.w.sql(
+        "UPDATE items SET state = 'cancelled' WHERE id = 'T-2';
+         INSERT INTO plans (project_id, id, title, status, created_at, updated_at)
+         VALUES (1, 'PLAN-1', 'P', 'active', 't', 't');
+         INSERT INTO edges (project_id, from_id, to_id, type, attrs, created_at)
+         VALUES (1, 'T-1', 'PLAN-1', 'plan', '{\"ord\":1}', 't'),
+                (1, 'T-2', 'PLAN-1', 'plan', '{\"ord\":2}', 't');",
+    );
+    git(&f.repo, &["checkout", "-q", "main"]);
+    // Done but not merged: refused, listing T-1.
+    let (code, v) = f.run(&f.repo, &["approve", "PLAN-1"]);
+    assert_eq!(code, 4, "{v}");
+    assert_eq!(v["error"]["code"], "plan_not_finished");
+    git(&f.repo, &["merge", "-q", "task/T-1-work"]);
+    let (code, v) = f.run(&f.repo, &["approve", "PLAN-1"]);
+    assert_eq!(code, 0, "{v}");
+}

@@ -6,6 +6,7 @@ use jiff::Timestamp;
 use rusqlite::Connection;
 
 use crate::derive::checks::Registry;
+use crate::derive::githeads::GitFacts;
 use crate::derive::{Evaluation, Snapshot, evaluate};
 use crate::error::Error;
 use crate::model::{ItemId, Note, PlanRecord, PlanVersion, Project};
@@ -30,16 +31,21 @@ pub fn load(
     id: &ItemId,
     registry: &Registry,
     now: Timestamp,
-    probe_git: bool,
+    git: Option<&GitFacts>,
 ) -> Result<Loaded, Error> {
     // Never `load_snapshot` here: it opens its own transaction, and the
     // caller already holds one.
-    let mut snapshot = snapshot::load_snapshot_in_tx(conn, project)?;
-    // Read paths (`show`, `prompt`) ask git whether done items are merged.
-    // `claim` holds the write lock, so it passes false and spawns nothing.
-    if probe_git {
-        snapshot.git = crate::project::git::probe_merged(&snapshot);
-    }
+    // Read paths (`show`, `prompt`) pass None and ask git whether done items
+    // are merged. `claim` holds the write lock, so it passes the facts it took
+    // before the transaction opened and spawns nothing.
+    let snapshot = match git {
+        Some(facts) => snapshot::load_snapshot_in_tx(conn, project, facts)?,
+        None => {
+            let mut snapshot = snapshot::load_snapshot_in_tx(conn, project, &GitFacts::default())?;
+            snapshot.git = crate::project::git::probe_merged(&snapshot);
+            snapshot
+        }
+    };
     if snapshot.item(id).is_none() {
         return Err(Error::ItemNotFound { id: id.to_string() });
     }

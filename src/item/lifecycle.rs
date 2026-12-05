@@ -58,6 +58,9 @@ pub fn claim(
     now: Timestamp,
 ) -> Result<Claimed, Error> {
     let now_str = time::format(now);
+    // Git is asked before the write lock is taken; the transaction only uses
+    // the answers, so readiness and the stored prompt match `show`/`prompt`.
+    let git = snapshot::probe_git(store.conn(), project)?;
     store.write(|tx| {
         let item = find_item_or_err(tx, project.id, id)?;
         let validated = transitions::validate(
@@ -72,7 +75,7 @@ pub fn claim(
         )?;
         let next_state = validated.transition.to.unwrap_or(item.state);
 
-        let snap = snapshot::load_snapshot_in_tx(tx, project)?;
+        let snap = snapshot::load_snapshot_in_tx(tx, project, &git)?;
         let eval = evaluate(&snap, registry, now);
         let view = eval.item(id).ok_or_else(|| Error::StoreCorrupt {
             message: format!("{id} vanished from snapshot"),
@@ -93,7 +96,7 @@ pub fn claim(
 
         // Built before the state changes, so it matches `prompt` run just
         // before the claim.
-        let prompt = slice::prompt_in_tx(tx, project, id, registry, now)?;
+        let prompt = slice::prompt_in_tx(tx, project, id, registry, now, &git)?;
 
         if !items::claim_item(tx, project.id, id, actor, &now_str)? {
             return Err(Error::StoreCorrupt {
@@ -254,6 +257,7 @@ pub fn done(
     now: Timestamp,
 ) -> Result<Completed, Error> {
     let now_str = time::format(now);
+    let facts = snapshot::probe_git(store.conn(), project)?;
     store.write(|tx| {
         let item = find_item_or_err(tx, project.id, id)?;
         let validated = transitions::validate(
@@ -334,7 +338,7 @@ pub fn done(
         )?;
 
         // Acceptance is derived, never stored: evaluate right after the write.
-        let snap = snapshot::load_snapshot_in_tx(tx, project)?;
+        let snap = snapshot::load_snapshot_in_tx(tx, project, &facts)?;
         let eval = evaluate(&snap, registry, now);
         let accepted = eval.item(id).is_some_and(|v| v.accepted);
 
@@ -661,6 +665,7 @@ pub fn close(
     now: Timestamp,
 ) -> Result<Closed, Error> {
     let now_str = time::format(now);
+    let git = snapshot::probe_git(store.conn(), project)?;
     store.write(|tx| {
         let item = find_item_or_err(tx, project.id, id)?;
         let validated = transitions::validate(
@@ -676,7 +681,7 @@ pub fn close(
         let next_state = validated.transition.to.unwrap_or(item.state);
         let reason = validated.reason.unwrap_or_default();
 
-        let snap = snapshot::load_snapshot_in_tx(tx, project)?;
+        let snap = snapshot::load_snapshot_in_tx(tx, project, &git)?;
         let eval = evaluate(&snap, registry, now);
         let waived: Vec<String> = eval
             .item(id)
@@ -781,6 +786,7 @@ pub fn waive(
     now: Timestamp,
 ) -> Result<Waived, Error> {
     let now_str = time::format(now);
+    let git = snapshot::probe_git(store.conn(), project)?;
     store.write(|tx| {
         let item = find_item_or_err(tx, project.id, id)?;
         let validated = transitions::validate(
@@ -811,7 +817,7 @@ pub fn waive(
                 (WAIVED_EVENT, "check", name.clone(), format!("check {name}"))
             }
             Waiver::Dep(up) => {
-                let snap = snapshot::load_snapshot_in_tx(tx, project)?;
+                let snap = snapshot::load_snapshot_in_tx(tx, project, &git)?;
                 if !snap.upstreams(id).contains(&up) {
                     return Err(Error::InvalidValue {
                         field: "dep".to_string(),

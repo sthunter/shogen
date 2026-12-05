@@ -251,13 +251,20 @@ pub fn build(loaded: &Loaded, id: &ItemId) -> Result<Slice, Error> {
             .as_ref()
             .filter(|d| d.repo == git.base.repo)
             .map(|d| d.head.clone());
+        // The latest session's own range is judged against its own claim's
+        // repo, which can differ from the base's.
+        let session_done = git
+            .done
+            .as_ref()
+            .filter(|d| d.repo == git.claim.repo)
+            .map(|d| d.head.clone());
         sections.push(Section::Commits(CommitsSection {
             repo: git.base.repo.clone(),
             base: git.base.head.clone(),
-            done: done.clone(),
+            done,
             session: git.is_reclaimed().then(|| SessionRange {
                 claim: git.claim.head.clone(),
-                done,
+                done: session_done,
             }),
         }));
     }
@@ -433,7 +440,7 @@ pub fn show(
     now: Timestamp,
 ) -> Result<Rendered, Error> {
     read(store.conn(), |conn| {
-        let loaded = load::load(conn, project, id, registry, now, true)?;
+        let loaded = load::load(conn, project, id, registry, now, None)?;
         Ok(render_show(&build(&loaded, id)?, now))
     })
 }
@@ -447,7 +454,8 @@ pub fn prompt(
     now: Timestamp,
 ) -> Result<Rendered, Error> {
     read(store.conn(), |conn| {
-        prompt_in_tx(conn, project, id, registry, now)
+        let loaded = load::load(conn, project, id, registry, now, None)?;
+        Ok(render_prompt(&build(&loaded, id)?, now))
     })
 }
 
@@ -458,9 +466,12 @@ pub fn prompt_in_tx(
     id: &ItemId,
     registry: &Registry,
     now: Timestamp,
+    git: &crate::derive::githeads::GitFacts,
 ) -> Result<Rendered, Error> {
-    // No git probe: `claim` calls this inside its write transaction.
-    let loaded = load::load(conn, project, id, registry, now, false)?;
+    // No git probe: `claim` calls this inside its write transaction, with the
+    // facts it took before the transaction opened, so the prompt matches what
+    // `shogen prompt` printed.
+    let loaded = load::load(conn, project, id, registry, now, Some(git))?;
     Ok(render_prompt(&build(&loaded, id)?, now))
 }
 

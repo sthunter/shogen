@@ -201,6 +201,14 @@ fn commits_section(c: &CommitsSection) -> String {
     }
     if let Some(s) = &c.session {
         match &s.done {
+            // An empty claim head means the repo had no commits then.
+            Some(done) if s.claim.is_empty() => lines.push(format!(
+                "- Latest session: every commit up to {done} (the repo had none at its claim): `git log {done}`"
+            )),
+            None if s.claim.is_empty() => lines.push(
+                "- Latest session started with no commits in the repo (the item was released or reopened and claimed again)"
+                    .to_string(),
+            ),
             Some(done) => lines.push(format!(
                 "- Latest session: `git diff {}..{done}` (the item was released or reopened and claimed again)",
                 s.claim
@@ -495,4 +503,35 @@ fn protocol(slice: &Slice) -> String {
     lines.extend(HANDOFF_HEADINGS.iter().map(|h| format!("## {h}")));
     lines.push("```".to_string());
     lines.join("\n")
+}
+
+#[cfg(test)]
+mod commit_tests {
+    use super::*;
+    use crate::slice::SessionRange;
+
+    fn section(claim: &str, done: Option<&str>) -> String {
+        commits_section(&CommitsSection {
+            repo: "api".to_string(),
+            base: "aaa".to_string(),
+            done: None,
+            session: Some(SessionRange {
+                claim: claim.to_string(),
+                done: done.map(str::to_string),
+            }),
+        })
+    }
+
+    #[test]
+    fn an_unborn_claim_never_renders_a_bare_range() {
+        let text = section("", Some("abc123"));
+        assert!(!text.contains("git diff ..abc123"), "{text}");
+        assert!(text.contains("git log abc123"), "{text}");
+        assert!(!section("", None).contains("git diff .."));
+    }
+
+    #[test]
+    fn a_session_with_a_claim_renders_its_range() {
+        assert!(section("bbb", Some("ccc")).contains("`git diff bbb..ccc`"));
+    }
 }
