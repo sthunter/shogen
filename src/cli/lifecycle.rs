@@ -10,16 +10,19 @@ use clap::builder::PossibleValuesParser;
 use serde::Serialize;
 use shogen::Error;
 use shogen::derive::checks::Registry;
+use shogen::derive::githeads::short;
 use shogen::item::lifecycle::{
-    self, Cancelled, Claimed, Closed, Completed, Released, Reopened, Triaged, Waived, Waiver,
+    self, Cancelled, Claimed, Closed, Completed, DoneGit, Released, Reopened, Triaged, Waived,
+    Waiver,
 };
 use shogen::model::{ItemId, Named, Note, NoteKind, Triage};
 use shogen::output::Render;
 use shogen::plan::{self, Approved};
+use shogen::project::git;
 use shogen::store::Store;
 
 use super::item::ActorArg;
-use super::{Ctx, emit};
+use super::{Ctx, current_dir, emit};
 
 // ---------------------------------------------------------------------- args
 
@@ -62,6 +65,12 @@ pub struct DoneArgs {
     pub id: String,
     #[command(flatten)]
     pub handoff: HandoffArgs,
+    /// Finish even though the git worktree has uncommitted changes. Needs --reason.
+    #[arg(long, requires = "reason")]
+    pub allow_dirty: bool,
+    /// Why the dirty worktree is acceptable; kept with the done record.
+    #[arg(long, value_name = "TEXT", requires = "allow_dirty")]
+    pub reason: Option<String>,
     #[command(flatten)]
     pub actor: ActorArg,
 }
@@ -161,7 +170,16 @@ pub fn claim(store: &mut Store, ctx: &Ctx<'_>, args: &ClaimArgs) -> Result<Strin
     let id = ItemId::parse_item(&args.id)?;
     let now = ctx.now()?;
     let actor = ctx.actor(args.actor.actor.as_deref());
-    let claimed = lifecycle::claim(store, &project, &id, &actor, &Registry::builtin(), now)?;
+    let workspace = git::workspace(store.conn(), &project, &current_dir()?)?;
+    let claimed = lifecycle::claim(
+        store,
+        &project,
+        &id,
+        &actor,
+        &Registry::builtin(),
+        workspace.as_ref(),
+        now,
+    )?;
     emit(&ClaimResult(claimed), ctx.json)
 }
 
@@ -181,6 +199,7 @@ pub fn done(store: &mut Store, ctx: &Ctx<'_>, args: &DoneArgs) -> Result<String,
     let now = ctx.now()?;
     let actor = ctx.actor(args.actor.actor.as_deref());
     let handoff = read_handoff(&args.handoff)?;
+    let workspace = git::workspace(store.conn(), &project, &current_dir()?)?;
     let completed = lifecycle::done(
         store,
         &project,
@@ -188,6 +207,10 @@ pub fn done(store: &mut Store, ctx: &Ctx<'_>, args: &DoneArgs) -> Result<String,
         handoff.as_deref(),
         &actor,
         &Registry::builtin(),
+        DoneGit {
+            workspace: workspace.as_ref(),
+            allow_dirty: args.reason.as_deref().filter(|_| args.allow_dirty),
+        },
         now,
     )?;
     emit(&DoneResult(completed), ctx.json)
@@ -344,7 +367,11 @@ pub struct ClaimResult(pub Claimed);
 
 impl Render for ClaimResult {
     fn render_text(&self) -> String {
-        format!("claimed {} (owner: {})", self.0.id, self.0.owner)
+        let head = match &self.0.head {
+            Some(head) => format!(", HEAD {}", short(head)),
+            None => String::new(),
+        };
+        format!("claimed {} (owner: {}{head})", self.0.id, self.0.owner)
     }
 }
 
@@ -372,7 +399,14 @@ impl Render for DoneResult {
         } else {
             "awaiting checks"
         };
-        with_warnings(format!("done {} ({status})", self.0.id), &self.0.warnings)
+        let head = match &self.0.head {
+            Some(head) => format!(", HEAD {}", short(head)),
+            None => String::new(),
+        };
+        with_warnings(
+            format!("done {} ({status}{head})", self.0.id),
+            &self.0.warnings,
+        )
     }
 }
 

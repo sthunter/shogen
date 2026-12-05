@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use rusqlite::{Connection, params, params_from_iter};
 use serde_json::Value;
 
+use crate::derive::githeads::GitFacts;
 use crate::derive::{Event, PlanSlot, Snapshot};
 use crate::error::Error;
 use crate::model::{ItemId, Named, Plan, PlanStatus, Project};
@@ -22,6 +23,7 @@ pub const PAYLOAD_KINDS: &[&str] = &[
     "approved",
     "verified",
     "revision_pending",
+    "git_head",
 ];
 
 fn corrupt(e: Error) -> Error {
@@ -42,13 +44,33 @@ pub fn load_snapshot(conn: &Connection, project: &Project) -> Result<Snapshot, E
     let result = load(conn, project);
     // Nothing was written, so ending the transaction cannot lose anything.
     conn.execute_batch("COMMIT")?;
-    result
+    let mut snapshot = result?;
+    // The one place derived state reads git: ask once, here, after the read
+    // transaction has ended, so every check after this is a pure function of
+    // the snapshot. Never inside a write transaction (below): git must not
+    // run while the store's write lock is held.
+    snapshot.git = crate::project::git::probe_merged(&snapshot);
+    Ok(snapshot)
+}
+
+/// Git answers for `project`, taken outside any write transaction. A verb
+/// that writes calls this first, then passes the result to
+/// [`load_snapshot_in_tx`], so git never runs under the store's write lock.
+pub fn probe_git(conn: &Connection, project: &Project) -> Result<GitFacts, Error> {
+    Ok(load_snapshot(conn, project)?.git)
 }
 
 /// Same as [`load_snapshot`], for callers that already hold an open
-/// transaction (e.g. `claim` inside `Store::write`).
-pub fn load_snapshot_in_tx(conn: &Connection, project: &Project) -> Result<Snapshot, Error> {
-    load(conn, project)
+/// transaction (e.g. `claim` inside `Store::write`). It makes no git call:
+/// the caller passes the facts it took earlier with [`probe_git`].
+pub fn load_snapshot_in_tx(
+    conn: &Connection,
+    project: &Project,
+    git: &GitFacts,
+) -> Result<Snapshot, Error> {
+    let mut snapshot = load(conn, project)?;
+    snapshot.git = git.clone();
+    Ok(snapshot)
 }
 
 fn load(conn: &Connection, project: &Project) -> Result<Snapshot, Error> {
@@ -103,23 +125,26 @@ fn load(conn: &Connection, project: &Project) -> Result<Snapshot, Error> {
         plan_of,
         plans: load_plans(conn, project.id)?,
         events: load_events(conn, project.id)?,
+        git: GitFacts::default(),
     })
 }
 
 fn load_plans(conn: &Connection, project_id: i64) -> Result<BTreeMap<ItemId, Plan>, Error> {
-    let mut stmt =
-        conn.prepare("SELECT id, title, status, checks FROM plans WHERE project_id = ?1")?;
+    let mut stmt = conn.prepare(
+        "SELECT id, title, status, checks, merge_target FROM plans WHERE project_id = ?1",
+    )?;
     let rows = stmt.query_map(params![project_id], |r| {
         Ok((
             r.get::<_, String>(0)?,
             r.get::<_, String>(1)?,
             r.get::<_, String>(2)?,
             r.get::<_, String>(3)?,
+            r.get::<_, Option<String>>(4)?,
         ))
     })?;
     let mut plans = BTreeMap::new();
     for row in rows {
-        let (id, title, status, checks) = row?;
+        let (id, title, status, checks, merge_target) = row?;
         let id = parse_id(&id)?;
         let status = PlanStatus::parse(&status).map_err(corrupt)?;
         let checks: Vec<String> =
@@ -133,6 +158,7 @@ fn load_plans(conn: &Connection, project_id: i64) -> Result<BTreeMap<ItemId, Pla
                 title,
                 status,
                 checks,
+                merge_target,
             },
         );
     }

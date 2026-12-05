@@ -36,6 +36,7 @@ impl Fx {
                 plan_of: BTreeMap::new(),
                 plans: BTreeMap::new(),
                 events: Vec::new(),
+                git: Default::default(),
             },
         }
     }
@@ -89,6 +90,7 @@ impl Fx {
             title: format!("Title of {plan_id}"),
             status,
             checks: checks.iter().map(ToString::to_string).collect(),
+            merge_target: None,
         };
         self.snap.plans.insert(plan.id.clone(), plan);
         self

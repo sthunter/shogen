@@ -104,7 +104,7 @@ pub const KEYS: &[KeySpec] = &[
     required("id", Scope::Plan, "The plan's ID, such as PLAN-1"),
     key("track", Scope::Plan, Allowed::Text, KeyDefault::Empty("none"), "A label for grouping the plan in lists"),
     key("checks", Scope::Plan, Allowed::CheckList, KeyDefault::Value("[operator]"), "The plan's own checks, which must pass once every item is accepted; the default `operator` is your approval (`shogen approve`). A re-import that omits it keeps the stored checks"),
-    key("item_checks", Scope::Plan, Allowed::CheckList, KeyDefault::Rule("the project default ([] until T-11)"), "The default checks for the plan's items"),
+    key("item_checks", Scope::Plan, Allowed::CheckList, KeyDefault::Rule("the project default ([commit] with a repo, else [])"), "The default checks for the plan's items"),
     key("merge_target", Scope::Plan, Allowed::Text, KeyDefault::Empty("main"), "The branch the merged check looks at"),
     key("base", Scope::Plan, Allowed::Integer, KeyDefault::Empty("none"), "The store version this file was revised from; omitted on a first import"),
 
@@ -145,12 +145,7 @@ pub const REMOVED: &[(&str, &str)] = &[
 /// Check names a later package implements, and which one. A name in a
 /// plan that the build doesn't register is `check_unknown`; this table
 /// only makes the message say when it arrives.
-pub const PLANNED_CHECKS: &[(&str, &str)] = &[
-    ("commit", "T-11"),
-    ("merged", "T-11"),
-    ("code-review", "T-17"),
-    ("verify", "T-25"),
-];
+pub const PLANNED_CHECKS: &[(&str, &str)] = &[("code-review", "T-17"), ("verify", "T-25")];
 
 pub fn spec(scope: Scope, key: &str) -> Option<&'static KeySpec> {
     KEYS.iter().find(|k| k.scope == scope && k.key == key)
@@ -229,6 +224,6 @@ mod tests {
         assert!(unknown_key_message("refs", Scope::Item).contains("T-16"));
         assert!(unknown_key_message("tags", Scope::Item).contains("revision 7"));
         assert!(unknown_key_message("bogus", Scope::Item).contains("allowed: id, summary"));
-        assert!(unknown_check_message("merged").contains("T-11"));
+        assert!(unknown_check_message("verify").contains("T-25"));
     }
 }

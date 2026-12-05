@@ -8,7 +8,10 @@
 use jiff::Timestamp;
 use serde::Serialize;
 
-use super::{Capped, ItemSection, PlanSection, Pointer, Pointers, Section, Slice, UpstreamEntry};
+use super::{
+    Capped, CommitsSection, ItemSection, PlanSection, Pointer, Pointers, Section, Slice,
+    UpstreamEntry,
+};
 use crate::derive::checks::CheckOutcome;
 use crate::derive::readiness::Readiness;
 use crate::model::{HANDOFF_HEADINGS, ItemId, ItemKind, Named, Note, NoteKind, Risk, State, time};
@@ -86,6 +89,7 @@ fn body(slice: &Slice, now: Timestamp) -> String {
         .map(|section| match section {
             Section::Overrides { notes } => overrides_section(notes, now),
             Section::Item(item) => item_section(item),
+            Section::Commits(c) => commits_section(c),
             Section::Plan(plan) => plan_section(plan),
             Section::Readiness(r) => readiness_section(r),
             Section::Upstream { items } => upstream_section(items, now),
@@ -176,6 +180,46 @@ fn capped(part: &Capped, plan: &ItemId) -> String {
     } else {
         part.text.clone()
     }
+}
+
+fn commits_section(c: &CommitsSection) -> String {
+    let mut lines = vec![format!("## Commits (repo {})", c.repo), String::new()];
+    match &c.done {
+        // An empty base means the repo had no commits at claim.
+        Some(done) if c.base.is_empty() => lines.push(format!(
+            "- Item range: every commit up to {done} (the repo had none at claim): `git log {done}`"
+        )),
+        Some(done) => lines.push(format!("- Item range: `git diff {}..{done}`", c.base)),
+        None if c.base.is_empty() => lines.push(
+            "- Base: none (the repo had no commits at claim; `git log` shows the work so far)"
+                .to_string(),
+        ),
+        None => lines.push(format!(
+            "- Base: {} (not done yet: `git diff {}..HEAD` shows the work so far)",
+            c.base, c.base
+        )),
+    }
+    if let Some(s) = &c.session {
+        match &s.done {
+            // An empty claim head means the repo had no commits then.
+            Some(done) if s.claim.is_empty() => lines.push(format!(
+                "- Latest session: every commit up to {done} (the repo had none at its claim): `git log {done}`"
+            )),
+            None if s.claim.is_empty() => lines.push(
+                "- Latest session started with no commits in the repo (the item was released or reopened and claimed again)"
+                    .to_string(),
+            ),
+            Some(done) => lines.push(format!(
+                "- Latest session: `git diff {}..{done}` (the item was released or reopened and claimed again)",
+                s.claim
+            )),
+            None => lines.push(format!(
+                "- Latest session started at {} (the item was released or reopened and claimed again)",
+                s.claim
+            )),
+        }
+    }
+    lines.join("\n")
 }
 
 fn readiness_section(r: &Readiness) -> String {
@@ -459,4 +503,35 @@ fn protocol(slice: &Slice) -> String {
     lines.extend(HANDOFF_HEADINGS.iter().map(|h| format!("## {h}")));
     lines.push("```".to_string());
     lines.join("\n")
+}
+
+#[cfg(test)]
+mod commit_tests {
+    use super::*;
+    use crate::slice::SessionRange;
+
+    fn section(claim: &str, done: Option<&str>) -> String {
+        commits_section(&CommitsSection {
+            repo: "api".to_string(),
+            base: "aaa".to_string(),
+            done: None,
+            session: Some(SessionRange {
+                claim: claim.to_string(),
+                done: done.map(str::to_string),
+            }),
+        })
+    }
+
+    #[test]
+    fn an_unborn_claim_never_renders_a_bare_range() {
+        let text = section("", Some("abc123"));
+        assert!(!text.contains("git diff ..abc123"), "{text}");
+        assert!(text.contains("git log abc123"), "{text}");
+        assert!(!section("", None).contains("git diff .."));
+    }
+
+    #[test]
+    fn a_session_with_a_claim_renders_its_range() {
+        assert!(section("bbb", Some("ccc")).contains("`git diff bbb..ccc`"));
+    }
 }

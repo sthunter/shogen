@@ -178,6 +178,12 @@ pub enum Error {
     #[error("cannot approve {id}: {} item(s) not yet accepted ({})", items.len(), items.join(", "))]
     PlanNotFinished { id: String, items: Vec<String> },
 
+    #[error(
+        "cannot mark {id} done: the worktree has uncommitted changes ({}); commit them, or pass --allow-dirty with --reason",
+        paths.join(", ")
+    )]
+    DirtyWorktree { id: String, paths: Vec<String> },
+
     #[error("the plan has {} validation error(s):\n{}", errors.len(), format_problems(errors))]
     PlanInvalid { errors: Vec<Problem> },
 
@@ -228,6 +234,7 @@ impl Error {
             Error::ReasonRequired { .. } => "reason_required",
             Error::PlanNotFound { .. } => "plan_not_found",
             Error::PlanNotFinished { .. } => "plan_not_finished",
+            Error::DirtyWorktree { .. } => "dirty_worktree",
             Error::PlanInvalid { .. } => "plan_invalid",
             Error::NothingToEdit => "nothing_to_edit",
             Error::StoreCorrupt { .. } => "store_corrupt",
@@ -248,6 +255,7 @@ impl Error {
             | Error::AlreadyClaimed { .. }
             | Error::InvalidTransition { .. }
             | Error::PlanNotFinished { .. }
+            | Error::DirtyWorktree { .. }
             | Error::NotReady { .. } => ErrorKind::Refused,
             Error::PlanNotFound { .. } => ErrorKind::NotFound,
             Error::PlanInvalid { .. } => ErrorKind::Validation,
@@ -318,6 +326,7 @@ impl Error {
             } => json!({ "id": id, "verb": verb, "state": state, "allowed": allowed }),
             Error::NotReady { id, reasons } => json!({ "id": id, "reasons": reasons }),
             Error::PlanNotFinished { id, items } => json!({ "id": id, "items": items }),
+            Error::DirtyWorktree { id, paths } => json!({ "id": id, "paths": paths }),
             Error::HandoffRequired { id, verb } => json!({ "id": id, "verb": verb }),
             Error::ReasonRequired { id, verb, why } => {
                 json!({ "id": id, "verb": verb, "why": why })
@@ -416,6 +425,10 @@ mod tests {
             Error::PlanNotFinished {
                 id: "PLAN-1".into(),
                 items: vec!["T-2 (open)".into()],
+            },
+            Error::DirtyWorktree {
+                id: "T-1".into(),
+                paths: vec![" M src/main.rs".into()],
             },
             Error::PlanInvalid {
                 errors: vec![Problem::new(3, "unknown_key", "x")],
