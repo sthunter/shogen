@@ -1,0 +1,13 @@
+---
+source: tests/cli.rs
+expression: value
+---
+{
+  "error": {
+    "code": "store_unreachable",
+    "details": {
+      "path": "[home]"
+    },
+    "message": "store at [home] can't be read by this process: Permission denied (os error 13). If a harness sandbox hides it, grant the store path to the harness (for example `agy --add-dir`)"
+  }
+}

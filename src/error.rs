@@ -46,6 +46,21 @@ pub enum Error {
         source: std::io::Error,
     },
 
+    /// The store directory exists or was to be created, but this process
+    /// can't access it. Usually a harness sandbox that hides `~`.
+    #[error(
+        "store at {} can't be read by this process: {source}. If a harness sandbox hides it, grant the store path to the harness (for example `agy --add-dir`)",
+        path.display()
+    )]
+    StoreUnreachable {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+
+    #[error("{} exists but is not a directory", path.display())]
+    StoreNotDir { path: PathBuf },
+
     #[error("database error: {0}")]
     Db(#[from] rusqlite::Error),
 
@@ -202,6 +217,8 @@ impl Error {
             Error::NoHomeDir => "no_home_dir",
             Error::Usage { .. } => "usage",
             Error::StoreIo { .. } => "store_io",
+            Error::StoreUnreachable { .. } => "store_unreachable",
+            Error::StoreNotDir { .. } => "store_not_dir",
             Error::Db(_) => "store_io",
             Error::MigrationFailed { .. } => "migration_failed",
             Error::StoreTooNew { .. } => "store_too_new",
@@ -247,6 +264,8 @@ impl Error {
             Error::NoHomeDir => ErrorKind::Internal,
             Error::Usage { .. } => ErrorKind::Usage,
             Error::StoreIo { .. } => ErrorKind::Internal,
+            Error::StoreUnreachable { .. } => ErrorKind::Internal,
+            Error::StoreNotDir { .. } => ErrorKind::Internal,
             Error::Db(_) => ErrorKind::Internal,
             Error::MigrationFailed { .. } => ErrorKind::Internal,
             Error::StoreTooNew { .. }
@@ -288,7 +307,9 @@ impl Error {
     /// nothing to add), so callers never have to handle `null`.
     pub fn details(&self) -> Value {
         match self {
-            Error::StoreIo { path, .. } => json!({ "path": path }),
+            Error::StoreIo { path, .. }
+            | Error::StoreUnreachable { path, .. }
+            | Error::StoreNotDir { path } => json!({ "path": path }),
             Error::MigrationFailed { version, .. } => json!({ "version": version }),
             Error::StoreTooNew { found, supported } => {
                 json!({ "found": found, "supported": supported })
@@ -389,6 +410,13 @@ mod tests {
             Error::StoreIo {
                 path: PathBuf::from("/x"),
                 source: std::io::Error::other("boom"),
+            },
+            Error::StoreUnreachable {
+                path: PathBuf::from("/x"),
+                source: std::io::Error::other("boom"),
+            },
+            Error::StoreNotDir {
+                path: PathBuf::from("/x"),
             },
             Error::Db(rusqlite::Error::InvalidQuery),
             Error::MigrationFailed {

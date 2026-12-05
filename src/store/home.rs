@@ -2,6 +2,7 @@
 //! away from the real `~/.shogen`.
 
 use std::ffi::OsString;
+use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 
 use crate::error::Error;
@@ -51,10 +52,39 @@ pub(crate) fn ensure_private_dir(dir: &Path) -> Result<(), Error> {
         use std::os::unix::fs::DirBuilderExt;
         builder.mode(0o700);
     }
-    builder.create(dir).map_err(|source| Error::StoreIo {
-        path: dir.to_path_buf(),
-        source,
-    })
+    match builder.create(dir) {
+        Ok(()) => Ok(()),
+        Err(source) => Err(create_failure(dir, source, |p| std::fs::metadata(p))),
+    }
+}
+
+/// Decide which error a failed create should report. `stat` is passed in so
+/// tests can simulate a sandbox that denies the stat without a real sandbox.
+///
+/// A sandbox that hides a directory can deny the existence check, so the
+/// recursive create runs `mkdir`, which fails with `AlreadyExists`. That case
+/// is checked with a stat: a denied stat means the store is unreachable, and
+/// a file in the way means it is not a directory.
+fn create_failure(
+    dir: &Path,
+    source: io::Error,
+    stat: impl FnOnce(&Path) -> io::Result<std::fs::Metadata>,
+) -> Error {
+    let path = dir.to_path_buf();
+    match source.kind() {
+        ErrorKind::PermissionDenied => Error::StoreUnreachable { path, source },
+        ErrorKind::AlreadyExists => match stat(dir) {
+            Err(denied) if denied.kind() == ErrorKind::PermissionDenied => {
+                Error::StoreUnreachable {
+                    path,
+                    source: denied,
+                }
+            }
+            Ok(meta) if !meta.is_dir() => Error::StoreNotDir { path },
+            _ => Error::StoreIo { path, source },
+        },
+        _ => Error::StoreIo { path, source },
+    }
 }
 
 #[cfg(test)]
@@ -110,6 +140,74 @@ mod tests {
         assert_eq!(
             Error::DevHomeUnset.to_string(),
             "debug build: set SHOGEN_HOME to a scratch directory"
+        );
+    }
+
+    fn io_err(kind: ErrorKind) -> io::Error {
+        io::Error::from(kind)
+    }
+
+    #[test]
+    fn create_failures_table() {
+        let dir = PathBuf::from("/nonexistent/store");
+        // The stat result is injected; `None` means the stat is never asked for.
+        let cases: &[(&str, io::ErrorKind, Option<ErrorKind>, &str)] = &[
+            (
+                "create denied",
+                ErrorKind::PermissionDenied,
+                None,
+                "store_unreachable",
+            ),
+            (
+                "exists, stat denied",
+                ErrorKind::AlreadyExists,
+                Some(ErrorKind::PermissionDenied),
+                "store_unreachable",
+            ),
+            (
+                "exists, stat other error",
+                ErrorKind::AlreadyExists,
+                Some(ErrorKind::NotFound),
+                "store_io",
+            ),
+            ("other create error", ErrorKind::Other, None, "store_io"),
+        ];
+        for (name, create_kind, stat_kind, want) in cases {
+            let got = create_failure(&dir, io_err(*create_kind), |_| match stat_kind {
+                Some(kind) => Err(io_err(*kind)),
+                None => panic!("{name}: stat should not be asked for"),
+            });
+            assert_eq!(got.code(), *want, "{name}");
+        }
+    }
+
+    #[test]
+    fn unreachable_reports_the_stat_error_not_the_create_error() {
+        let dir = PathBuf::from("/nonexistent/store");
+        let got = create_failure(&dir, io_err(ErrorKind::AlreadyExists), |_| {
+            Err(io_err(ErrorKind::PermissionDenied))
+        });
+        assert_eq!(got.code(), "store_unreachable");
+        assert!(
+            got.to_string().contains("process: permission denied."),
+            "message should name the stat error: {got}"
+        );
+        assert!(
+            !got.to_string().contains("File exists"),
+            "message should not name the create error: {got}"
+        );
+    }
+
+    #[test]
+    fn existing_file_at_the_home_path_is_not_a_directory() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let file = tmp.path().join("shogen-home");
+        std::fs::write(&file, b"not a dir").unwrap();
+        let got = ensure_private_dir(&file).unwrap_err();
+        assert_eq!(got.code(), "store_not_dir");
+        assert!(
+            got.to_string().ends_with("exists but is not a directory"),
+            "{got}"
         );
     }
 }

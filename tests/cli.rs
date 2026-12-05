@@ -103,6 +103,46 @@ fn json_error_shape_usage() {
     insta::assert_json_snapshot!(stdout_json(&out));
 }
 
+#[cfg(unix)]
+#[test]
+fn json_error_shape_store_unreachable() {
+    use std::os::unix::fs::PermissionsExt;
+    // A home under a mode-000 parent: this process can't stat or create it,
+    // the same failure as a harness sandbox that hides `~`.
+    let tmp = TempDir::new().unwrap();
+    let parent = tmp.path().join("locked");
+    std::fs::create_dir(&parent).unwrap();
+    std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o000)).unwrap();
+    if std::fs::create_dir(parent.join("probe")).is_ok() {
+        // Root ignores the mode; nothing to test here.
+        std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o700)).unwrap();
+        eprintln!("skipped: mode 000 does not restrict this process (running as root?)");
+        return;
+    }
+    let home = parent.join("shogen-home");
+    let output = Command::cargo_bin("shogen")
+        .unwrap()
+        .env("SHOGEN_HOME", &home)
+        .args(["--json", "status"])
+        .output()
+        .unwrap();
+    // Restore before asserting, so the TempDir can still be removed.
+    std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stderr.is_empty());
+    let mut value: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("stdout is JSON");
+    // The temp path differs per run; keep the shape and the code.
+    let home_text = home.display().to_string();
+    let message = value["error"]["message"]
+        .as_str()
+        .unwrap()
+        .replace(&home_text, "[home]");
+    value["error"]["message"] = message.into();
+    value["error"]["details"]["path"] = "[home]".into();
+    insta::assert_json_snapshot!(value);
+}
+
 #[test]
 fn usage_error_in_text_mode_goes_to_stderr() {
     let (mut cmd, _home) = shogen();
