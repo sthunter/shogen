@@ -276,9 +276,10 @@ pub struct InitOutcome {
 /// repo that is the repo; outside one it is the current folder, as a plain
 /// directory. The name defaults to the slugified folder name.
 ///
-/// `user_home` is the user's home folder. It and the filesystem root are
-/// refused when they would be attached, because every folder beneath them
-/// would then resolve to this project.
+/// `user_home` is the user's home folder. What would be attached (the repo
+/// root, or the folder itself outside a repo) is refused when it is the
+/// filesystem root, the home folder, or an ancestor of home, because every
+/// folder beneath those would then resolve to this project.
 pub fn init(
     store: &mut Store,
     name: Option<&str>,
@@ -288,11 +289,9 @@ pub fn init(
 ) -> Result<InitOutcome, Error> {
     let cwd = canonical(cwd)?;
     let root = git::main_repo_root(&cwd)?;
-    if root.is_none() {
-        refuse_broad_folder(&cwd, user_home)?;
-    }
-
     let folder = root.as_deref().unwrap_or(&cwd);
+    refuse_broad_folder(folder, user_home)?;
+
     let name = match name {
         Some(given) => ProjectName::parse(given)?,
         None => default_project_name(folder)?,
@@ -320,16 +319,18 @@ fn default_project_name(folder: &Path) -> Result<ProjectName, Error> {
     ProjectName::parse(&slug)
 }
 
-/// Refuse the filesystem root and the user's home folder. Both are canonical
-/// here, so symlinked homes compare correctly.
-fn refuse_broad_folder(cwd: &Path, user_home: Option<&Path>) -> Result<(), Error> {
-    let is_root = cwd.parent().is_none();
-    let is_home = user_home
+/// Refuse `folder` (already canonical) when it is the filesystem root, the
+/// user's home folder, or an ancestor of home. `Path::starts_with` compares
+/// whole components, so `/Users` is an ancestor of `/Users/me` but `/Us` is
+/// not. Home is canonicalized so symlinked homes compare correctly.
+fn refuse_broad_folder(folder: &Path, user_home: Option<&Path>) -> Result<(), Error> {
+    let is_root = folder.parent().is_none();
+    let home_or_above = user_home
         .map(|home| home.canonicalize().unwrap_or_else(|_| home.to_path_buf()))
-        .is_some_and(|home| home == cwd);
-    if is_root || is_home {
+        .is_some_and(|home| home.starts_with(folder));
+    if is_root || home_or_above {
         return Err(Error::FolderTooBroad {
-            path: path_str(cwd)?.to_string(),
+            path: path_str(folder)?.to_string(),
         });
     }
     Ok(())
