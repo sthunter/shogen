@@ -1,0 +1,41 @@
+---
+source: tests/report.rs
+expression: text
+---
+PLAN-1  Slice fixture
+Progress: active (3 of 5 items accepted, 0 cancelled)
+Version: v1
+Plan checks:
+  operator: pending
+Success criteria:
+  - An agent starts from `shogen prompt` alone.
+
+High risk
+  T-4  Risky (done)
+    Reason: migrates real data
+    Verification:
+      - cargo test: ok
+      - row count before and after: equal
+
+Items (5)
+  T-1  Fresh item (open)
+    no handoff
+  T-2  Upstream (done, accepted)
+  T-3  With history (done, accepted)
+    no handoff
+  T-4  Risky (done, accepted)
+      Deviations from spec:
+        Kept the old column as a fallback.
+      Follow-ups created:
+        T-30 drops the old column.
+      Gotchas:
+        Run it twice and it does nothing the second time.
+  OP-1  Sign off (open)
+    no handoff
+
+Open assumptions and gaps (1)
+  T-4 assumption by agent-1:
+    the old column can stay for now
+
+Overrides and waivers
+  T-3  override: built elsewhere

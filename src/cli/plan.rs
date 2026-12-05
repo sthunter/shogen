@@ -12,6 +12,7 @@ use shogen::model::{ItemId, Named, time};
 use shogen::output::Render;
 use shogen::plan::export::PlanExport;
 use shogen::plan::reimport::{Change, PlanDiff};
+use shogen::plan::report::{self, OverrideKind, PlanReport};
 use shogen::plan::{
     self, Activated, ImportReport, ImportRequest, ItemSpec, NewId, PlanDetail, PlanHeader,
     PlanSummary, Preflight, Problem, Wave,
@@ -33,6 +34,8 @@ pub enum PlanCommand {
     Show(ShowArgs),
     /// Print the current plan as plan Markdown that re-imports cleanly.
     Export(ShowArgs),
+    /// One page to decide between approving a plan and revising it.
+    Report(ShowArgs),
 }
 
 #[derive(Debug, Args)]
@@ -95,6 +98,11 @@ pub fn run(store: &mut Store, ctx: &Ctx<'_>, command: &PlanCommand) -> Result<St
             let id = ItemId::parse_plan(&args.id)?;
             let export = plan::export::export(store, &project, &id)?;
             emit(&Export(export), ctx.json)
+        }
+        PlanCommand::Report(args) => {
+            let id = ItemId::parse_plan(&args.id)?;
+            let report = report::report(store, &project, &id, &registry, ctx.now()?)?;
+            emit(&Report(report), ctx.json)
         }
     }
 }
@@ -547,6 +555,125 @@ impl Render for Show {
                         None => row.title.clone(),
                     }
                 ));
+            }
+        }
+        out.join("\n")
+    }
+}
+
+// -------------------------------------------------------------------- report
+
+#[derive(Debug, Serialize)]
+#[serde(transparent)]
+pub struct Report(pub PlanReport);
+
+/// `check passed`, or `check waived: reason`.
+fn check_line(c: &shogen::derive::checks::CheckOutcome) -> String {
+    match &c.reason {
+        Some(reason) => format!("{}: {} ({reason})", c.name, c.outcome.as_str()),
+        None => format!("{}: {}", c.name, c.outcome.as_str()),
+    }
+}
+
+fn labelled(label: &str, text: &Option<String>, out: &mut Vec<String>) {
+    if let Some(text) = text {
+        out.push(format!("      {label}:"));
+        out.push(indent(text, "        "));
+    }
+}
+
+impl Render for Report {
+    fn render_text(&self) -> String {
+        let r = &self.0;
+        let p = &r.plan;
+        let mut out = vec![format!("{}  {}", p.id, p.title)];
+        out.push(format!(
+            "Progress: {} ({} of {} items accepted, {} cancelled)",
+            p.progress.label(),
+            p.accepted,
+            p.items,
+            p.cancelled
+        ));
+        out.push(format!("Version: {}", version_text(p.version)));
+        if p.checks.is_empty() {
+            out.push("Plan checks: none".to_string());
+        } else {
+            out.push("Plan checks:".to_string());
+            for c in &p.checks {
+                out.push(format!("  {}", check_line(c)));
+            }
+        }
+        if !p.success_criteria.is_empty() {
+            out.push("Success criteria:".to_string());
+            out.push(indent(&p.success_criteria, "  "));
+        }
+
+        if !r.high_risk.is_empty() {
+            out.push(String::new());
+            out.push("High risk".to_string());
+            for h in &r.high_risk {
+                out.push(format!("  {}  {} ({})", h.id, h.title, h.state.as_str()));
+                out.push(format!("    Reason: {}", h.reason));
+                match &h.verification {
+                    Some(text) => {
+                        out.push("    Verification:".to_string());
+                        out.push(indent(text, "      "));
+                    }
+                    None => out.push("    Verification: none recorded".to_string()),
+                }
+            }
+        }
+
+        out.push(String::new());
+        out.push(format!("Items ({})", r.items.len()));
+        for item in &r.items {
+            out.push(format!(
+                "  {}  {} ({}{})",
+                item.id,
+                item.title,
+                item.state.as_str(),
+                if item.accepted { ", accepted" } else { "" }
+            ));
+            for c in &item.checks {
+                out.push(format!("    check {}", check_line(c)));
+            }
+            match &item.handoff {
+                None => out.push("    no handoff".to_string()),
+                Some(h) => {
+                    labelled("Deviations from spec", &h.deviations, &mut out);
+                    labelled("Not done", &h.not_done, &mut out);
+                    labelled("Follow-ups created", &h.follow_ups, &mut out);
+                    labelled("Gotchas", &h.gotchas, &mut out);
+                }
+            }
+        }
+
+        if !r.open_notes.is_empty() {
+            out.push(String::new());
+            out.push(format!(
+                "Open assumptions and gaps ({})",
+                r.open_notes.len()
+            ));
+            for n in &r.open_notes {
+                out.push(format!("  {} {} by {}:", n.item, n.kind.as_str(), n.author));
+                out.push(indent(&n.body, "    "));
+            }
+        }
+
+        if !r.overrides.is_empty() {
+            out.push(String::new());
+            out.push("Overrides and waivers".to_string());
+            for o in &r.overrides {
+                let what = match (o.kind, &o.target) {
+                    (OverrideKind::Override, _) => "override".to_string(),
+                    (OverrideKind::CheckWaiver, t) => {
+                        format!("waived check {}", t.as_deref().unwrap_or("?"))
+                    }
+                    (OverrideKind::DepWaiver, t) => {
+                        format!("waived upstream {}", t.as_deref().unwrap_or("?"))
+                    }
+                };
+                out.push(format!("  {}  {what}: {}", o.item, o.reason));
             }
         }
         out.join("\n")

@@ -10,6 +10,7 @@ pub mod export;
 pub mod keys;
 pub mod parse;
 pub mod reimport;
+pub mod report;
 pub mod validate;
 
 use std::collections::{BTreeMap, BTreeSet};
