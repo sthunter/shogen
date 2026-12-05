@@ -219,85 +219,120 @@ pub fn attach_dir(
     actor: &str,
 ) -> Result<Registered<Dir>, Error> {
     let path = canonical(path)?;
-    store.write(|tx| {
-        let path_text = path_str(&path)?;
-        if let Some(existing) = projects::find_dir_by_path(tx, path_text)? {
-            if existing.project_id == project.id {
-                return Ok(Registered {
-                    value: existing,
-                    created: false,
-                });
-            }
-            return Err(Error::DirOwned {
-                path: path_text.to_string(),
-                owner: projects::project_by_id(tx, existing.project_id)?.name,
+    store.write(|tx| attach_dir_tx(tx, project, &path, actor))
+}
+
+/// `path` must already be canonical.
+fn attach_dir_tx(
+    conn: &Connection,
+    project: &Project,
+    path: &Path,
+    actor: &str,
+) -> Result<Registered<Dir>, Error> {
+    let path_text = path_str(path)?;
+    if let Some(existing) = projects::find_dir_by_path(conn, path_text)? {
+        if existing.project_id == project.id {
+            return Ok(Registered {
+                value: existing,
+                created: false,
             });
         }
-        let now = time::now();
-        let dir = projects::insert_dir(tx, project.id, path_text, &now)?;
-        events::insert(
-            tx,
-            project.id,
-            None,
-            "dir_added",
-            actor,
-            &json!({ "path": path_text }),
-            &now,
-        )?;
-        Ok(Registered {
-            value: dir,
-            created: true,
-        })
+        return Err(Error::DirOwned {
+            path: path_text.to_string(),
+            owner: projects::project_by_id(conn, existing.project_id)?.name,
+        });
+    }
+    let now = time::now();
+    let dir = projects::insert_dir(conn, project.id, path_text, &now)?;
+    events::insert(
+        conn,
+        project.id,
+        None,
+        "dir_added",
+        actor,
+        &json!({ "path": path_text }),
+        &now,
+    )?;
+    Ok(Registered {
+        value: dir,
+        created: true,
     })
+}
+
+/// What `init` attached: the git repo, or the folder itself outside one.
+#[derive(Debug)]
+pub enum Attached {
+    Repo(Registered<Repo>),
+    Dir(Registered<Dir>),
 }
 
 #[derive(Debug)]
 pub struct InitOutcome {
     pub project: Registered<Project>,
-    /// `None` when `init` ran outside a git repo.
-    pub repo: Option<Registered<Repo>>,
+    pub attached: Attached,
 }
 
-/// `init [<name>]`: create the project (name defaults to the slugified repo
-/// directory name) and, inside a git repo, attach that repo.
+/// `init [<name>]`: create the project and attach what's here. Inside a git
+/// repo that is the repo; outside one it is the current folder, as a plain
+/// directory. The name defaults to the slugified folder name.
+///
+/// `user_home` is the user's home folder. It and the filesystem root are
+/// refused when they would be attached, because every folder beneath them
+/// would then resolve to this project.
 pub fn init(
     store: &mut Store,
     name: Option<&str>,
     cwd: &Path,
+    user_home: Option<&Path>,
     actor: &str,
 ) -> Result<InitOutcome, Error> {
     let cwd = canonical(cwd)?;
     let root = git::main_repo_root(&cwd)?;
+    if root.is_none() {
+        refuse_broad_folder(&cwd, user_home)?;
+    }
 
-    let name = match (name, &root) {
-        (Some(given), _) => ProjectName::parse(given)?,
-        (None, Some(root)) => {
-            let dir_name = root
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            let slug = slugify(&dir_name).ok_or_else(|| Error::InvalidName {
-                name: dir_name.clone(),
-                reason: "cannot derive a project name from the repo directory; pass one"
-                    .to_string(),
-            })?;
-            ProjectName::parse(&slug)?
-        }
-        (None, None) => {
-            return Err(Error::Usage {
-                message: "init needs a project name outside a git repository".to_string(),
-            });
-        }
+    let folder = root.as_deref().unwrap_or(&cwd);
+    let name = match name {
+        Some(given) => ProjectName::parse(given)?,
+        None => default_project_name(folder)?,
     };
 
     store.write(|tx| {
         let project = ensure_project(tx, &name, actor)?;
-        let repo = match &root {
-            Some(root) => Some(attach_repo_tx(tx, &project.value, root, None, actor)?),
-            None => None,
+        let attached = match &root {
+            Some(root) => Attached::Repo(attach_repo_tx(tx, &project.value, root, None, actor)?),
+            None => Attached::Dir(attach_dir_tx(tx, &project.value, &cwd, actor)?),
         };
-        Ok(InitOutcome { project, repo })
+        Ok(InitOutcome { project, attached })
     })
+}
+
+fn default_project_name(folder: &Path) -> Result<ProjectName, Error> {
+    let dir_name = folder
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let slug = slugify(&dir_name).ok_or_else(|| Error::InvalidName {
+        name: dir_name.clone(),
+        reason: "cannot derive a project name from the folder name; pass one".to_string(),
+    })?;
+    ProjectName::parse(&slug)
+}
+
+/// Refuse the filesystem root and the user's home folder. Both are canonical
+/// here, so symlinked homes compare correctly.
+fn refuse_broad_folder(cwd: &Path, user_home: Option<&Path>) -> Result<(), Error> {
+    let is_root = cwd.parent().is_none();
+    let is_home = user_home
+        .map(|home| home.canonicalize().unwrap_or_else(|_| home.to_path_buf()))
+        .is_some_and(|home| home == cwd);
+    if is_root || is_home {
+        return Err(Error::FolderTooBroad {
+            path: path_str(cwd)?.to_string(),
+        });
+    }
+    Ok(())
 }
 
 fn ensure_project(

@@ -3,7 +3,7 @@
 //! Before cutover, `0001_init.sql` is edited in place. After cutover the list is
 //! append-only: never edit a migration that has run against the real store.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use rusqlite::{Connection, TransactionBehavior};
 
@@ -56,7 +56,7 @@ pub(crate) fn migrate(
     }
 
     if !is_empty(conn)? {
-        backup(conn, backups_dir, current)?;
+        super::backup::write(conn, backups_dir, current)?;
     }
 
     for migration in migrations.iter().filter(|m| m.version > current) {
@@ -69,19 +69,6 @@ pub(crate) fn migrate(
 fn is_empty(conn: &Connection) -> Result<bool, Error> {
     let count: i64 = conn.query_row("SELECT count(*) FROM sqlite_master", [], |row| row.get(0))?;
     Ok(count == 0)
-}
-
-fn backup(conn: &Connection, backups_dir: &Path, from_version: u32) -> Result<PathBuf, Error> {
-    // No colons, so the name is safe on every filesystem. Milliseconds keep
-    // two quick upgrades from colliding.
-    let stamp = jiff::Timestamp::now().strftime("%Y%m%dT%H%M%S%.3fZ");
-    let path = backups_dir.join(format!("store-v{from_version}-{stamp}.db"));
-
-    // VACUUM INTO takes an expression, so the path is bound as a parameter
-    // instead of being spliced into the SQL string.
-    let path_text = path.to_string_lossy().into_owned();
-    conn.execute("VACUUM INTO ?1", [&path_text])?;
-    Ok(path)
 }
 
 /// Apply one migration in its own `BEGIN IMMEDIATE` transaction.
@@ -114,6 +101,7 @@ fn apply(conn: &mut Connection, migration: &Migration) -> Result<(), Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
     use tempfile::TempDir;
 
     const V2: Migration = Migration {

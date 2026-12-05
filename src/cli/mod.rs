@@ -1,6 +1,7 @@
 //! Argument definitions and text rendering only: no SQL, no business rules.
 //! This module belongs to the binary, so the library never sees clap.
 
+pub mod backup;
 pub mod board;
 pub mod item;
 pub mod lifecycle;
@@ -40,9 +41,9 @@ pub struct Cli {
 
 #[derive(Debug, Subcommand)]
 pub enum Command {
-    /// Create a project, and attach the current git repo if there is one.
+    /// Create a project and attach the current git repo, or the current folder outside one.
     Init {
-        /// Project name; defaults to the repo directory name.
+        /// Project name; defaults to the repo or folder name.
         name: Option<String>,
     },
     /// Manage projects, repos and directories.
@@ -87,6 +88,8 @@ pub enum Command {
     /// Import, activate, list and show plans.
     #[command(subcommand)]
     Plan(plan::PlanCommand),
+    /// Copy the store to backups/, keeping the newest backup_retention copies.
+    Backup,
 }
 
 /// What the commands need besides the store.
@@ -168,6 +171,7 @@ pub fn dispatch(cli: &Cli, command: &Command, home: &Path) -> Result<String, Err
         Command::Close(args) => lifecycle::close(&mut store, &ctx, args),
         Command::Waive(args) => lifecycle::waive(&mut store, &ctx, args),
         Command::Plan(sub) => plan::run(&mut store, &ctx, sub),
+        Command::Backup => backup::backup_store(&store, &ctx),
     }
 }
 

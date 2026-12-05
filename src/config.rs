@@ -8,11 +8,22 @@ use crate::error::Error;
 
 pub const CONFIG_FILE: &str = "config.toml";
 
+/// How many store copies `backup` keeps when config.toml doesn't say.
+pub const DEFAULT_BACKUP_RETENTION: u32 = 10;
+
 /// Unknown keys are ignored, so later builds can add settings without
 /// breaking older ones.
 #[derive(Debug, Default, Deserialize, PartialEq, Eq)]
 pub struct Config {
     pub default_project: Option<String>,
+    /// Newest store copies to keep; `None` means the default.
+    pub backup_retention: Option<u32>,
+}
+
+impl Config {
+    pub fn backup_retention(&self) -> u32 {
+        self.backup_retention.unwrap_or(DEFAULT_BACKUP_RETENTION)
+    }
 }
 
 /// Load `<home>/config.toml`. A missing file means defaults.
@@ -23,10 +34,17 @@ pub fn load(home: &Path) -> Result<Config, Error> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Config::default()),
         Err(source) => return Err(Error::StoreIo { path, source }),
     };
-    toml::from_str(&text).map_err(|e| Error::ConfigInvalid {
-        path,
+    let config: Config = toml::from_str(&text).map_err(|e| Error::ConfigInvalid {
+        path: path.clone(),
         message: e.message().to_string(),
-    })
+    })?;
+    if config.backup_retention == Some(0) {
+        return Err(Error::ConfigInvalid {
+            path,
+            message: "backup_retention must be at least 1".to_string(),
+        });
+    }
+    Ok(config)
 }
 
 #[cfg(test)]
@@ -51,6 +69,16 @@ mod tests {
             load(dir.path()).unwrap().default_project.as_deref(),
             Some("shogen")
         );
+    }
+
+    #[test]
+    fn backup_retention_defaults_to_ten_and_must_be_positive() {
+        assert_eq!(Config::default().backup_retention(), 10);
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(CONFIG_FILE), "backup_retention = 3\n").unwrap();
+        assert_eq!(load(dir.path()).unwrap().backup_retention(), 3);
+        std::fs::write(dir.path().join(CONFIG_FILE), "backup_retention = 0\n").unwrap();
+        assert_eq!(load(dir.path()).unwrap_err().code(), "config_invalid");
     }
 
     #[test]

@@ -85,6 +85,11 @@ pub enum Error {
     #[error("{path} is not inside a git repository")]
     NotARepo { path: String },
 
+    #[error(
+        "refusing to attach {path}: every folder beneath it would resolve to this project; set default_project in config.toml instead"
+    )]
+    FolderTooBroad { path: String },
+
     #[error("bad path {}: {reason}", path.display())]
     BadPath { path: PathBuf, reason: String },
 
@@ -213,6 +218,7 @@ impl Error {
             Error::DirOwned { .. } => "dir_owned",
             Error::LabelTaken { .. } => "label_taken",
             Error::NotARepo { .. } => "not_a_repo",
+            Error::FolderTooBroad { .. } => "folder_too_broad",
             Error::BadPath { .. } => "bad_path",
             Error::GitFailed { .. } => "git_failed",
             Error::ConfigInvalid { .. } => "config_invalid",
@@ -256,7 +262,8 @@ impl Error {
             | Error::InvalidTransition { .. }
             | Error::PlanNotFinished { .. }
             | Error::DirtyWorktree { .. }
-            | Error::NotReady { .. } => ErrorKind::Refused,
+            | Error::NotReady { .. }
+            | Error::FolderTooBroad { .. } => ErrorKind::Refused,
             Error::PlanNotFound { .. } => ErrorKind::NotFound,
             Error::PlanInvalid { .. } => ErrorKind::Validation,
             Error::Json(_) => ErrorKind::Internal,
@@ -299,7 +306,7 @@ impl Error {
                 json!({ "path": path, "owner": owner })
             }
             Error::LabelTaken { label, project } => json!({ "label": label, "project": project }),
-            Error::NotARepo { path } => json!({ "path": path }),
+            Error::NotARepo { path } | Error::FolderTooBroad { path } => json!({ "path": path }),
             Error::BadPath { path, .. } | Error::ConfigInvalid { path, .. } => {
                 json!({ "path": path })
             }
