@@ -103,19 +103,41 @@ fn json_error_shape_usage() {
     insta::assert_json_snapshot!(stdout_json(&out));
 }
 
+/// A directory set to mode 000, restored to 0700 on drop, so a panic in the
+/// test still lets `TempDir` remove it. Declare it after the `TempDir` so it
+/// drops first.
+#[cfg(unix)]
+struct LockedDir(std::path::PathBuf);
+
+#[cfg(unix)]
+impl LockedDir {
+    fn new(dir: std::path::PathBuf) -> Self {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o000)).unwrap();
+        LockedDir(dir)
+    }
+}
+
+#[cfg(unix)]
+impl Drop for LockedDir {
+    fn drop(&mut self) {
+        use std::os::unix::fs::PermissionsExt;
+        // Errors can't be reported from drop; the TempDir cleanup shows any leftover.
+        let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o700));
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn json_error_shape_store_unreachable() {
-    use std::os::unix::fs::PermissionsExt;
     // A home under a mode-000 parent: this process can't stat or create it,
     // the same failure as a harness sandbox that hides `~`.
     let tmp = TempDir::new().unwrap();
     let parent = tmp.path().join("locked");
     std::fs::create_dir(&parent).unwrap();
-    std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let _locked = LockedDir::new(parent.clone());
     if std::fs::create_dir(parent.join("probe")).is_ok() {
         // Root ignores the mode; nothing to test here.
-        std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o700)).unwrap();
         eprintln!("skipped: mode 000 does not restrict this process (running as root?)");
         return;
     }
@@ -126,8 +148,6 @@ fn json_error_shape_store_unreachable() {
         .args(["--json", "status"])
         .output()
         .unwrap();
-    // Restore before asserting, so the TempDir can still be removed.
-    std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o700)).unwrap();
     assert_eq!(output.status.code(), Some(1));
     assert!(output.stderr.is_empty());
     let mut value: serde_json::Value =

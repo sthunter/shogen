@@ -1,7 +1,7 @@
 //! Library-level store tests. No T-1 command opens the store, so these call
 //! `Store::open` directly with a temp home.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::thread;
 
 use shogen::store::Store;
@@ -125,39 +125,48 @@ fn foreign_keys_are_enforced_in_writes() {
     assert_eq!(err.code(), "store_io");
 }
 
-/// A parent directory with mode 000, so nothing under it can be stat-ed or
-/// created. Returns `None` when the mode doesn't restrict this process (root
-/// ignores it), so the caller can skip. The caller must restore the mode.
+/// A directory set to mode 000 so nothing under it can be stat-ed or created.
+/// Restored to 0700 on drop, so a panic in the test still lets `TempDir`
+/// remove it. Declare it after the `TempDir` so it drops first.
 #[cfg(unix)]
-fn locked_parent(tmp: &TempDir) -> Option<std::path::PathBuf> {
-    use std::os::unix::fs::PermissionsExt;
-    let parent = tmp.path().join("locked");
-    std::fs::create_dir(&parent).unwrap();
-    std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o000)).unwrap();
-    if std::fs::create_dir(parent.join("probe")).is_ok() {
-        restore_parent(&parent);
-        return None;
+struct LockedDir(PathBuf);
+
+#[cfg(unix)]
+impl LockedDir {
+    /// Creates `dir` and locks it. `None` when the mode doesn't restrict this
+    /// process (root ignores it), so the caller can skip.
+    fn new(dir: PathBuf) -> Option<Self> {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let locked = LockedDir(dir);
+        if std::fs::create_dir(locked.0.join("probe")).is_ok() {
+            return None;
+        }
+        Some(locked)
     }
-    Some(parent)
 }
 
 #[cfg(unix)]
-fn restore_parent(parent: &Path) {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700)).unwrap();
+impl Drop for LockedDir {
+    fn drop(&mut self) {
+        use std::os::unix::fs::PermissionsExt;
+        // Errors can't be reported from drop; the TempDir cleanup shows any leftover.
+        let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o700));
+    }
 }
 
 #[cfg(unix)]
 #[test]
 fn a_home_that_cannot_be_reached_is_store_unreachable() {
     let tmp = TempDir::new().unwrap();
-    let Some(parent) = locked_parent(&tmp) else {
+    let Some(locked) = LockedDir::new(tmp.path().join("locked")) else {
         eprintln!("skipped: mode 000 does not restrict this process (running as root?)");
         return;
     };
-    let result = Store::open(&parent.join("shogen-home")).err();
-    restore_parent(&parent);
-    let err = result.expect("open must fail under a locked parent");
+    let err = Store::open(&locked.0.join("shogen-home"))
+        .err()
+        .expect("open must fail under a locked parent");
     assert_eq!(err.code(), "store_unreachable");
     assert_eq!(err.kind(), shogen::error::ErrorKind::Internal);
 }

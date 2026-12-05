@@ -49,7 +49,7 @@ pub enum Error {
     /// The store directory exists or was to be created, but this process
     /// can't access it. Usually a harness sandbox that hides `~`.
     #[error(
-        "store at {} can't be read by this process: {source}. If a harness sandbox hides it, grant the store path to the harness (for example `agy --add-dir`)",
+        "store at {} can't be accessed or created by this process: {source}. If a harness sandbox hides it, grant the store path to the harness (for example `agy --add-dir`); otherwise check that the parent directory exists and is writable",
         path.display()
     )]
     StoreUnreachable {

@@ -199,6 +199,24 @@ mod tests {
     }
 
     #[test]
+    fn create_denied_message_names_the_parent_not_only_the_sandbox() {
+        let dir = PathBuf::from("/nonexistent/store");
+        let got = create_failure(&dir, io_err(ErrorKind::PermissionDenied), |_| {
+            panic!("stat should not be asked for")
+        });
+        assert_eq!(got.code(), "store_unreachable");
+        let message = got.to_string();
+        assert!(
+            message.contains("can't be accessed or created by this process"),
+            "{message}"
+        );
+        assert!(
+            message.contains("check that the parent directory exists and is writable"),
+            "{message}"
+        );
+    }
+
+    #[test]
     fn existing_file_at_the_home_path_is_not_a_directory() {
         let tmp = tempfile::TempDir::new().unwrap();
         let file = tmp.path().join("shogen-home");
