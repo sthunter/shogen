@@ -34,17 +34,13 @@ pub fn load(home: &Path) -> Result<Config, Error> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Config::default()),
         Err(source) => return Err(Error::StoreIo { path, source }),
     };
-    let config: Config = toml::from_str(&text).map_err(|e| Error::ConfigInvalid {
-        path: path.clone(),
+    // Only parsing is checked here. Value rules belong to the code that uses
+    // the value, so a bad backup setting can't break commands that never
+    // read it.
+    toml::from_str(&text).map_err(|e| Error::ConfigInvalid {
+        path,
         message: e.message().to_string(),
-    })?;
-    if config.backup_retention == Some(0) {
-        return Err(Error::ConfigInvalid {
-            path,
-            message: "backup_retention must be at least 1".to_string(),
-        });
-    }
-    Ok(config)
+    })
 }
 
 #[cfg(test)]
@@ -72,13 +68,19 @@ mod tests {
     }
 
     #[test]
-    fn backup_retention_defaults_to_ten_and_must_be_positive() {
+    fn backup_retention_defaults_to_ten() {
         assert_eq!(Config::default().backup_retention(), 10);
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join(CONFIG_FILE), "backup_retention = 3\n").unwrap();
         assert_eq!(load(dir.path()).unwrap().backup_retention(), 3);
+    }
+
+    #[test]
+    fn zero_retention_still_loads() {
+        // The value is refused by `backup`, not here; see store::backup::run.
+        let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join(CONFIG_FILE), "backup_retention = 0\n").unwrap();
-        assert_eq!(load(dir.path()).unwrap_err().code(), "config_invalid");
+        assert_eq!(load(dir.path()).unwrap().backup_retention(), 0);
     }
 
     #[test]

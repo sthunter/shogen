@@ -24,6 +24,14 @@ pub struct Outcome {
 /// `backup_retention` copies (from `config.toml`, default 10).
 pub fn run(store: &Store, home: &Path) -> Result<Outcome, Error> {
     let retention = config::load(home)?.backup_retention();
+    if retention == 0 {
+        // Checked here rather than in config::load, so other commands that
+        // load config.toml (project resolution, status) keep working.
+        return Err(Error::ConfigInvalid {
+            path: home.join(config::CONFIG_FILE),
+            message: "backup_retention must be at least 1".to_string(),
+        });
+    }
     let backups_dir = home.join(BACKUPS_DIR);
     let written = write(store.conn(), &backups_dir, store.schema_version()?)?;
     let removed = prune(&backups_dir, retention)?;
