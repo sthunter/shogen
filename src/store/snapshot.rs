@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use rusqlite::{Connection, params, params_from_iter};
 use serde_json::Value;
 
+use crate::derive::githeads::GitFacts;
 use crate::derive::{Event, PlanSlot, Snapshot};
 use crate::error::Error;
 use crate::model::{ItemId, Named, Plan, PlanStatus, Project};
@@ -22,6 +23,7 @@ pub const PAYLOAD_KINDS: &[&str] = &[
     "approved",
     "verified",
     "revision_pending",
+    "git_head",
 ];
 
 fn corrupt(e: Error) -> Error {
@@ -96,30 +98,37 @@ fn load(conn: &Connection, project: &Project) -> Result<Snapshot, Error> {
         }
     }
 
-    Ok(Snapshot {
+    let mut snapshot = Snapshot {
         project: project.clone(),
         items,
         depends,
         plan_of,
         plans: load_plans(conn, project.id)?,
         events: load_events(conn, project.id)?,
-    })
+        git: GitFacts::default(),
+    };
+    // The one place derived state reads git: ask once, here, so every check
+    // after this is a pure function of the snapshot.
+    snapshot.git = crate::project::git::probe_merged(&snapshot);
+    Ok(snapshot)
 }
 
 fn load_plans(conn: &Connection, project_id: i64) -> Result<BTreeMap<ItemId, Plan>, Error> {
-    let mut stmt =
-        conn.prepare("SELECT id, title, status, checks FROM plans WHERE project_id = ?1")?;
+    let mut stmt = conn.prepare(
+        "SELECT id, title, status, checks, merge_target FROM plans WHERE project_id = ?1",
+    )?;
     let rows = stmt.query_map(params![project_id], |r| {
         Ok((
             r.get::<_, String>(0)?,
             r.get::<_, String>(1)?,
             r.get::<_, String>(2)?,
             r.get::<_, String>(3)?,
+            r.get::<_, Option<String>>(4)?,
         ))
     })?;
     let mut plans = BTreeMap::new();
     for row in rows {
-        let (id, title, status, checks) = row?;
+        let (id, title, status, checks, merge_target) = row?;
         let id = parse_id(&id)?;
         let status = PlanStatus::parse(&status).map_err(corrupt)?;
         let checks: Vec<String> =
@@ -133,6 +142,7 @@ fn load_plans(conn: &Connection, project_id: i64) -> Result<BTreeMap<ItemId, Pla
                 title,
                 status,
                 checks,
+                merge_target,
             },
         );
     }

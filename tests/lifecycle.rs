@@ -114,12 +114,28 @@ fn concurrent_claims_pick_one_winner_and_give_loser_already_claimed() {
             let h1 = s.spawn(|| {
                 let mut s1 = Store::open(dir.path()).unwrap();
                 barrier.wait();
-                lifecycle::claim(&mut s1, &project, id, "agent-1", &Registry::builtin(), now)
+                lifecycle::claim(
+                    &mut s1,
+                    &project,
+                    id,
+                    "agent-1",
+                    &Registry::builtin(),
+                    None,
+                    now,
+                )
             });
             let h2 = s.spawn(|| {
                 let mut s2 = Store::open(dir.path()).unwrap();
                 barrier.wait();
-                lifecycle::claim(&mut s2, &project, id, "agent-2", &Registry::builtin(), now)
+                lifecycle::claim(
+                    &mut s2,
+                    &project,
+                    id,
+                    "agent-2",
+                    &Registry::builtin(),
+                    None,
+                    now,
+                )
             });
             (h1.join().unwrap(), h2.join().unwrap())
         });
@@ -616,8 +632,8 @@ fn cancel_reason_rules_and_atomicity() {
 fn done_with_pending_check_is_not_yet_accepted() {
     let w = world();
     run_json(&w, None, None, &["add", "Checked task"]); // T-1
-    // Attach an unimplemented check (`merged`), which evaluates as pending.
-    w.sql("UPDATE items SET checks = '[\"merged\"]' WHERE id = 'T-1'");
+    // Attach an unimplemented check (`verify`), which evaluates as pending.
+    w.sql("UPDATE items SET checks = '[\"verify\"]' WHERE id = 'T-1'");
     run_json(&w, None, None, &["triage", "T-1", "ready"]);
     run_json(&w, Some("agent-1"), None, &["claim", "T-1"]);
 

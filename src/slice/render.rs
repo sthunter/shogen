@@ -8,7 +8,10 @@
 use jiff::Timestamp;
 use serde::Serialize;
 
-use super::{Capped, ItemSection, PlanSection, Pointer, Pointers, Section, Slice, UpstreamEntry};
+use super::{
+    Capped, CommitsSection, ItemSection, PlanSection, Pointer, Pointers, Section, Slice,
+    UpstreamEntry,
+};
 use crate::derive::checks::CheckOutcome;
 use crate::derive::readiness::Readiness;
 use crate::model::{HANDOFF_HEADINGS, ItemId, ItemKind, Named, Note, NoteKind, Risk, State, time};
@@ -86,6 +89,7 @@ fn body(slice: &Slice, now: Timestamp) -> String {
         .map(|section| match section {
             Section::Overrides { notes } => overrides_section(notes, now),
             Section::Item(item) => item_section(item),
+            Section::Commits(c) => commits_section(c),
             Section::Plan(plan) => plan_section(plan),
             Section::Readiness(r) => readiness_section(r),
             Section::Upstream { items } => upstream_section(items, now),
@@ -176,6 +180,30 @@ fn capped(part: &Capped, plan: &ItemId) -> String {
     } else {
         part.text.clone()
     }
+}
+
+fn commits_section(c: &CommitsSection) -> String {
+    let mut lines = vec![format!("## Commits (repo {})", c.repo), String::new()];
+    match &c.done {
+        Some(done) => lines.push(format!("- Item range: `git diff {}..{done}`", c.base)),
+        None => lines.push(format!(
+            "- Base: {} (not done yet: `git diff {}..HEAD` shows the work so far)",
+            c.base, c.base
+        )),
+    }
+    if let Some(s) = &c.session {
+        match &s.done {
+            Some(done) => lines.push(format!(
+                "- Latest session: `git diff {}..{done}` (the item was released or reopened and claimed again)",
+                s.claim
+            )),
+            None => lines.push(format!(
+                "- Latest session started at {} (the item was released or reopened and claimed again)",
+                s.claim
+            )),
+        }
+    }
+    lines.join("\n")
 }
 
 fn readiness_section(r: &Readiness) -> String {

@@ -719,6 +719,7 @@ mod tests {
             plan_of: BTreeMap::new(),
             plans: BTreeMap::new(),
             events: Vec::new(),
+            git: Default::default(),
         }
     }
 
@@ -811,7 +812,7 @@ mod tests {
             ("risk without a reason", plan(&item("T-1", "risk: high\n")), vec![(11, "risk_reason_required")]),
             ("@accepted ref", plan(&(item("T-1", "") + &item("T-2", "depends: [T-1@accepted]\n"))), vec![(19, "bad_ref")]),
             ("not a ref", plan(&item("T-1", "depends: [nope]\n")), vec![(11, "bad_ref")]),
-            ("unimplemented check", plan(&item("T-1", "checks: [merged]\n")), vec![(11, "check_unknown")]),
+            ("unimplemented check", plan(&item("T-1", "checks: [verify]\n")), vec![(11, "check_unknown")]),
             ("unknown check", plan(&item("T-1", "checks: [lint]\n")), vec![(11, "check_unknown")]),
             ("decisions key", plan(&item("T-1", "decisions: [D-1]\n")), vec![(11, "unknown_key")]),
             ("refs key", plan(&item("T-1", "refs: [R-1]\n")), vec![(11, "unknown_key")]),
@@ -1148,6 +1149,7 @@ mod tests {
                 title: "P".into(),
                 status: crate::model::PlanStatus::Active,
                 checks: Vec::new(),
+                merge_target: None,
             },
         );
         let source = "# P\n\n```yaml\nid: PLAN-1\n```\n";

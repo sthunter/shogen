@@ -10,6 +10,7 @@
 pub mod checks;
 pub mod columns;
 pub mod flags;
+pub mod githeads;
 pub mod graph;
 pub mod order;
 pub mod plans;
@@ -46,6 +47,8 @@ pub struct Snapshot {
     /// Every event in the project, oldest first (by `events.id`). Payloads
     /// are only loaded for the kinds derived state inspects; the others are `{}`.
     pub events: Vec<Event>,
+    /// Read-time git answers for the `merged` check (empty unless the loader probed).
+    pub git: githeads::GitFacts,
 }
 
 /// Where an item sits in its plan: the `plan` edge and its attributes.

@@ -14,11 +14,13 @@ use serde_json::json;
 
 use crate::derive::checks::{DEP_WAIVED_EVENT, REOPENED_EVENT, Registry, WAIVED_EVENT};
 use crate::derive::evaluate;
+use crate::derive::githeads::{GIT_HEAD_EVENT, Phase};
 use crate::error::Error;
 use crate::model::transitions::{self, Requirement, TransitionCtx, Verb};
 use crate::model::{
     HandoffSubkind, Item, ItemId, Named, Note, NoteKind, Project, State, Triage, time,
 };
+use crate::project::git::{self, Workspace};
 use crate::slice;
 use crate::store::{Store, events, items, notes, snapshot};
 
@@ -30,6 +32,9 @@ pub struct Claimed {
     pub state: State,
     pub owner: String,
     pub claimed_at: String,
+    /// The git HEAD recorded at claim; absent when the project has no repo.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub head: Option<String>,
 }
 
 /// Claim an open, ready item inside one `BEGIN IMMEDIATE` transaction.
@@ -49,6 +54,7 @@ pub fn claim(
     id: &ItemId,
     actor: &str,
     registry: &Registry,
+    workspace: Option<&Workspace>,
     now: Timestamp,
 ) -> Result<Claimed, Error> {
     let now_str = time::format(now);
@@ -107,12 +113,23 @@ pub fn claim(
             }),
             &now_str,
         )?;
+        let head = record_head(
+            tx,
+            project,
+            id,
+            workspace,
+            Phase::Claim,
+            None,
+            actor,
+            &now_str,
+        )?;
 
         Ok(Claimed {
             id: id.clone(),
             state: next_state,
             owner: actor.to_string(),
             claimed_at: now_str,
+            head,
         })
     })
 }
@@ -206,10 +223,26 @@ pub struct Completed {
     pub accepted: bool,
     pub note_id: Option<i64>,
     pub warnings: Vec<String>,
+    /// The git HEAD recorded at done; absent when the project has no repo.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub head: Option<String>,
+}
+
+/// Where `done` reads git, and what the caller said about a dirty tree.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct DoneGit<'a> {
+    /// `None` for a project with no repo: no git call is made.
+    pub workspace: Option<&'a Workspace>,
+    /// The reason from `--allow-dirty --reason`; lets `done` go ahead with a
+    /// dirty tree and is kept in the record.
+    pub allow_dirty: Option<&'a str>,
 }
 
 /// Mark an `in_progress` item `done`, keeping `owner` and `claimed_at`.
-/// Stores the handoff as a `handoff` / `done` note when provided.
+/// Stores the handoff as a `handoff` / `done` note when provided. In a
+/// project with a repo it refuses a dirty worktree (`dirty_worktree`) unless
+/// `git.allow_dirty` has a reason, and records the HEAD it finished at.
+#[allow(clippy::too_many_arguments)]
 pub fn done(
     store: &mut Store,
     project: &Project,
@@ -217,6 +250,7 @@ pub fn done(
     handoff: Option<&str>,
     actor: &str,
     registry: &Registry,
+    git: DoneGit<'_>,
     now: Timestamp,
 ) -> Result<Completed, Error> {
     let now_str = time::format(now);
@@ -233,6 +267,19 @@ pub fn done(
             },
         )?;
         let next_state = validated.transition.to.unwrap_or(item.state);
+
+        // Refuse before writing anything. Reads only: `status --porcelain`.
+        let dirty = match git.workspace {
+            Some(ws) => git::dirty_paths(&ws.work_dir)?,
+            None => Vec::new(),
+        };
+        let allow_reason = git.allow_dirty.map(str::trim).filter(|r| !r.is_empty());
+        if !dirty.is_empty() && allow_reason.is_none() {
+            return Err(Error::DirtyWorktree {
+                id: id.to_string(),
+                paths: dirty,
+            });
+        }
 
         if !items::complete_item(tx, project.id, id, &now_str)? {
             return Err(Error::StoreCorrupt {
@@ -268,6 +315,19 @@ pub fn done(
             &payload,
             &now_str,
         )?;
+        // Written after the `done` event, so its event id is newer than the
+        // claim's and `item_git` pairs it with this session.
+        let dirty_reason = if dirty.is_empty() { None } else { allow_reason };
+        let head = record_head(
+            tx,
+            project,
+            id,
+            git.workspace,
+            Phase::Done,
+            Some((dirty.is_empty(), dirty_reason)),
+            actor,
+            &now_str,
+        )?;
 
         // Acceptance is derived, never stored: evaluate right after the write.
         let snap = snapshot::load_snapshot_in_tx(tx, project)?;
@@ -280,6 +340,7 @@ pub fn done(
             accepted,
             note_id,
             warnings: validated.warnings,
+            head,
         })
     })
 }
@@ -797,6 +858,47 @@ pub fn waive(
 }
 
 // ------------------------------------------------------------------- helpers
+
+/// Write the `git_head` event for a claim or a done and return the HEAD it
+/// holds. Does nothing, with no git call, when there is no workspace, and
+/// when the repo has no commits yet. `done` passes `(clean, allow-dirty
+/// reason)`.
+#[allow(clippy::too_many_arguments)]
+fn record_head(
+    tx: &Connection,
+    project: &Project,
+    id: &ItemId,
+    workspace: Option<&Workspace>,
+    phase: Phase,
+    tree: Option<(bool, Option<&str>)>,
+    actor: &str,
+    now: &str,
+) -> Result<Option<String>, Error> {
+    let Some(ws) = workspace else {
+        return Ok(None);
+    };
+    let Some(head) = git::head(&ws.work_dir)? else {
+        return Ok(None);
+    };
+    let (clean, reason) = tree.unwrap_or((true, None));
+    events::insert(
+        tx,
+        project.id,
+        Some(&id.to_string()),
+        GIT_HEAD_EVENT,
+        actor,
+        &json!({
+            "phase": phase,
+            "repo": ws.repo,
+            "repo_path": ws.repo_path.to_string_lossy(),
+            "head": head,
+            "clean": clean,
+            "allow_dirty_reason": reason,
+        }),
+        now,
+    )?;
+    Ok(Some(head))
+}
 
 fn find_item_or_err(conn: &Connection, project_id: i64, id: &ItemId) -> Result<Item, Error> {
     items::find_item(conn, project_id, id)?

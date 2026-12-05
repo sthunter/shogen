@@ -404,7 +404,7 @@ fn prepare(
     registry: &Registry,
 ) -> Result<Prepared, Error> {
     let parsed = parse::parse(text);
-    let defaults = crate::item::default_checks(&snapshot.project);
+    let defaults = crate::item::default_checks(conn, &snapshot.project)?;
     let (spec, mut errors) = validate::validate(&parsed, snapshot, registry, &defaults);
     let mut warnings = parsed.warnings.clone();
     let record = match &spec.header.id {
@@ -1121,6 +1121,7 @@ mod tests {
             plan_of: BTreeMap::new(),
             plans: BTreeMap::new(),
             events: Vec::new(),
+            git: Default::default(),
         }
     }
 
