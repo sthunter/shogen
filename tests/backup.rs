@@ -92,45 +92,67 @@ fn backup_writes_a_copy_named_like_the_migration_backups() {
     assert_eq!(value["removed"].as_array().unwrap().len(), 0);
 }
 
+/// Each bad `backup_retention` value must leave every other command alone and
+/// make only `backup` refuse, with nothing written.
+const BAD_RETENTION: [&str; 5] = ["0", "-1", "\"5\"", "2.5", "4294967296"];
+
 #[test]
-fn zero_retention_does_not_break_commands_that_do_not_back_up() {
-    let w = World::new();
-    let root = w.root();
-    std::fs::write(w.home.path().join("config.toml"), "backup_retention = 0\n").unwrap();
+fn bad_retention_does_not_break_commands_that_do_not_back_up() {
+    for value in BAD_RETENTION {
+        let w = World::new();
+        let root = w.root();
+        std::fs::write(
+            w.home.path().join("config.toml"),
+            format!("backup_retention = {value}\n"),
+        )
+        .unwrap();
 
-    // No project here: status still reports that and exits 0.
-    let (code, value) = w.json(&root, &["status"]);
-    assert_eq!(code, 0, "{value}");
-    assert_eq!(value["project"], serde_json::Value::Null);
+        // No project here: status still reports that and exits 0.
+        let (code, out) = w.json(&root, &["status"]);
+        assert_eq!(code, 0, "backup_retention = {value}: {out}");
+        assert_eq!(out["project"], serde_json::Value::Null, "{value}");
 
-    // Resolution through default_project loads the same config.toml.
-    w.shogen(&root)
-        .args(["project", "create", "p"])
-        .assert()
-        .success();
-    std::fs::write(
-        w.home.path().join("config.toml"),
-        "backup_retention = 0\ndefault_project = \"p\"\n",
-    )
-    .unwrap();
-    let (code, value) = w.json(&root, &["project", "show"]);
-    assert_eq!(code, 0, "{value}");
-    assert_eq!(value["name"], "p");
-    assert_eq!(value["resolved_via"]["kind"], "default_project");
+        // Resolution through default_project loads the same config.toml.
+        w.shogen(&root)
+            .args(["project", "create", "p"])
+            .assert()
+            .success();
+        std::fs::write(
+            w.home.path().join("config.toml"),
+            format!("backup_retention = {value}\ndefault_project = \"p\"\n"),
+        )
+        .unwrap();
+        let (code, out) = w.json(&root, &["project", "show"]);
+        assert_eq!(code, 0, "backup_retention = {value}: {out}");
+        assert_eq!(out["name"], "p", "{value}");
+        assert_eq!(out["resolved_via"]["kind"], "default_project", "{value}");
 
-    // Only backup itself refuses, and it writes nothing.
-    let (code, value) = w.json(&root, &["backup"]);
-    assert_eq!(code, 5, "{value}");
-    assert_eq!(value["error"]["code"], "config_invalid");
-    assert!(!w.home.path().join("backups").exists() || backup_names(&w).is_empty());
+        // Only backup itself refuses, and it writes nothing.
+        let (code, out) = w.json(&root, &["backup"]);
+        assert_eq!(code, 5, "backup_retention = {value}: {out}");
+        assert_eq!(out["error"]["code"], "config_invalid", "{value}");
+        assert!(
+            backup_names(&w).is_empty(),
+            "backup_retention = {value}: a refused backup wrote a copy"
+        );
+    }
 }
 
 #[test]
-fn backup_retention_zero_is_a_config_error() {
-    let w = World::new();
-    std::fs::write(w.home.path().join("config.toml"), "backup_retention = 0\n").unwrap();
-    let (code, value) = w.json(&w.root(), &["backup"]);
-    assert_eq!(code, 5);
-    assert_eq!(value["error"]["code"], "config_invalid");
-    assert!(backup_names(&w).is_empty(), "a refused backup wrote a copy");
+fn bad_retention_is_a_config_error_for_backup() {
+    for value in BAD_RETENTION {
+        let w = World::new();
+        std::fs::write(
+            w.home.path().join("config.toml"),
+            format!("backup_retention = {value}\n"),
+        )
+        .unwrap();
+        let (code, out) = w.json(&w.root(), &["backup"]);
+        assert_eq!(code, 5, "backup_retention = {value}: {out}");
+        assert_eq!(out["error"]["code"], "config_invalid", "{value}");
+        assert!(
+            backup_names(&w).is_empty(),
+            "backup_retention = {value}: a refused backup wrote a copy"
+        );
+    }
 }
