@@ -38,10 +38,14 @@ Run cargo with `PATH=/opt/homebrew/opt/rustup/bin:$PATH` if `cargo` isn't found,
 6. **Check the merge.** In `.claude/worktrees/_land` run `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `INSTA_UPDATE=no cargo test`. `cd` there for each command, so its own `.cargo/config.toml` and `.dev-home` apply. If any fails, abort the merge, record the land evidence note, and stop: the target hasn't moved. This replaces `land.md` steps 3 and 6, because this tree is exactly what the target becomes.
 7. **Commit the merge** in `.claude/worktrees/_land`, with the message `land.md` step 5 specifies: subject, handoff excerpt, trailers. Pass it with `git -C .claude/worktrees/_land commit -F /dev/stdin` and a heredoc. Check it with `git -C .claude/worktrees/_land log -1 --format=%(trailers)`. Take `<merge>` from `git -C .claude/worktrees/_land rev-parse HEAD`.
 8. **Move the target.**
-   - **Fetch mode:** `git fetch . "<merge>:refs/heads/<target>"`. Quote the refspec: in zsh an unquoted `$merge:r...` is read as a history modifier. Never add a leading `+`: without it, git refuses anything but a fast-forward.
+   - **Fetch mode:** `git fetch . "<merge>:refs/heads/<target>"`. If you hold the hash in a shell variable, write it with braces, `"${merge}:refs/heads/<target>"`: in zsh `$merge:r` is read as the `:r` history modifier, and double quotes don't stop that. Pasting the literal hash avoids the problem. Never add a leading `+`: without it, git refuses anything but a fast-forward.
    - **Merge mode:** `git merge --ff-only <merge>`.
    - Then `git rev-parse refs/heads/<target>` must equal `<merge>`. If git refused, the target moved after step 5. Stop and say so: nothing is lost, so run `/land-wt` again.
-9. **Clean up.** `git worktree remove .claude/worktrees/<ID>`. It refuses if the worktree has changes; then stop and show them. Then `git branch -d <branch>`. Leave `_land` in place: its `target/` keeps the next landing's build fast.
+9. **Clean up.** `git worktree remove .claude/worktrees/<ID>`. It refuses if the worktree has changes; then stop and show them. Then delete the branch:
+   - **Merge mode:** `git branch -d <branch>`.
+   - **Fetch mode:** `git branch -d` would refuse, because it checks the branch against the main checkout's branch, not the target. Check it yourself: `git merge-base --is-ancestor <branch> <target>` must succeed. Only then run `git branch -D <branch>`. If the check fails, stop: the target doesn't contain the branch.
+
+   Leave `_land` in place: its `target/` keeps the next landing's build fast.
 10. **Mark it done,** as `land.md` step 8: `git log -1 --grep='^## Summary$' --format=%b <merge>^1..<merge>^2 | shogen done <ID> --handoff -`. Report any warnings without acting on them.
 11. **Record the land evidence note** on OP-3, in the format `/dispatch` describes under "Evidence": `shogen note OP-3 --kind finding --as orchestrator-claude-code-<your model ID> -`, text starting `Dispatch <ID> (land):`, with these lines:
     - `target` and `mode` (fetch or merge);

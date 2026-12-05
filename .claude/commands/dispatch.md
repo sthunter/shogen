@@ -11,7 +11,7 @@ This is `/next` for several tasks at once. Rules from `/next` (`.claude/commands
 
 If `shogen` isn't found, stop: `~/.cargo/bin` should be on PATH via `~/.zshenv`. **Stop at the first failure** and report it with the relevant output.
 
-Paths: `<root>` is `git rev-parse --show-toplevel` of the main checkout. `$D` is `$TMPDIR/shogen-work`: worker prompts, logs and exit codes go there, never into the repo.
+Paths: `<root>` is `git rev-parse --show-toplevel` of the main checkout. `$D` is `$TMPDIR/shogen-work`: worker prompts, logs and exit codes go there, never into the repo. Each worker run (first run and every fix round) has its own run name `<W>`, `<ID>-<stamp>` with the stamp from `date -u +%Y%m%dT%H%M%SZ`, and its files are `$D/<W>.*`. Files left by an earlier run can then never look like this run's result.
 
 ## 1. Pick the batch (read-only)
 
@@ -37,24 +37,24 @@ For each task in the batch, in order:
 
 1. **Worktree and branch.** `git worktree add -b task/<ID>-<short-slug> .claude/worktrees/<ID> <target>`. The branch exists only in that worktree. Don't check it out anywhere else.
 2. **Claim for the worker.** `shogen claim <ID> --as claude-code-<model ID>`. Claiming here, before the launch, means two batches can never take the same task. If it fails, remove nothing: report it and skip to the next task.
-3. **Prompt file.** If `tmux has-session -t work-<ID>` succeeds, stop and tell the operator to kill it first. `mkdir -p $D`, then write `$D/<ID>.prompt.txt`: the preamble below, then the full output of `shogen prompt <ID>`, unedited.
+3. **Prompt file.** If `tmux has-session -t work-<ID>` succeeds, a worker for this task is still running: stop and say so. Take the run name `<W>` (see Paths). `mkdir -p $D`, then write `$D/<W>.prompt.txt`: the preamble below, then the full output of `shogen prompt <ID>`, unedited.
 
-   > You are a headless worker on Shogen task <ID>, in a git worktree at `<root>/.claude/worktrees/<ID>`. Follow `AGENTS.md` in this worktree, with these changes. (1) The task is already claimed for you as `claude-code-<model ID>`. Don't run `shogen claim`: you'd get `already_claimed`. Pass `--as claude-code-<model ID>` to every `shogen note`. (2) Your branch `task/<ID>-<slug>` is already checked out from `<target>`. Don't switch, create, merge, rebase or push branches, and stay inside this worktree. (3) First check the base is green: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `INSTA_UPDATE=no cargo test`. If any fails, run `shogen release <ID> --handoff -` with a handoff explaining it, and stop. (4) Don't run `shogen done`, even though the protocol below says to: commit, with the handoff in the body of your last commit, and leave the tree clean. (5) If you can't finish, run `shogen release <ID> --handoff -` and stop. (6) Nobody is watching this session. Don't ask questions: decide sensibly and record it under "Deviations from spec", or record a `gap` note and release.
+   > You are a headless worker on Shogen task <ID>, in a git worktree at `<root>/.claude/worktrees/<ID>`. Follow `AGENTS.md` in this worktree, with these changes. (1) The task is already claimed for you as `claude-code-<model ID>`. Don't run `shogen claim`: you'd get `already_claimed`. Pass `--as claude-code-<model ID>` to every `shogen note`. (2) Your branch `task/<ID>-<slug>` is already checked out from `<target>`. Don't switch, create, merge, rebase or push branches, and stay inside this worktree. (3) First check the base is green: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`. If any fails, run `shogen release <ID> --handoff -` with a handoff explaining it, and stop. (4) Don't run `shogen done`, even though the protocol below says to: commit, with the handoff in the body of your last commit, and leave the tree clean. (5) If you can't finish, run `shogen release <ID> --handoff -` and stop. (6) Nobody is watching this session. Don't ask questions: decide sensibly and record it under "Deviations from spec", or record a `gap` note and release. (7) Your tools are limited, and anything else is refused with nobody to approve it. Edit files only with Edit and Write: `sed`, `rm` and other shell edits are refused. Run one command per Bash call, with no `&&`, `;` or pipes: compound commands are refused. `INSTA_UPDATE=no` is already set, so `cargo test` never writes snapshot files. When a snapshot change is intended, update the `.snap` file with Edit or Write to match the new output the failing test printed, and list it in your handoff. To move or rename a file, use `mv`.
 
 4. **Launch.** Start the worker exactly like `/review` starts a reviewer: prompt on stdin, never as an argument. `--allowedTools` swallows a trailing positional prompt.
 
    ```
    tmux new-session -d -s work-<ID> -c <root>/.claude/worktrees/<ID> \
-     "D=$TMPDIR/shogen-work; rm -f \$D/<ID>.exit \$D/<ID>.log; \
+     "D=$TMPDIR/shogen-work; export INSTA_UPDATE=no; \
       claude -p --model <model ID> --output-format stream-json --verbose \
         --allowedTools 'Read,Edit,Write,Grep,Glob,Bash(cargo:*),Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git add:*),Bash(git commit:*),Bash(shogen status:*),Bash(shogen show:*),Bash(shogen prompt:*),Bash(shogen note:*),Bash(shogen add:*),Bash(shogen release:*),Bash(ls:*),Bash(mv:*),Bash(jq:*)' \
-        < \$D/<ID>.prompt.txt > \$D/<ID>.log 2>&1; \
-      echo \$? > \$D/<ID>.exit"
+        < \$D/<W>.prompt.txt > \$D/<W>.log 2>&1; \
+      echo \$? > \$D/<W>.exit"
    ```
 
-   `stream-json` makes the log grow while the worker is healthy. `<ID>.exit` appears only when the worker has stopped, and holds its exit code.
+   `stream-json` makes the log grow while the worker is healthy. `<W>.exit` appears only when the worker has stopped, and holds its exit code. `INSTA_UPDATE=no` is set here, not on the worker's command line, because a command that starts with an environment assignment doesn't match `Bash(cargo:*)` and is refused.
 
-5. **Start time.** Record it for the evidence note: `date -u +%Y-%m-%dT%H:%M:%SZ > $D/<ID>.started`.
+5. **Start time.** Record it for the evidence note: `date -u +%Y-%m-%dT%H:%M:%SZ > $D/<W>.started`.
 
 Report each worker's tmux session (`tmux attach -t work-<ID>` to watch), its worktree and its log path.
 
@@ -63,11 +63,11 @@ Report each worker's tmux session (`tmux attach -t work-<ID>` to watch), its wor
 Start one background Bash command (`run_in_background`) per worker, so you're re-invoked as each finishes. Don't poll, and don't wait in the foreground:
 
 ```
-until [ -e $TMPDIR/shogen-work/<ID>.exit ]; do sleep 10; done; cat $TMPDIR/shogen-work/<ID>.exit
+until [ -e $TMPDIR/shogen-work/<W>.exit ]; do sleep 10; done; cat $TMPDIR/shogen-work/<W>.exit
 ```
 
 When a worker stops, check, without changing anything:
-- **Exit code** in `<ID>.exit`. If it isn't 0, show the end of `<ID>.log`.
+- **Exit code** in `<W>.exit`. If it isn't 0, show the end of `<W>.log`.
 - **State:** `shogen show <ID> --raw --json | jq -r '.item.state'`. `open` means the worker released it: show its release handoff and stop for this task. The worktree stays for the operator.
 - **Clean tree:** `git -C .claude/worktrees/<ID> status --porcelain` is empty.
 - **Handoff:** `git log --format=%h --grep='^## Summary$' <target>..task/<ID>-<slug>` finds at least one commit.
@@ -76,7 +76,7 @@ Record the worker evidence note (see "Evidence" below) whatever the outcome. The
 
 ## 4. Review
 
-Run a review of the task by following steps 2 to 6 of `.claude/commands/review.md` with `<ID>` and `target=<target>`. The reviewer reads the shared branch, so it doesn't need the worktree. Several reviews can run at once: each has its own `review-<ID>` session.
+Before launching, record the branch head the review will see: `git rev-parse <branch>`, written to `$D/<ID>.reviewed-head`. Run a review of the task by following steps 2 to 6 of `.claude/commands/review.md` with `<ID>` and `target=<target>`. After a fix round, also pass `since=<the previous reviewed head>`, read from that file before overwriting it, so the reviewer checks the callers of whatever the fixes changed. The reviewer reads the shared branch, so it doesn't need the worktree. Several reviews can run at once: each has its own `review-<ID>` session.
 
 When a review's findings are recorded, report for that task: findings by severity, the `risk` flag, and whether the branch still contains `<target>` (`git merge-base --is-ancestor <target> <branch>`; if not, `/land-wt` will do a trial merge).
 
@@ -86,8 +86,8 @@ When a review's findings are recorded, report for that task: findings by severit
 
 When the operator triages a task's findings:
 - **Disputed findings:** record each as the operator: `shogen note <ID> --kind finding --as operator -`, with `Review disputed: <file>:<line> — <the operator's reason>`.
-- **Findings to fix:** write a new `$D/<ID>.prompt.txt`. Use the step 2 preamble, minus the base check in (3), and add: "This is fix round <r>. Address exactly these findings, then commit with a full handoff in the body (all headings). Under Summary, answer each finding as fixed, disputed or won't-fix." Then quote the findings to fix verbatim, then the output of `shogen prompt <ID>`. Relaunch with steps 2.4 and 2.5, wait with step 3, and review again with step 4.
-- **Round cap: 2.** After two fix rounds with blocking findings still open, stop and hand the task to the operator.
+- **Findings to fix:** take a new run name `<W>` and write `$D/<W>.prompt.txt`. Use the step 2 preamble, minus the base check in (3), and add: "This is fix round <r>. Address exactly these findings. Before changing a function, loader or type that other code uses, find every caller (grep for it) and make sure the fix is right for each of them, not only for the path in the finding; add a test for each caller path the change affects. Run the full `cargo test`, not only the tests near the fix. Then commit with a full handoff in the body (all headings). Under Summary, answer each finding as fixed, disputed or won't-fix." Then quote the findings to fix verbatim, then the output of `shogen prompt <ID>`. Relaunch with steps 2.4 and 2.5, wait with step 3, and review again with step 4.
+- **Round cap: 2.** After two fix rounds with findings still open, stop and hand the task to the operator. The operator may allow more rounds; say how many have run when you ask.
 
 When a task has a clean review, or the operator says it's done, record the review evidence note, then say it's ready to land with `/land-wt <ID> target=<target>`. When several are ready, list them in the order to land them: lowest ID first, unless one's handoff says another depends on it.
 
@@ -102,8 +102,8 @@ Each note is `shogen note OP-3 --kind finding --as orchestrator-claude-code-<you
   - `model`;
   - `exit`: the exit code;
   - `state`: the item's state;
-  - `wall`: from `<ID>.started` to the `<ID>.exit` file's time;
-  - `log_bytes`: `wc -c < $D/<ID>.log`;
+  - `wall`: from `<W>.started` to the `<W>.exit` file's time;
+  - `log_bytes`: `wc -c < $D/<W>.log`;
   - `worktree_disk`: `du -sh .claude/worktrees/<ID>`;
   - `denied`: refused tool calls, `grep -c` on the log for `permission` (and quote one line if any);
   - `predicted_files`: what you suspected in step 1.4;
