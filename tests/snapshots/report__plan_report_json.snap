@@ -1,0 +1,107 @@
+---
+source: tests/report.rs
+expression: v
+---
+{
+  "high_risk": [
+    {
+      "id": "T-4",
+      "reason": "migrates real data",
+      "state": "done",
+      "title": "Risky",
+      "verification": "- cargo test: ok\n- row count before and after: equal"
+    }
+  ],
+  "items": [
+    {
+      "accepted": false,
+      "checks": [],
+      "handoff": null,
+      "id": "T-1",
+      "state": "open",
+      "title": "Fresh item"
+    },
+    {
+      "accepted": true,
+      "checks": [],
+      "handoff": {
+        "author": "agent-1",
+        "created_at": "2026-11-28T12:00:00.000Z",
+        "deviations": null,
+        "follow_ups": null,
+        "gotchas": null,
+        "not_done": null
+      },
+      "id": "T-2",
+      "state": "done",
+      "title": "Upstream"
+    },
+    {
+      "accepted": true,
+      "checks": [],
+      "handoff": null,
+      "id": "T-3",
+      "state": "done",
+      "title": "With history"
+    },
+    {
+      "accepted": true,
+      "checks": [],
+      "handoff": {
+        "author": "agent-1",
+        "created_at": "2026-11-28T12:00:00.000Z",
+        "deviations": "Kept the old column as a fallback.",
+        "follow_ups": "T-30 drops the old column.",
+        "gotchas": "Run it twice and it does nothing the second time.",
+        "not_done": null
+      },
+      "id": "T-4",
+      "state": "done",
+      "title": "Risky"
+    },
+    {
+      "accepted": false,
+      "checks": [],
+      "handoff": null,
+      "id": "OP-1",
+      "state": "open",
+      "title": "Sign off"
+    }
+  ],
+  "open_notes": [
+    {
+      "author": "agent-1",
+      "body": "the old column can stay for now",
+      "created_at": "2026-11-28T12:00:00.000Z",
+      "item": "T-4",
+      "kind": "assumption"
+    }
+  ],
+  "overrides": [
+    {
+      "item": "T-3",
+      "kind": "override",
+      "reason": "built elsewhere",
+      "target": null
+    }
+  ],
+  "plan": {
+    "accepted": 3,
+    "cancelled": 0,
+    "checks": [
+      {
+        "name": "operator",
+        "outcome": "pending",
+        "reason": null,
+        "text": "2 item(s) not yet accepted"
+      }
+    ],
+    "id": "PLAN-1",
+    "items": 5,
+    "progress": "active",
+    "status": "active",
+    "success_criteria": "- An agent starts from `shogen prompt` alone.",
+    "title": "Slice fixture",
+    "version": 1
+  }
+}

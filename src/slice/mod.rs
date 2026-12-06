@@ -22,6 +22,7 @@ use rusqlite::Connection;
 use serde::Serialize;
 
 use crate::derive::checks::{CheckOutcome, Registry};
+use crate::derive::githeads;
 use crate::derive::graph;
 use crate::derive::readiness::Readiness;
 use crate::error::Error;
@@ -62,6 +63,9 @@ pub enum Section {
     Overrides { notes: Vec<Note> },
     /// 1: the item itself.
     Item(ItemSection),
+    /// 1b: the git range the item's work covers (T-11); only for items
+    /// claimed in a project with a repo.
+    Commits(CommitsSection),
     /// 2: the plan the item belongs to.
     Plan(PlanSection),
     /// 3: can it be claimed now, and if not, why not.
@@ -91,6 +95,27 @@ pub struct ItemSection {
     pub model: Option<ModelClass>,
     pub spec: String,
     pub criteria: String,
+}
+
+/// The item's commit range: `base_head` (HEAD at its first claim) to the
+/// HEAD at done. Full hashes, so the diff command can be pasted.
+#[derive(Debug, Clone, Serialize)]
+pub struct CommitsSection {
+    /// The repo's label in the project.
+    pub repo: String,
+    pub base: String,
+    /// `None` until the item is done.
+    pub done: Option<String>,
+    /// Only when the item was released or reopened and claimed again: the
+    /// latest session's own range.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session: Option<SessionRange>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SessionRange {
+    pub claim: String,
+    pub done: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -217,6 +242,32 @@ pub fn build(loaded: &Loaded, id: &ItemId) -> Result<Slice, Error> {
         spec: item.spec.clone(),
         criteria: item.criteria.clone(),
     }));
+
+    // 1b: the recorded commit range, when the project has a repo.
+    if let Some(git) = githeads::item_git(snapshot, id) {
+        // A done recorded in another repo than the base has no range with it.
+        let done = git
+            .done
+            .as_ref()
+            .filter(|d| d.repo == git.base.repo)
+            .map(|d| d.head.clone());
+        // The latest session's own range is judged against its own claim's
+        // repo, which can differ from the base's.
+        let session_done = git
+            .done
+            .as_ref()
+            .filter(|d| d.repo == git.claim.repo)
+            .map(|d| d.head.clone());
+        sections.push(Section::Commits(CommitsSection {
+            repo: git.base.repo.clone(),
+            base: git.base.head.clone(),
+            done,
+            session: git.is_reclaimed().then(|| SessionRange {
+                claim: git.claim.head.clone(),
+                done: session_done,
+            }),
+        }));
+    }
 
     // 2: the plan header.
     if let Some(plan) = &loaded.plan {
@@ -389,7 +440,7 @@ pub fn show(
     now: Timestamp,
 ) -> Result<Rendered, Error> {
     read(store.conn(), |conn| {
-        let loaded = load::load(conn, project, id, registry, now)?;
+        let loaded = load::load(conn, project, id, registry, now, None)?;
         Ok(render_show(&build(&loaded, id)?, now))
     })
 }
@@ -403,7 +454,8 @@ pub fn prompt(
     now: Timestamp,
 ) -> Result<Rendered, Error> {
     read(store.conn(), |conn| {
-        prompt_in_tx(conn, project, id, registry, now)
+        let loaded = load::load(conn, project, id, registry, now, None)?;
+        Ok(render_prompt(&build(&loaded, id)?, now))
     })
 }
 
@@ -414,8 +466,12 @@ pub fn prompt_in_tx(
     id: &ItemId,
     registry: &Registry,
     now: Timestamp,
+    git: &crate::derive::githeads::GitFacts,
 ) -> Result<Rendered, Error> {
-    let loaded = load::load(conn, project, id, registry, now)?;
+    // No git probe: `claim` calls this inside its write transaction, with the
+    // facts it took before the transaction opened, so the prompt matches what
+    // `shogen prompt` printed.
+    let loaded = load::load(conn, project, id, registry, now, Some(git))?;
     Ok(render_prompt(&build(&loaded, id)?, now))
 }
 

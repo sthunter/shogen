@@ -54,6 +54,8 @@ pub struct Plan {
     pub status: PlanStatus,
     /// The plan's own checks (for example the end-of-plan `operator` approval).
     pub checks: Vec<String>,
+    /// The branch the `merged` check looks at; `None` means `main`.
+    pub merge_target: Option<String>,
 }
 
 /// A whole `plans` row.

@@ -10,7 +10,8 @@
 use serde::Serialize;
 
 use super::Snapshot;
-use crate::model::{Item, ItemId, Plan, State};
+use super::githeads::{self, GitHead, ItemGit, Merged, MergedKey};
+use crate::model::{Item, ItemId, ItemKind, Plan, State};
 
 /// What a check kind can be attached to. T-6 uses this to reject a
 /// plan-only check on an item (`check_plan_only`).
@@ -63,7 +64,8 @@ impl Target<'_> {
 }
 
 /// Everything a check function may read. Later packages add inputs here
-/// (T-11 adds read-only git results) without changing every signature.
+/// without changing every signature. Git answers (T-11) live in the
+/// snapshot (`snapshot.git`), gathered when it was loaded.
 #[derive(Clone, Copy)]
 pub struct CheckCtx<'a> {
     pub snapshot: &'a Snapshot,
@@ -91,14 +93,26 @@ impl Registry {
         Registry { kinds }
     }
 
-    /// The kinds this build ships: `operator` (T-9). `commit` and `merged`
-    /// (T-11), `code-review` (T-17) and `verify` (T-25) add theirs.
+    /// The kinds this build ships: `operator` (T-9), `commit` and `merged`
+    /// (T-11). `code-review` (T-17) and `verify` (T-25) add theirs.
     pub fn builtin() -> Registry {
-        Registry::new(vec![CheckKind {
-            name: OPERATOR_CHECK,
-            scope: CheckScope::Plan,
-            eval: operator_check,
-        }])
+        Registry::new(vec![
+            CheckKind {
+                name: OPERATOR_CHECK,
+                scope: CheckScope::Plan,
+                eval: operator_check,
+            },
+            CheckKind {
+                name: COMMIT_CHECK,
+                scope: CheckScope::Item,
+                eval: commit_check,
+            },
+            CheckKind {
+                name: MERGED_CHECK,
+                scope: CheckScope::Item,
+                eval: merged_check,
+            },
+        ])
     }
 
     pub fn get(&self, name: &str) -> Option<&CheckKind> {
@@ -337,6 +351,132 @@ fn operator_check(ctx: &CheckCtx<'_>, target: Target<'_>) -> CheckResult {
     }
 }
 
+/// The item check that wants a commit between claim and done.
+pub const COMMIT_CHECK: &str = "commit";
+/// The item check that waits for the done commit to reach the merge target.
+pub const MERGED_CHECK: &str = "merged";
+
+/// What the two git checks share: the item, its recorded range once it is
+/// done, or the result to return instead.
+fn git_subject<'t>(
+    ctx: &CheckCtx<'_>,
+    target: Target<'t>,
+) -> Result<(&'t Item, ItemGit, GitHead), CheckResult> {
+    let Target::Item(item) = target else {
+        return Err(CheckResult::new(
+            CheckStatus::Failed,
+            "this check applies to items only",
+        ));
+    };
+    // Operator items are the operator's own work, with no commit to wait for.
+    if item.kind == ItemKind::Operator {
+        return Err(CheckResult::new(
+            CheckStatus::Passed,
+            "not applicable to operator items",
+        ));
+    }
+    if item.state != State::Done {
+        return Err(CheckResult::new(CheckStatus::Pending, "not done yet"));
+    }
+    match githeads::item_git(ctx.snapshot, &item.id) {
+        Some(git) => match git.done.clone() {
+            Some(done) => Ok((item, git, done)),
+            None => Err(CheckResult::new(
+                CheckStatus::Failed,
+                "no git HEAD was recorded at done",
+            )),
+        },
+        None => Err(CheckResult::new(
+            CheckStatus::Failed,
+            "no git HEAD was recorded at claim",
+        )),
+    }
+}
+
+/// `commit`: the done HEAD differs from the item's `base_head`, and the tree
+/// was clean at done (or `--allow-dirty` was given, with its reason). The
+/// base is the first claim's HEAD, so a second session that finishes after a
+/// partway release still passes.
+fn commit_check(ctx: &CheckCtx<'_>, target: Target<'_>) -> CheckResult {
+    let (_, git, done) = match git_subject(ctx, target) {
+        Ok(subject) => subject,
+        Err(result) => return result,
+    };
+    if done.repo != git.base.repo {
+        return CheckResult::new(
+            CheckStatus::Failed,
+            format!(
+                "claimed in repo {} but done in repo {}; run done from the repo the work was in",
+                git.base.repo, done.repo
+            ),
+        );
+    }
+    if done.head == git.base.head {
+        return CheckResult::new(
+            CheckStatus::Failed,
+            format!(
+                "no commit since claim (HEAD is still {})",
+                githeads::short(&done.head)
+            ),
+        );
+    }
+    let range = format!(
+        "{}..{}",
+        if git.base.head.is_empty() {
+            "(no commits)"
+        } else {
+            githeads::short(&git.base.head)
+        },
+        githeads::short(&done.head)
+    );
+    match (done.clean, &done.allow_dirty_reason) {
+        (true, _) => CheckResult::new(CheckStatus::Passed, format!("committed {range}")),
+        (false, Some(reason)) => CheckResult::new(
+            CheckStatus::Passed,
+            format!("committed {range}; tree was dirty at done, allowed: {reason}"),
+        ),
+        (false, None) => CheckResult::new(
+            CheckStatus::Failed,
+            format!("committed {range}, but the tree was dirty at done"),
+        ),
+    }
+}
+
+/// `merged`: the done HEAD is an ancestor of the plan's merge target
+/// (default `main`). Shogen merges nothing; it sees the merge `/land`, the
+/// operator or the runner made. The answer comes from the snapshot's git
+/// facts, asked once when the snapshot was loaded.
+fn merged_check(ctx: &CheckCtx<'_>, target: Target<'_>) -> CheckResult {
+    let (item, _, done) = match git_subject(ctx, target) {
+        Ok(subject) => subject,
+        Err(result) => return result,
+    };
+    let branch = githeads::merge_target(ctx.snapshot, item);
+    let key = MergedKey {
+        repo_path: done.repo_path.clone(),
+        head: done.head.clone(),
+        target: branch.clone(),
+    };
+    let short = githeads::short(&done.head);
+    match ctx.snapshot.git.merged.get(&key) {
+        Some(Merged::Yes) => {
+            CheckResult::new(CheckStatus::Passed, format!("{short} is in {branch}"))
+        }
+        Some(Merged::No) => CheckResult::new(
+            CheckStatus::Pending,
+            format!("{short} is not in {branch} yet"),
+        ),
+        Some(Merged::Unknown(why)) => CheckResult::new(
+            CheckStatus::Pending,
+            format!("cannot tell whether {short} is in {branch}: {why}"),
+        ),
+        None => CheckResult::new(
+            CheckStatus::Pending,
+            format!("not yet checked against {branch}"),
+        ),
+    }
+}
+
 /// Accepted: done, and every check passed or was waived. An item with no
 /// checks is accepted as soon as it is done.
 pub fn is_accepted(item: &Item, checks: &[CheckOutcome]) -> bool {
@@ -512,8 +652,12 @@ mod tests {
     }
 
     #[test]
-    fn builtin_registry_is_empty_and_scopes_are_declared() {
-        assert!(Registry::builtin().get("merged").is_none());
+    fn builtin_registry_and_scopes_are_declared() {
+        let builtin = Registry::builtin();
+        assert_eq!(builtin.scope_of("commit"), Some(CheckScope::Item));
+        assert_eq!(builtin.scope_of("merged"), Some(CheckScope::Item));
+        assert_eq!(builtin.scope_of("operator"), Some(CheckScope::Plan));
+        assert!(builtin.get("verify").is_none());
         let reg = test_registry();
         assert_eq!(reg.scope_of("tests"), Some(CheckScope::Item));
         assert_eq!(reg.scope_of("signoff"), Some(CheckScope::Plan));

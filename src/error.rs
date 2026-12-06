@@ -46,6 +46,25 @@ pub enum Error {
         source: std::io::Error,
     },
 
+    /// The store directory or a file in it (the database, `-wal`, `-shm`) exists
+    /// or was to be created, but this process can't access or write it. Usually
+    /// a harness sandbox that hides `~`. The message tells the operator or agent
+    /// to ask the harness for access, or to retry outside the sandbox.
+    #[error(
+        "store at {} can't be accessed or created by this process: {source}. A harness sandbox may be hiding it: request permission to read and write {} (for example `agy --add-dir {}`), or retry the command outside the sandbox. Otherwise check that the parent directory exists and is writable",
+        path.display(),
+        path.display(),
+        path.display()
+    )]
+    StoreUnreachable {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+
+    #[error("{} exists but is not a directory", path.display())]
+    StoreNotDir { path: PathBuf },
+
     #[error("database error: {0}")]
     Db(#[from] rusqlite::Error),
 
@@ -84,6 +103,11 @@ pub enum Error {
 
     #[error("{path} is not inside a git repository")]
     NotARepo { path: String },
+
+    #[error(
+        "refusing to attach {path}: every folder beneath it would resolve to this project; set default_project in config.toml instead"
+    )]
+    FolderTooBroad { path: String },
 
     #[error("bad path {}: {reason}", path.display())]
     BadPath { path: PathBuf, reason: String },
@@ -178,6 +202,12 @@ pub enum Error {
     #[error("cannot approve {id}: {} item(s) not yet accepted ({})", items.len(), items.join(", "))]
     PlanNotFinished { id: String, items: Vec<String> },
 
+    #[error(
+        "cannot mark {id} done: the worktree has uncommitted changes ({}); commit them, or pass --allow-dirty with --reason",
+        paths.join(", ")
+    )]
+    DirtyWorktree { id: String, paths: Vec<String> },
+
     #[error("the plan has {} validation error(s):\n{}", errors.len(), format_problems(errors))]
     PlanInvalid { errors: Vec<Problem> },
 
@@ -196,6 +226,8 @@ impl Error {
             Error::NoHomeDir => "no_home_dir",
             Error::Usage { .. } => "usage",
             Error::StoreIo { .. } => "store_io",
+            Error::StoreUnreachable { .. } => "store_unreachable",
+            Error::StoreNotDir { .. } => "store_not_dir",
             Error::Db(_) => "store_io",
             Error::MigrationFailed { .. } => "migration_failed",
             Error::StoreTooNew { .. } => "store_too_new",
@@ -207,6 +239,7 @@ impl Error {
             Error::DirOwned { .. } => "dir_owned",
             Error::LabelTaken { .. } => "label_taken",
             Error::NotARepo { .. } => "not_a_repo",
+            Error::FolderTooBroad { .. } => "folder_too_broad",
             Error::BadPath { .. } => "bad_path",
             Error::GitFailed { .. } => "git_failed",
             Error::ConfigInvalid { .. } => "config_invalid",
@@ -228,6 +261,7 @@ impl Error {
             Error::ReasonRequired { .. } => "reason_required",
             Error::PlanNotFound { .. } => "plan_not_found",
             Error::PlanNotFinished { .. } => "plan_not_finished",
+            Error::DirtyWorktree { .. } => "dirty_worktree",
             Error::PlanInvalid { .. } => "plan_invalid",
             Error::NothingToEdit => "nothing_to_edit",
             Error::StoreCorrupt { .. } => "store_corrupt",
@@ -240,6 +274,8 @@ impl Error {
             Error::NoHomeDir => ErrorKind::Internal,
             Error::Usage { .. } => ErrorKind::Usage,
             Error::StoreIo { .. } => ErrorKind::Internal,
+            Error::StoreUnreachable { .. } => ErrorKind::Internal,
+            Error::StoreNotDir { .. } => ErrorKind::Internal,
             Error::Db(_) => ErrorKind::Internal,
             Error::MigrationFailed { .. } => ErrorKind::Internal,
             Error::StoreTooNew { .. }
@@ -248,7 +284,9 @@ impl Error {
             | Error::AlreadyClaimed { .. }
             | Error::InvalidTransition { .. }
             | Error::PlanNotFinished { .. }
-            | Error::NotReady { .. } => ErrorKind::Refused,
+            | Error::DirtyWorktree { .. }
+            | Error::NotReady { .. }
+            | Error::FolderTooBroad { .. } => ErrorKind::Refused,
             Error::PlanNotFound { .. } => ErrorKind::NotFound,
             Error::PlanInvalid { .. } => ErrorKind::Validation,
             Error::Json(_) => ErrorKind::Internal,
@@ -280,7 +318,9 @@ impl Error {
     /// nothing to add), so callers never have to handle `null`.
     pub fn details(&self) -> Value {
         match self {
-            Error::StoreIo { path, .. } => json!({ "path": path }),
+            Error::StoreIo { path, .. }
+            | Error::StoreUnreachable { path, .. }
+            | Error::StoreNotDir { path } => json!({ "path": path }),
             Error::MigrationFailed { version, .. } => json!({ "version": version }),
             Error::StoreTooNew { found, supported } => {
                 json!({ "found": found, "supported": supported })
@@ -291,7 +331,7 @@ impl Error {
                 json!({ "path": path, "owner": owner })
             }
             Error::LabelTaken { label, project } => json!({ "label": label, "project": project }),
-            Error::NotARepo { path } => json!({ "path": path }),
+            Error::NotARepo { path } | Error::FolderTooBroad { path } => json!({ "path": path }),
             Error::BadPath { path, .. } | Error::ConfigInvalid { path, .. } => {
                 json!({ "path": path })
             }
@@ -318,6 +358,7 @@ impl Error {
             } => json!({ "id": id, "verb": verb, "state": state, "allowed": allowed }),
             Error::NotReady { id, reasons } => json!({ "id": id, "reasons": reasons }),
             Error::PlanNotFinished { id, items } => json!({ "id": id, "items": items }),
+            Error::DirtyWorktree { id, paths } => json!({ "id": id, "paths": paths }),
             Error::HandoffRequired { id, verb } => json!({ "id": id, "verb": verb }),
             Error::ReasonRequired { id, verb, why } => {
                 json!({ "id": id, "verb": verb, "why": why })
@@ -381,6 +422,13 @@ mod tests {
                 path: PathBuf::from("/x"),
                 source: std::io::Error::other("boom"),
             },
+            Error::StoreUnreachable {
+                path: PathBuf::from("/x"),
+                source: std::io::Error::other("boom"),
+            },
+            Error::StoreNotDir {
+                path: PathBuf::from("/x"),
+            },
             Error::Db(rusqlite::Error::InvalidQuery),
             Error::MigrationFailed {
                 version: 2,
@@ -416,6 +464,10 @@ mod tests {
             Error::PlanNotFinished {
                 id: "PLAN-1".into(),
                 items: vec!["T-2 (open)".into()],
+            },
+            Error::DirtyWorktree {
+                id: "T-1".into(),
+                paths: vec![" M src/main.rs".into()],
             },
             Error::PlanInvalid {
                 errors: vec![Problem::new(3, "unknown_key", "x")],

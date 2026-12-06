@@ -10,6 +10,7 @@ pub mod export;
 pub mod keys;
 pub mod parse;
 pub mod reimport;
+pub mod report;
 pub mod validate;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -32,7 +33,7 @@ use crate::model::{
     Item, ItemId, ItemKind, ModelClass, Named, NewItem, OPERATOR, PlanRecord, PlanStatus,
     PlanVersion, Project, Risk, State, Triage, plan_transition, plan_verbs_from, time,
 };
-use crate::store::snapshot::{load_snapshot, load_snapshot_in_tx};
+use crate::store::snapshot::{load_snapshot, load_snapshot_in_tx, probe_git};
 use crate::store::{Store, edges, events, items, plans};
 
 /// One validation error or warning, with the line it is about.
@@ -404,8 +405,18 @@ fn prepare(
     registry: &Registry,
 ) -> Result<Prepared, Error> {
     let parsed = parse::parse(text);
-    let defaults = crate::item::default_checks(&snapshot.project);
-    let (spec, mut errors) = validate::validate(&parsed, snapshot, registry, &defaults);
+    let defaults = crate::item::default_checks(conn, &snapshot.project)?;
+    let (mut spec, mut errors) = validate::validate(&parsed, snapshot, registry, &defaults);
+    // A plan already in the store keeps its own item_checks when the file has
+    // no such key: the project default (T-11) is for new plans only, so a
+    // re-import never changes items that were created earlier.
+    if let Some(id) = &spec.header.id
+        && snapshot.plans.contains_key(id)
+        && let Some(plan) = plans::find_plan(conn, project.id, id)?
+        && plan.item_checks != defaults
+    {
+        (spec, errors) = validate::validate(&parsed, snapshot, registry, &plan.item_checks);
+    }
     let mut warnings = parsed.warnings.clone();
     let record = match &spec.header.id {
         Some(id) if snapshot.plans.contains_key(id) => plans::find_plan(conn, project.id, id)?,
@@ -554,8 +565,11 @@ pub fn import(
         let prepared = prepare(conn, project, &snapshot, &text, &source, registry)?;
         return Ok(report(prepared, source, &snapshot));
     }
+    // Git is asked before the write lock is taken, so apply and the dry run
+    // see the same facts.
+    let git = probe_git(store.conn(), project)?;
     store.write(|tx| {
-        let snapshot = load_snapshot_in_tx(tx, project)?;
+        let snapshot = load_snapshot_in_tx(tx, project, &git)?;
         let mut prepared = prepare(tx, project, &snapshot, &text, &source, registry)?;
         if prepared.unchanged {
             return Ok(report(prepared, source, &snapshot));
@@ -837,6 +851,7 @@ pub fn activate(
     actor: &str,
     now: Timestamp,
 ) -> Result<Activated, Error> {
+    let git = probe_git(store.conn(), project)?;
     store.write(|tx| {
         let record = plans::find_plan(tx, project.id, id)?
             .ok_or_else(|| Error::PlanNotFound { id: id.to_string() })?;
@@ -849,7 +864,7 @@ pub fn activate(
         };
         let to = plan_transition(verb, record.status).ok_or_else(|| refused(record.status))?;
         let version = plans::latest_version(tx, project.id, id)?;
-        let snapshot = load_snapshot_in_tx(tx, project)?;
+        let snapshot = load_snapshot_in_tx(tx, project, &git)?;
         let spec = PlanSpec {
             header: stored_header(&record, version.as_ref()),
             items: stored_items(&snapshot, id),
@@ -911,6 +926,8 @@ pub fn approve(
             actor: actor.to_string(),
         });
     }
+    // Taken before the write lock: a done, merged item must read as accepted.
+    let git = probe_git(store.conn(), project)?;
     store.write(|tx| {
         let record = plans::find_plan(tx, project.id, id)?
             .ok_or_else(|| Error::PlanNotFound { id: id.to_string() })?;
@@ -923,7 +940,7 @@ pub fn approve(
                 allowed: plan_verbs_from(record.status),
             });
         }
-        let snapshot = load_snapshot_in_tx(tx, project)?;
+        let snapshot = load_snapshot_in_tx(tx, project, &git)?;
         let eval = evaluate(&snapshot, registry, now);
         let unfinished: Vec<String> = snapshot
             .plan_of
@@ -953,7 +970,7 @@ pub fn approve(
             &json!({}),
             &now_str,
         )?;
-        let snapshot = load_snapshot_in_tx(tx, project)?;
+        let snapshot = load_snapshot_in_tx(tx, project, &git)?;
         let eval = evaluate(&snapshot, registry, now);
         let view = eval.plans.get(id).ok_or_else(|| Error::StoreCorrupt {
             message: format!("{id} vanished from snapshot"),
@@ -1121,6 +1138,7 @@ mod tests {
             plan_of: BTreeMap::new(),
             plans: BTreeMap::new(),
             events: Vec::new(),
+            git: Default::default(),
         }
     }
 

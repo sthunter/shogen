@@ -16,7 +16,7 @@ expression: "report[\"errors\"]"
   {
     "code": "check_unknown",
     "line": 13,
-    "message": "check \"merged\" is not implemented in this build (it arrives with T-11)"
+    "message": "check \"verify\" is not implemented in this build (it arrives with T-25)"
   },
   {
     "code": "unknown_key",

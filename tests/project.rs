@@ -46,22 +46,139 @@ fn init_twice_is_idempotent() {
 }
 
 #[test]
-fn init_outside_a_repo_needs_a_name() {
+fn init_outside_a_repo_attaches_the_folder() {
     let w = World::new();
-    let dir = w.root();
+    let dir = w.root().join("My Notes");
+    std::fs::create_dir_all(dir.join("deep")).unwrap();
 
+    // The name defaults to the slugified folder name.
     let (code, value) = w.json(&dir, &["init"]);
-    assert_eq!(code, 2);
-    assert_eq!(value["error"]["code"], "usage");
+    assert_eq!(code, 0, "{value}");
+    assert_eq!(value["project"], "my-notes");
+    assert_eq!(value["changes"][0]["entity"], "project");
+    assert_eq!(value["changes"][1]["entity"], "dir");
+    assert_eq!(value["changes"][1]["path"], "[work]/My Notes");
+    assert_eq!(value["changes"][1]["created"], true);
+    assert_eq!(w.counts(), (1, 0, 1, 2));
 
-    let (code, value) = w.json(&dir, &["init", "notes"]);
-    assert_eq!(code, 0);
-    assert_eq!(value["changes"].as_array().unwrap().len(), 1);
-    assert_eq!(w.counts(), (1, 0, 0, 1));
+    // A subfolder resolves to the new project through the attached folder.
+    // `status` is the command the acceptance criterion names; `project show`
+    // checks the resolution detail.
+    let (code, value) = w.json(&dir.join("deep"), &["status"]);
+    assert_eq!(code, 0, "{value}");
+    assert_eq!(value["project"], "my-notes");
 
+    let (code, value) = w.json(&dir.join("deep"), &["project", "show"]);
+    assert_eq!(code, 0, "{value}");
+    assert_eq!(value["name"], "my-notes");
+    assert_eq!(value["resolved_via"]["kind"], "path");
+
+    // Running it again writes nothing.
+    let text = w.text(&dir, &["init"]);
+    assert_eq!(
+        text,
+        "already registered: project my-notes\nalready registered: dir [work]/My Notes\n"
+    );
+    assert_eq!(w.counts(), (1, 0, 1, 2));
+
+    // A name can be given; a bad one is refused and writes nothing.
     let (code, value) = w.json(&dir, &["init", "Bad Name"]);
     assert_eq!(code, 5);
     assert_eq!(value["error"]["code"], "invalid_name");
+    assert_eq!(w.counts(), (1, 0, 1, 2));
+}
+
+#[test]
+fn init_refuses_the_home_folder_and_the_root() {
+    let w = World::new();
+    let home = w.root().join("home");
+    std::fs::create_dir(&home).unwrap();
+
+    // HOME is set on the child, so the home check sees this folder as home.
+    let out = w
+        .shogen(&home)
+        .env("HOME", &home)
+        .args(["--json", "init"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(4));
+    let value: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(value["error"]["code"], "folder_too_broad");
+    assert!(
+        value["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("default_project")
+    );
+
+    // A name doesn't change that.
+    let out = w
+        .shogen(&home)
+        .env("HOME", &home)
+        .args(["--json", "init", "named"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(4));
+
+    // The filesystem root has no parent, so it is refused the same way.
+    let (code, value) = w.json(std::path::Path::new("/"), &["init"]);
+    assert_eq!(code, 4, "{value}");
+    assert_eq!(value["error"]["code"], "folder_too_broad");
+
+    assert_eq!(w.counts(), (0, 0, 0, 0), "a refused init wrote rows");
+}
+
+#[test]
+fn init_refuses_a_home_repo_and_ancestors_of_home() {
+    let w = World::new();
+    let root = w.root();
+
+    // Refused init: the output is a folder_too_broad error with exit 4.
+    let refused = |cwd: &std::path::Path, home: &std::path::Path, args: &[&str]| {
+        let out = w
+            .shogen(cwd)
+            .env("HOME", home)
+            .arg("--json")
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(4), "{cwd:?} under {home:?}");
+        let value: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(value["error"]["code"], "folder_too_broad", "{value}");
+    };
+
+    // Home is itself a repo (a dotfiles repo). Init in home is refused, and so
+    // is init in a plain folder under it, because that folder's repo root is
+    // home.
+    let home = make_repo(&root, "home");
+    let notes = home.join("notes");
+    std::fs::create_dir(&notes).unwrap();
+    refused(&home, &home, &["init"]);
+    refused(&notes, &home, &["init"]);
+
+    // An ancestor of home is refused even though it isn't home itself. Every
+    // folder under home would resolve to it.
+    let users = root.join("users");
+    let me = users.join("me");
+    std::fs::create_dir_all(&me).unwrap();
+    refused(&users, &me, &["init"]);
+    refused(&users, &me, &["init", "named"]);
+
+    assert_eq!(w.counts(), (0, 0, 0, 0), "a refused init wrote rows");
+
+    // A folder under home is not broad: init there attaches it.
+    let projects = me.join("projects");
+    std::fs::create_dir(&projects).unwrap();
+    let out = w
+        .shogen(&projects)
+        .env("HOME", &me)
+        .args(["--json", "init"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    let value: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(value["project"], "projects");
+    assert_eq!(w.counts(), (1, 0, 1, 2));
 }
 
 #[test]

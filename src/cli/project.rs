@@ -8,7 +8,7 @@ use serde::Serialize;
 use shogen::Error;
 use shogen::model::{Project, ProjectName, time};
 use shogen::output::Render;
-use shogen::project::{self, InitOutcome, Registered, Resolved, Via};
+use shogen::project::{self, Attached, InitOutcome, Registered, Resolved, Via};
 use shogen::store::Store;
 
 use super::{Ctx, current_dir, emit};
@@ -25,7 +25,7 @@ pub enum ProjectCommand {
         #[arg(long = "as", value_name = "LABEL")]
         label: Option<String>,
     },
-    /// Attach a plain directory to a project.
+    /// Attach a plain directory to a project. (`init` outside a repo attaches the current folder.)
     AddDir { path: PathBuf },
     /// List projects.
     List,
@@ -35,18 +35,24 @@ pub enum ProjectCommand {
 
 pub fn init(store: &mut Store, ctx: &Ctx<'_>, name: Option<&str>) -> Result<String, Error> {
     let cwd = current_dir()?;
-    let InitOutcome { project, repo } = project::init(store, name, &cwd, &ctx.actor(None))?;
-    let mut result = ChangeSet {
-        project: project.value.name.clone(),
-        changes: vec![Change::project(&project)],
-    };
-    if let Some(repo) = repo {
-        result.changes.push(Change::Repo {
+    let user_home = dirs::home_dir();
+    let InitOutcome { project, attached } =
+        project::init(store, name, &cwd, user_home.as_deref(), &ctx.actor(None))?;
+    let attached = match attached {
+        Attached::Repo(repo) => Change::Repo {
             path: repo.value.path,
             label: repo.value.label,
             created: repo.created,
-        });
-    }
+        },
+        Attached::Dir(dir) => Change::Dir {
+            path: dir.value.path,
+            created: dir.created,
+        },
+    };
+    let result = ChangeSet {
+        project: project.value.name.clone(),
+        changes: vec![Change::project(&project), attached],
+    };
     emit(&result, ctx.json)
 }
 

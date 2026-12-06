@@ -6,6 +6,7 @@ pub mod lifecycle;
 
 use std::collections::HashMap;
 
+use rusqlite::Connection;
 use serde::Serialize;
 use serde_json::json;
 
@@ -42,9 +43,15 @@ pub use crate::model::OPERATOR;
 
 /// The checks a new item starts with, resolved now and stored as is, so a
 /// later package that adds a check kind never changes existing items.
-/// Empty until T-11 adds the project's default checks.
-pub(crate) fn default_checks(_project: &Project) -> Vec<String> {
-    Vec::new()
+/// A project with a repo defaults to `[commit]` (T-11); one without has no
+/// default checks. Items created earlier keep what they were given.
+pub(crate) fn default_checks(conn: &Connection, project: &Project) -> Result<Vec<String>, Error> {
+    let repos = crate::store::projects::repos_of(conn, project.id)?;
+    Ok(if repos.is_empty() {
+        Vec::new()
+    } else {
+        vec![crate::derive::checks::COMMIT_CHECK.to_string()]
+    })
 }
 
 /// Create an item (`open`, `backlog`) and its edges, in one transaction.
@@ -67,7 +74,10 @@ pub fn add(
     new.summary = clean_summary(req.summary.as_deref())?;
     new.spec = req.spec;
     new.criteria = req.criteria;
-    new.checks = default_checks(project);
+    // Operator items are the operator's own work: no commit to wait for.
+    if req.kind == ItemKind::Task {
+        new.checks = default_checks(store.conn(), project)?;
+    }
     new.track = clean_track(req.track);
     new.model_class = req.model;
 

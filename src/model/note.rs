@@ -141,6 +141,54 @@ pub fn handoff_warnings(body: &str) -> Vec<String> {
     }
 }
 
+/// The text under the first heading named `name` (case-insensitive, any
+/// level), up to the next heading of the same or a higher level. Headings in
+/// fenced code blocks don't count. Trimmed; `None` when the heading is
+/// missing or its section is empty.
+pub fn handoff_section(body: &str, name: &str) -> Option<String> {
+    let mut fence: Option<(char, usize)> = None;
+    // The level of the heading we are collecting under, and its lines.
+    let mut level: Option<usize> = None;
+    let mut lines: Vec<&str> = Vec::new();
+
+    for raw_line in body.lines() {
+        let line = raw_line.trim_end_matches('\r');
+        let stripped = strip_up_to_three_spaces(line);
+        if let Some((fence_char, fence_len)) = fence {
+            if is_closing_fence(stripped, fence_char, fence_len) {
+                fence = None;
+            }
+            if level.is_some() {
+                lines.push(line);
+            }
+            continue;
+        }
+        if let Some(opened) = opening_fence(stripped) {
+            fence = Some(opened);
+            if level.is_some() {
+                lines.push(line);
+            }
+            continue;
+        }
+        if let Some(title) = atx_heading(stripped) {
+            let hashes = stripped.bytes().take_while(|&b| b == b'#').count();
+            match level {
+                Some(open) if hashes <= open => break,
+                Some(_) => lines.push(line),
+                None if title.eq_ignore_ascii_case(name) => level = Some(hashes),
+                None => {}
+            }
+            continue;
+        }
+        if level.is_some() {
+            lines.push(line);
+        }
+    }
+
+    let text = lines.join("\n").trim().to_string();
+    if text.is_empty() { None } else { Some(text) }
+}
+
 fn strip_up_to_three_spaces(line: &str) -> &str {
     let bytes = line.as_bytes();
     let mut i = 0;
@@ -238,6 +286,21 @@ mod tests {
         let body = "# summary\n### WHAT CHANGED ###\n## verification\n\
                     ## deviations from spec\n## Not Done\n## follow-ups created\n#### gotchas";
         assert!(missing_handoff_headings(body).is_empty());
+    }
+
+    #[test]
+    fn sections_stop_at_the_next_heading_and_skip_fences() {
+        let body = "## Summary\nok\n\n## Verification\n- ran it\n```\n## Not done\n```\n### Sub\nmore\n\n## Not done\nthe rest\n";
+        assert_eq!(
+            handoff_section(body, "verification").as_deref(),
+            Some("- ran it\n```\n## Not done\n```\n### Sub\nmore")
+        );
+        assert_eq!(
+            handoff_section(body, "Not done").as_deref(),
+            Some("the rest")
+        );
+        assert_eq!(handoff_section(body, "Gotchas"), None);
+        assert_eq!(handoff_section("## Gotchas\n\n## Next\nx", "Gotchas"), None);
     }
 
     #[test]
