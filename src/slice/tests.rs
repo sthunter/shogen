@@ -328,3 +328,50 @@ fn done_and_cancelled_items_have_nothing_to_pick_up() {
         assert!(!r.text.contains("Handoff template"), "{name}");
     }
 }
+
+#[test]
+fn a_pending_revision_shows_in_the_item_section() {
+    let revised =
+        serde_json::json!({"plan": "PLAN-1", "version": 2, "fields": ["spec", "depends"]});
+    let fx = Fx::new()
+        .item("T-1", |i| {
+            i.state = State::InProgress;
+            i.source_plan_version = Some(1);
+        })
+        .event("T-1", "revision_pending", revised);
+    let l = loaded(fx, Vec::new(), None);
+    let slice = build(&l, &id("T-1")).unwrap();
+    let json = serde_json::to_value(&slice.sections[0]).unwrap();
+    assert_eq!(
+        json["pending_revision"],
+        serde_json::json!({"plan": "PLAN-1", "version": 2, "fields": ["spec", "depends"]})
+    );
+    for r in [render_show(&slice, now()), render_prompt(&slice, now())] {
+        assert!(
+            r.text.contains(
+                "Revision pending: PLAN-1 v2 changes spec, depends. The item started before \
+                 that version, so the text here is the earlier one; the operator decides \
+                 whether the revision applies."
+            ),
+            "{}",
+            r.text
+        );
+    }
+}
+
+#[test]
+fn no_pending_revision_leaves_no_line_or_field() {
+    // Resolved: the item already comes from v2.
+    let revised = serde_json::json!({"plan": "PLAN-1", "version": 2, "fields": ["spec"]});
+    let fx = Fx::new()
+        .item("T-1", |i| {
+            i.state = State::InProgress;
+            i.source_plan_version = Some(2);
+        })
+        .event("T-1", "revision_pending", revised);
+    let l = loaded(fx, Vec::new(), None);
+    let slice = build(&l, &id("T-1")).unwrap();
+    let json = serde_json::to_value(&slice.sections[0]).unwrap();
+    assert!(json.get("pending_revision").is_none());
+    assert!(!render_show(&slice, now()).text.contains("Revision pending"));
+}
