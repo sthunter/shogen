@@ -7,6 +7,7 @@
 //! re-imported: `reimport` computes the diff and writes it.
 
 pub mod export;
+pub mod format;
 pub mod keys;
 pub mod parse;
 pub mod reimport;
