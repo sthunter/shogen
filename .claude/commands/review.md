@@ -7,7 +7,7 @@ allowed-tools: Read, Grep, Glob, Write, Bash(git branch:*), Bash(git log:*), Bas
 
 Arguments: `$ARGUMENTS`. Launch a review; don't do it yourself, and don't switch branches. The only file you may write is the prompt file in step 3, under `$TMPDIR/shogen-reviews/`; never edit anything in the repo. If `shogen` isn't found, stop and say so.
 
-1. **Find the task.** Use the ID in `$ARGUMENTS` if given; otherwise the `task/<ID>-<slug>` branch from `git branch --show-current`; otherwise the single item `shogen status` shows in progress. Find its merge target, the same way `/land` does: `target=<branch>` if given; otherwise, if the item has a plan (`shogen show <ID> --json | jq '.sections[] | select(.key == "plan")'`), `shogen plan show <plan> --json | jq -r '.plan.merge_target // "main"'`; otherwise stop and ask the operator for `target=<branch>`. Find its branch (`git branch --list 'task/<ID>-*' 'wp/<ID>-*'`). If it's already merged, use the range `<merge>^1..<merge>` from `git log <target> --merges --grep "Merge <ID>:"`. Otherwise use `<target>...<branch>`. Stop and say so if nothing matches.
+1. **Find the task, its target and the range** exactly as step 1 of `harness/review.md` says, with the ID and `target=` from `$ARGUMENTS`.
 2. **Get the context.** Run `shogen show <ID>` and put its whole output into the review prompt, unedited: it carries the spec, the plan's constraints, the upstream handoffs and the notes. Don't copy spec text from anywhere else.
 3. **Launch.** If `review-<ID>` already exists (`tmux has-session -t review-<ID>`), a review of this task is still running: stop and say so. Don't launch a second one. (A failed run closes its own session, so a session that's left is a live one.)
 
@@ -37,7 +37,7 @@ Arguments: `$ARGUMENTS`. Launch a review; don't do it yourself, and don't switch
    - not record anything itself: this session records the findings in step 6;
    - reply with the JSON and nothing else: an array of findings, most severe first, each with `severity` (`blocking` | `minor`), `file`, `line`, `summary`, `failure_scenario`. The reply's first character is `[` and its last is `]`: no code fence, no prose before or after. A clean review is `[]`.
 
-   **Re-reviews.** With `since=<commit>` (the branch head the previous review saw; `/dispatch` passes it after a fix round), the prompt also lists the commits made since, from `git log --format='%h %s' <commit>..<branch>`, and tells the reviewer: these are fixes for earlier findings. Review the whole range as usual, and for every function, loader or type these commits changed, check each of its callers, not only the path the fix was aimed at: a fix to shared code is where new bugs come from.
+   **Re-reviews.** With `since=<commit>` (the branch head the previous review saw; `/dispatch` passes it after a fix round), the prompt also lists the commits made since, from `git log --format='%h %s' <commit>..<branch>`, and passes on the "Re-reviews" paragraph from step 2 of `harness/review.md` to the reviewer. Don't act on that paragraph here.
 4. **Report** the session name, the git range, the output path (`<R>.json`) and how to attach (`tmux attach -t review-<ID>`).
 5. **Get notified.** Start one background Bash command (`run_in_background`), so this session is re-invoked when the review ends. Don't poll and don't wait in the foreground:
 

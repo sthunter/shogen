@@ -21,7 +21,7 @@ The installed `shogen` on PATH is the tracker and the source of truth for this w
 
 ### Reviewing a task
 
-When asked to review an item, whether through `/review` or directly:
+When asked to review an item, whether through `/review`, `harness/review.md` or directly:
 
 1. **Stay read-only.** Don't edit files, commit or switch branches. Fixes wait until the operator has triaged the findings.
 2. **Load the context.** `shogen show <id>` for the spec, acceptance criteria, plan constraints, upstream handoffs and notes. Diff `<target>...<branch>` for an unmerged `task/<id>-*` branch, or `<merge>^1..<merge>` once `git log <target> --merges --grep "Merge <id>:"` finds the merge. The target is the plan's merge target, as in step 2 above.
