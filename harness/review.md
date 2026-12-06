@@ -12,8 +12,10 @@ Stay read-only throughout: don't edit files, commit or switch branches. If `shog
 - **Target.** `target=<branch>` if given; otherwise, if the item has a plan (`shogen show <ID> --json | jq '.sections[] | select(.key == "plan")'`), `shogen plan show <plan> --json | jq -r '.plan.merge_target // "main"'`; otherwise stop and ask the operator for `target=<branch>`.
 - **Branch.** `git branch --list 'task/<ID>-*' 'wp/<ID>-*'`.
 - **Range.** If it's already merged, use `<merge>^1..<merge>` from `git log <target> --merges --grep "Merge <ID>:"`. Otherwise use `<target>...<branch>`. Stop and say so if nothing matches.
-- **Re-reviews.** With `since=<commit>` (the branch head the previous review saw), list the commits made since with `git log --format='%h %s' <commit>..<branch>`. They're fixes for earlier findings. Review the whole range as usual, and for every function, loader or type these commits changed, check each of its callers, not only the path the fix was aimed at: a fix to shared code is where new bugs come from.
+- **Since.** With `since=<commit>` (the branch head the previous review saw), list the commits made since: `git log --format='%h %s' <commit>..<branch>`.
 
 ## 2. Review and record
+
+**Re-reviews.** If step 1 listed commits since an earlier review, they're fixes for earlier findings. Review the whole range as usual, and for every function, loader or type these commits changed, check each of its callers, not only the path the fix was aimed at: a fix to shared code is where new bugs come from.
 
 Follow steps 2 to 5 of "Reviewing a task" in `AGENTS.md`, with the range from step 1: load the context with `shogen show <ID>`, review, record each finding as its own note with `--as review-<harness>-<model ID>` in the exact format given there, and report the count by severity. Then stop: the operator triages the findings, and fixes wait until then.

@@ -37,7 +37,7 @@ Arguments: `$ARGUMENTS`. Launch a review; don't do it yourself, and don't switch
    - not record anything itself: this session records the findings in step 6;
    - reply with the JSON and nothing else: an array of findings, most severe first, each with `severity` (`blocking` | `minor`), `file`, `line`, `summary`, `failure_scenario`. The reply's first character is `[` and its last is `]`: no code fence, no prose before or after. A clean review is `[]`.
 
-   **Re-reviews.** With `since=<commit>` (the branch head the previous review saw; `/dispatch` passes it after a fix round), the prompt also lists the commits made since and passes on the "Re-reviews" instruction from step 1 of `harness/review.md`.
+   **Re-reviews.** With `since=<commit>` (the branch head the previous review saw; `/dispatch` passes it after a fix round), the prompt also lists the commits made since, from `git log --format='%h %s' <commit>..<branch>`, and passes on the "Re-reviews" paragraph from step 2 of `harness/review.md` to the reviewer. Don't act on that paragraph here.
 4. **Report** the session name, the git range, the output path (`<R>.json`) and how to attach (`tmux attach -t review-<ID>`).
 5. **Get notified.** Start one background Bash command (`run_in_background`), so this session is re-invoked when the review ends. Don't poll and don't wait in the foreground:
 
