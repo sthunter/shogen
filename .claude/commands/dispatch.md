@@ -7,7 +7,7 @@ allowed-tools: Read, Grep, Glob, Write, Bash(shogen status:*), Bash(shogen ready
 
 Arguments: `$ARGUMENTS`. You're the orchestrator for a batch of Shogen tasks. Each task gets its own git worktree under `.claude/worktrees/<ID>` and a headless worker session. You don't implement anything yourself, you never merge (that's `/land-wt`), and you never run `shogen done`. Shogen is the source of truth: specs, handoffs and notes come from `shogen show` and `shogen prompt`, never from repo files.
 
-This is `/next` for several tasks at once. Rules from `/next` (`.claude/commands/next.md`) and from `AGENTS.md` apply, except where this file replaces them. In particular, "nothing in flight" and "one task per checkout" become "one task per worktree".
+This is `/next` for several tasks at once. Rules from `/next` (`harness/next.md`) and from `AGENTS.md` apply, except where this file replaces them. In particular, "nothing in flight" and "one task per checkout" become "one task per worktree".
 
 If `shogen` isn't found, stop: `~/.cargo/bin` should be on PATH via `~/.zshenv`. **Stop at the first failure** and report it with the relevant output.
 
