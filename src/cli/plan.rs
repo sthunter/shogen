@@ -1,5 +1,5 @@
-//! `plan import`, `plan activate`, `plan list`, `plan show` and `plan
-//! export`: clap definitions and text rendering over `shogen::plan`.
+//! `plan import`, `plan activate`, `plan list`, `plan show`, `plan export`,
+//! `plan report` and `plan format`: clap definitions and text rendering over `shogen::plan`.
 
 use std::path::PathBuf;
 
@@ -11,6 +11,7 @@ use shogen::derive::checks::Registry;
 use shogen::model::{ItemId, Named, time};
 use shogen::output::Render;
 use shogen::plan::export::PlanExport;
+use shogen::plan::format::{self as plan_format, FormatReference};
 use shogen::plan::reimport::{Change, PlanDiff};
 use shogen::plan::report::{self, OverrideKind, PlanReport};
 use shogen::plan::{
@@ -36,6 +37,8 @@ pub enum PlanCommand {
     Export(ShowArgs),
     /// One page to decide between approving a plan and revising it.
     Report(ShowArgs),
+    /// Print the plan format: structure, every key with its allowed values, and an example.
+    Format,
 }
 
 #[derive(Debug, Args)]
@@ -61,6 +64,12 @@ pub struct ActivateArgs {
 pub struct ShowArgs {
     /// Plan ID, such as PLAN-1.
     pub id: String,
+}
+
+/// `plan format` needs no project and never opens the store, so it runs
+/// before `dispatch` opens one.
+pub fn format(json: bool) -> Result<String, Error> {
+    emit(&Format(plan_format::reference(&Registry::builtin())), json)
 }
 
 pub fn run(store: &mut Store, ctx: &Ctx<'_>, command: &PlanCommand) -> Result<String, Error> {
@@ -104,6 +113,8 @@ pub fn run(store: &mut Store, ctx: &Ctx<'_>, command: &PlanCommand) -> Result<St
             let report = report::report(store, &project, &id, &registry, ctx.now()?)?;
             emit(&Report(report), ctx.json)
         }
+        // Handled in `dispatch` before the store is opened.
+        PlanCommand::Format => format(ctx.json),
     }
 }
 
@@ -690,5 +701,47 @@ impl Render for Export {
     /// The Markdown itself, so `shogen plan export PLAN-1 > plan.md` works.
     fn render_text(&self) -> String {
         self.0.markdown.trim_end().to_string()
+    }
+}
+
+// -------------------------------------------------------------------- format
+
+#[derive(Debug, Serialize)]
+#[serde(transparent)]
+pub struct Format(pub FormatReference);
+
+impl Render for Format {
+    fn render_text(&self) -> String {
+        let r = &self.0;
+        let mut out = vec!["Plan format".to_string(), String::new()];
+        out.push(r.structure.to_string());
+        for (scope, heading) in [("plan", "Plan keys"), ("item", "Item keys")] {
+            out.push(String::new());
+            out.push(heading.to_string());
+            for k in r.keys.iter().filter(|k| k.scope == scope) {
+                out.push(String::new());
+                let required = if k.required { " (required)" } else { "" };
+                out.push(format!("  {}{required}", k.key));
+                out.push(format!("    {}", k.description));
+                out.push(format!("    Value: {}", k.value));
+                if !k.allowed.is_empty() {
+                    out.push(format!("    Allowed: {}", k.allowed.join(", ")));
+                }
+                out.push(format!("    Default: {}", k.default));
+            }
+        }
+        if !r.later_keys.is_empty() {
+            out.push(String::new());
+            out.push("Not accepted yet (the importer rejects these today)".to_string());
+            out.push(String::new());
+            for k in &r.later_keys {
+                out.push(format!("  {} (arrives with {})", k.key, k.arrives_with));
+            }
+        }
+        out.push(String::new());
+        out.push("Example plan (a complete file)".to_string());
+        out.push(String::new());
+        out.push(r.example.trim_end().to_string());
+        out.join("\n")
     }
 }

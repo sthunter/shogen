@@ -1,0 +1,202 @@
+---
+source: tests/plan_format.rs
+assertion_line: 129
+expression: format_text(&w)
+---
+Plan format
+
+A plan is one Markdown file:
+
+1. Title: the first `# Title` heading. Required.
+2. Plan metadata: a fenced ```yaml block before the first `##` heading,
+   holding the plan keys below. Required; `id` is required in it.
+3. Header sections, all optional: `## Goal`, `## Constraints`,
+   `## Non-goals` and `## Success criteria` (matched without regard to
+   case). Each runs to the next `##` heading or item heading. Other `##`
+   headings are allowed and ignored, so items may sit under a heading such
+   as `## Work packages`.
+4. Items: a `### <ID>: <Title>` heading, where <ID> is `T-<n>` for a task,
+   `OP-<n>` for a task only the operator does, or `new-<n>` for an item a
+   revised plan adds (it gets its real ID on import). The title is
+   required. Each item runs to the next `#`, `##` or `###` heading.
+   - The first fenced ```yaml block after the heading holds the item keys
+     below. Required; its `id` must equal the heading's ID.
+   - The text after that block is the item's spec, kept as Markdown.
+   - An optional `#### Acceptance criteria` subsection runs to the next
+     heading; any later `####` subsection is part of the spec.
+   A `###` heading that looks like an item but doesn't match (`WP-3: x`,
+   `T-3 x`) is ignored, with a warning.
+
+IDs and references:
+- A dependency is a bare item ID (`T-3`, `OP-1`), or a `new-<n>` key from
+  the same file. Every dependency waits for its upstream to be accepted.
+  No self-edges, no cycles, and every target must exist in the file or the
+  project.
+- An ID already used in the project outside this plan is an error.
+- A revised plan keeps its existing IDs, uses `new-<n>` for added items,
+  and sets `base` to the version it was revised from.
+
+Check a file with `shogen plan import <file>`: it writes nothing without
+--apply, and reports every error with its line.
+
+Plan keys
+
+  id (required)
+    The plan's ID, such as PLAN-1
+    Value: a plan ID: PLAN-<n>
+    Default: none: required
+
+  track
+    A label for grouping the plan in lists
+    Value: one line of text
+    Default: none
+
+  checks
+    The plan's own checks, which must pass once every item is accepted; the default `operator` is your approval (`shogen approve`). A re-import that omits it keeps the stored checks
+    Value: a list of check names, such as [a, b]
+    Allowed: operator
+    Default: [operator]
+
+  item_checks
+    The default checks for the plan's items
+    Value: a list of check names, such as [a, b]
+    Allowed: commit, merged
+    Default: the project default ([commit] with a repo, else [])
+
+  merge_target
+    The branch the merged check looks at
+    Value: one line of text
+    Default: main
+
+  base
+    The store version this file was revised from; omitted on a first import
+    Value: a positive integer
+    Default: none
+
+Item keys
+
+  id (required)
+    The item's ID, or new-<n> for an item a revised plan adds; must equal the heading
+    Value: an item ID: T-<n>, OP-<n> or new-<n>
+    Default: none: required
+
+  summary
+    One line saying what the item delivers
+    Value: one line of text, at most 120 characters
+    Default: none
+
+  kind
+    task, or operator for a task only the operator does
+    Value: one word from the allowed list
+    Allowed: task, operator
+    Default: from the prefix: T-n is task, OP-n is operator; new-<n> is task
+
+  depends
+    Items this one waits for; each must be accepted first
+    Value: a list of item IDs, such as [T-1, OP-2]
+    Default: []
+
+  checks
+    The item's checks, overriding the plan's item_checks
+    Value: a list of check names, such as [a, b]
+    Allowed: commit, merged
+    Default: the plan's item_checks
+
+  risk
+    high, for items whose results need more checking
+    Value: one word from the allowed list
+    Allowed: high
+    Default: normal
+
+  risk_reason
+    Why the item is high risk, in one line; required with risk
+    Value: one line of text
+    Default: none
+
+  track
+    A label for grouping items in lists
+    Value: one line of text
+    Default: none
+
+  triage
+    ready, or backlog to keep it off the board until triaged
+    Value: one word from the allowed list
+    Allowed: ready, backlog
+    Default: ready
+
+  model
+    The recommended implementer class
+    Value: one word from the allowed list
+    Allowed: lightweight, standard, advanced, frontier
+    Default: none
+
+Not accepted yet (the importer rejects these today)
+
+  refs (arrives with T-16)
+  decisions (arrives with T-18)
+  verify (arrives with T-25)
+  scope (arrives with PLAN-2)
+  after (arrives with PLAN-2)
+  max_parallel (arrives with PLAN-2)
+  touches (arrives with PLAN-2)
+
+Example plan (a complete file)
+
+# Export: write a plan back to Markdown
+
+```yaml
+id: PLAN-1
+track: core
+merge_target: main
+```
+
+## Goal
+
+The operator can print any plan as Markdown that re-imports without changes.
+
+## Constraints
+
+- Shogen writes nothing outside SHOGEN_HOME unless the operator passes `--to`.
+
+## Non-goals
+
+- Exporting items that are not part of a plan.
+
+## Success criteria
+
+- Exporting a plan and re-importing the result changes nothing.
+
+### T-1: Plans export to Markdown
+
+```yaml
+id: T-1
+summary: "`plan export` prints a plan as Markdown that re-imports cleanly"
+model: standard
+risk: high
+risk_reason: "a lossy export silently drops plan text on the next re-import"
+checks: [commit, merged]
+```
+
+Add `shogen plan export <id>`. It prints the plan's header, sections and
+items in the format `plan import` reads, keeping each item's spec and
+acceptance criteria as written.
+
+#### Acceptance criteria
+
+- Exporting the golden plan and importing the output reports no changes.
+- Keys at their default value are left out of the output.
+
+### T-2: Export to a file
+
+```yaml
+id: T-2
+summary: "`plan export --to <path>` writes the export to a file"
+model: lightweight
+depends: [T-1]
+```
+
+Add `--to <path>`. It refuses to overwrite an existing file.
+
+#### Acceptance criteria
+
+- Exporting to an existing path fails and leaves the file unchanged.

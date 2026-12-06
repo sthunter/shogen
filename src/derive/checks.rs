@@ -119,6 +119,15 @@ impl Registry {
         self.kinds.iter().find(|k| k.name == name)
     }
 
+    /// The names registered for `scope`, in registration order.
+    pub fn names(&self, scope: CheckScope) -> Vec<&'static str> {
+        self.kinds
+            .iter()
+            .filter(|k| k.scope == scope)
+            .map(|k| k.name)
+            .collect()
+    }
+
     /// The scope a check name is registered for; `None` if it is unknown.
     pub fn scope_of(&self, name: &str) -> Option<CheckScope> {
         self.get(name).map(|k| k.scope)

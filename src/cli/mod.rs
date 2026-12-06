@@ -85,7 +85,7 @@ pub enum Command {
     Close(lifecycle::CloseArgs),
     /// Operator: waive a check on an item, or let it go ahead without an upstream.
     Waive(lifecycle::WaiveArgs),
-    /// Import, activate, list and show plans.
+    /// Import, activate, list, show and export plans, and print the plan format.
     #[command(subcommand)]
     Plan(plan::PlanCommand),
     /// Copy the store to backups/, keeping the newest backup_retention copies.
@@ -143,6 +143,10 @@ pub fn current_dir() -> Result<PathBuf, Error> {
 
 /// Run a subcommand and return what to print on stdout.
 pub fn dispatch(cli: &Cli, command: &Command, home: &Path) -> Result<String, Error> {
+    // Commands that never touch the store run before it is opened.
+    if let Command::Plan(plan::PlanCommand::Format) = command {
+        return plan::format(cli.json);
+    }
     let mut store = Store::open(home)?;
     let ctx = Ctx {
         home,
