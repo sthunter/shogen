@@ -317,6 +317,18 @@ fn reimport_diff_names_every_case_and_apply_follows_it() {
             "plan": "PLAN-1", "version": 2, "fields": ["spec"],
         }])
     );
+    // show and prompt carry it too, so the agent working T-1 sees it.
+    let (_, shown) = run_json(&w, &["show", "T-1"]);
+    assert_eq!(
+        shown["sections"][0]["pending_revision"],
+        json!({"plan": "PLAN-1", "version": 2, "fields": ["spec"]})
+    );
+    let line = "Revision pending: PLAN-1 v2 changes spec.";
+    for verb in ["show", "prompt"] {
+        let (code, text) = run(&w, &[verb, "T-1"]);
+        assert_eq!(code, 0);
+        assert!(text.contains(line), "{verb}: {text}");
+    }
 
     // Open T-2 is updated in place, depends included.
     assert_eq!(

@@ -25,6 +25,7 @@ use crate::derive::checks::{CheckOutcome, Registry};
 use crate::derive::githeads;
 use crate::derive::graph;
 use crate::derive::readiness::Readiness;
+use crate::derive::revisions::{PendingRevision, pending_revision};
 use crate::error::Error;
 use crate::model::{
     HandoffSubkind, ItemId, ItemKind, ModelClass, Note, NoteKind, Project, Risk, State, Triage,
@@ -95,6 +96,10 @@ pub struct ItemSection {
     pub model: Option<ModelClass>,
     pub spec: String,
     pub criteria: String,
+    /// A newer plan version whose text differs from the item's, not applied
+    /// because the item had started (T-8). Left out of JSON when there is none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pending_revision: Option<PendingRevision>,
 }
 
 /// The item's commit range: `base_head` (HEAD at its first claim) to the
@@ -241,6 +246,7 @@ pub fn build(loaded: &Loaded, id: &ItemId) -> Result<Slice, Error> {
         model: item.model_class,
         spec: item.spec.clone(),
         criteria: item.criteria.clone(),
+        pending_revision: pending_revision(snapshot, item),
     }));
 
     // 1b: the recorded commit range, when the project has a repo.

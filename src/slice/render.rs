@@ -137,6 +137,15 @@ fn item_section(item: &ItemSection) -> String {
             item.risk_reason.as_deref().unwrap_or("no reason given")
         ));
     }
+    if let Some(rev) = &item.pending_revision {
+        lines.push(format!(
+            "Revision pending: {} v{} changes {}. The item started before that version, \
+             so the text here is the earlier one; the operator decides whether the revision applies.",
+            rev.plan,
+            rev.version,
+            rev.fields.join(", ")
+        ));
+    }
     for (title, text) in [
         ("Spec", &item.spec),
         ("Acceptance criteria", &item.criteria),
