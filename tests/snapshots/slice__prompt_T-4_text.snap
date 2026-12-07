@@ -88,6 +88,7 @@ Others in the plan:
    - `finding`: something you learned that the next session should know;
    - `assumption`: a question you couldn't settle, and the assumption you went ahead on;
    - `gap`: something missing that stops the work.
+   An idea you capture while working this item, for later, goes in with `shogen add "<title>" --from T-4`; don't act on it.
 4. Commit your work.
 5. Finish with `shogen done T-4 --handoff -`, with the handoff on stdin. If you have to stop before you're done, use `shogen release T-4 --handoff -` instead.
 

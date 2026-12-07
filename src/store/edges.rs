@@ -164,11 +164,11 @@ pub fn add_edge(
             Err(edge_exists(ty, from, to))
         };
     }
-    // An item belongs to at most one plan.
-    if ty == EdgeType::Plan
+    // An item belongs to at most one plan, and came from at most one item.
+    if matches!(ty, EdgeType::Plan | EdgeType::From)
         && edges_out(conn, project_id, from)?
             .iter()
-            .any(|e| e.edge_type == EdgeType::Plan)
+            .any(|e| e.edge_type == ty)
     {
         return Err(edge_exists(ty, from, to));
     }

@@ -1142,6 +1142,7 @@ mod tests {
             items: BTreeMap::new(),
             depends: Vec::new(),
             plan_of: BTreeMap::new(),
+            from_of: BTreeMap::new(),
             plans: BTreeMap::new(),
             events: Vec::new(),
             git: Default::default(),

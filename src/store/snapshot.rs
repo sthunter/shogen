@@ -82,6 +82,7 @@ fn load(conn: &Connection, project: &Project) -> Result<Snapshot, Error> {
 
     let mut depends = Vec::new();
     let mut plan_of = BTreeMap::new();
+    let mut from_of = BTreeMap::new();
     let mut stmt = conn.prepare(
         "SELECT from_id, to_id, type, json_extract(attrs, '$.ord'),
                 json_extract(attrs, '$.orphaned') FROM edges
@@ -111,6 +112,9 @@ fn load(conn: &Connection, project: &Project) -> Result<Snapshot, Error> {
                     },
                 );
             }
+            "from" => {
+                from_of.insert(from, to);
+            }
             other => {
                 return Err(Error::StoreCorrupt {
                     message: format!("unknown edge type {other:?}"),
@@ -124,6 +128,7 @@ fn load(conn: &Connection, project: &Project) -> Result<Snapshot, Error> {
         items,
         depends,
         plan_of,
+        from_of,
         plans: load_plans(conn, project.id)?,
         events: load_events(conn, project.id)?,
         git: GitFacts::default(),

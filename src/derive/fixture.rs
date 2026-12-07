@@ -34,6 +34,7 @@ impl Fx {
                 items: BTreeMap::new(),
                 depends: Vec::new(),
                 plan_of: BTreeMap::new(),
+                from_of: BTreeMap::new(),
                 plans: BTreeMap::new(),
                 events: Vec::new(),
                 git: Default::default(),
@@ -82,6 +83,12 @@ impl Fx {
     /// `from` depends on `to`.
     pub fn dep(mut self, from: &str, to: &str) -> Fx {
         self.snap.depends.push((id(from), id(to)));
+        self
+    }
+
+    /// `item` is attached to `origin` (a `from` edge).
+    pub fn from(mut self, item: &str, origin: &str) -> Fx {
+        self.snap.from_of.insert(id(item), id(origin));
         self
     }
 

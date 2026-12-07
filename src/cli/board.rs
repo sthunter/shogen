@@ -4,6 +4,7 @@
 use clap::Args;
 use serde::Serialize;
 use shogen::Error;
+use shogen::derive::backlog::{BacklogRow, backlog};
 use shogen::derive::checks::Registry;
 use shogen::derive::columns::Column;
 use shogen::derive::order::{self, Pick};
@@ -14,7 +15,7 @@ use shogen::output::Render;
 use shogen::store::Store;
 use shogen::store::snapshot::load_snapshot;
 
-use super::{Ctx, emit};
+use super::{Ctx, MIN_TEXT, emit, terminal_width, truncate};
 
 #[derive(Debug, Args)]
 pub struct ReadyArgs {
@@ -150,6 +151,94 @@ impl Render for NextResult {
                 self.reason.as_deref().unwrap_or("")
             ),
         }
+    }
+}
+
+// ------------------------------------------------------------------- backlog
+
+pub fn backlog_cmd(store: &Store, ctx: &Ctx<'_>) -> Result<String, Error> {
+    let project = ctx.resolve(store)?.project;
+    let (snapshot, eval) = derive(store, ctx, &project)?;
+    emit(
+        &BacklogResult {
+            items: backlog(&snapshot, &eval),
+        },
+        ctx.json,
+    )
+}
+
+#[derive(Debug, Serialize)]
+pub struct BacklogResult {
+    pub items: Vec<BacklogRow>,
+}
+
+impl Render for BacklogResult {
+    fn render_text(&self) -> String {
+        if self.items.is_empty() {
+            return "The backlog is empty.".to_string();
+        }
+        self.render_lines(terminal_width())
+    }
+}
+
+impl BacklogResult {
+    /// `T-25  summary   needs T-21   from T-11`. The text is cut with one `…`
+    /// so the `needs` and `from` columns stay on the line and line up.
+    fn render_lines(&self, width: usize) -> String {
+        let len = |s: &str| s.chars().count();
+        let sep = "   ";
+        let id_w = self.items.iter().map(|r| len(&r.id.to_string())).max();
+        let id_w = id_w.unwrap_or(0);
+        let needs_of = |r: &BacklogRow| {
+            let ids: Vec<String> = r.needs.iter().map(ToString::to_string).collect();
+            if ids.is_empty() {
+                String::new()
+            } else {
+                format!("needs {}", ids.join(", "))
+            }
+        };
+        let needs_w = self.items.iter().map(|r| len(&needs_of(r))).max();
+        let needs_w = needs_w.unwrap_or(0);
+        let from_w = self
+            .items
+            .iter()
+            .map(|r| r.from.as_ref().map_or(0, |f| len(&format!("from {f}"))))
+            .max()
+            .unwrap_or(0);
+        let tail_w = [needs_w, from_w]
+            .iter()
+            .filter(|w| **w > 0)
+            .map(|w| sep.len() + w)
+            .sum::<usize>();
+        let room = width.saturating_sub(id_w + 2 + tail_w).max(MIN_TEXT);
+        let text_w = self
+            .items
+            .iter()
+            .map(|r| len(r.text()))
+            .max()
+            .unwrap_or(0)
+            .min(room);
+
+        self.items
+            .iter()
+            .map(|r| {
+                let mut out = format!("{:<id_w$}  ", r.id.to_string());
+                let text = truncate(r.text(), room);
+                if tail_w == 0 {
+                    out.push_str(&text);
+                    return out;
+                }
+                out.push_str(&format!("{text:<text_w$}"));
+                if needs_w > 0 {
+                    out.push_str(&format!("{sep}{:<needs_w$}", needs_of(r)));
+                }
+                if let Some(from) = &r.from {
+                    out.push_str(&format!("{sep}from {from}"));
+                }
+                out.trim_end().to_string()
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 }
 
@@ -307,8 +396,14 @@ impl Render for Status {
         } else {
             out.push("Next:".to_string());
             let width = id_width(r.next.iter());
+            let room = terminal_width().saturating_sub(2 + width + 2).max(MIN_TEXT);
             for line in &r.next {
-                out.push(format!("  {}", title_line(line, width, "")));
+                let text = line.summary.as_deref().unwrap_or(&line.title);
+                out.push(format!(
+                    "  {:<width$}  {}",
+                    line.id.to_string(),
+                    truncate(text, room)
+                ));
             }
         }
         out.join("\n")

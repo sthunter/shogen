@@ -473,17 +473,13 @@ fn summaries_are_stored_shown_and_checked() {
     let (_, list) = run(&w, "alpha", &["list"]);
     assert_eq!(list["items"][0]["summary"], "one line");
 
-    // Text output puts the summary after the title.
+    // Text output shows the summary in place of the title.
     let out = w
         .shogen(&w.root())
         .args(["--project", "alpha", "list"])
         .output()
         .unwrap();
-    assert!(
-        String::from_utf8(out.stdout)
-            .unwrap()
-            .contains("x — one line")
-    );
+    assert!(String::from_utf8(out.stdout).unwrap().contains("one line"));
 
     // 120 characters is fine, 121 and newlines are `usage` errors that write nothing.
     let events_before = events(&w);
@@ -525,7 +521,8 @@ fn list_text_fits_summaries_to_the_terminal_width() {
     };
     let narrow = text("50");
     assert!(narrow.lines().all(|l| l.chars().count() <= 50), "{narrow}");
-    assert!(narrow.contains("title — a summary"), "{narrow}");
+    assert!(narrow.contains("a summary that"), "{narrow}");
+    assert!(!narrow.contains("title"), "{narrow}");
     assert!(narrow.contains('…'), "{narrow}");
     insta::assert_snapshot!(narrow);
     let wide = text("200");
@@ -856,4 +853,152 @@ fn actor_comes_from_as_then_session_then_operator() {
         .assert()
         .success();
     assert_eq!(actor(&w, "T-4"), "flag");
+}
+
+/// The text of `shogen --project <p> <args>` at a fixed terminal width.
+fn text_at(w: &World, project: &str, columns: &str, args: &[&str]) -> String {
+    let out = w
+        .shogen(&w.root())
+        .env("COLUMNS", columns)
+        .args(["--project", project])
+        .args(args)
+        .output()
+        .unwrap();
+    String::from_utf8(out.stdout).unwrap()
+}
+
+#[test]
+fn from_attaches_an_item_and_show_lists_both_ends() {
+    let w = world_with(&["alpha"]);
+    run(&w, "alpha", &["add", "origin"]);
+    let (code, v) = run(&w, "alpha", &["add", "idea one", "--from", "T-1"]);
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(v["from"], "T-1");
+    run(&w, "alpha", &["add", "idea two", "--from", "T-1"]);
+    run(&w, "alpha", &["add", "loose"]);
+
+    let origin = text_at(&w, "alpha", "80", &["show", "T-1"]);
+    assert!(origin.contains("Spawned: T-2, T-3"), "{origin}");
+    let spawn = text_at(&w, "alpha", "80", &["show", "T-2"]);
+    assert!(spawn.contains("From: T-1"), "{spawn}");
+    assert!(!spawn.contains("Spawned:"), "{spawn}");
+    let loose = text_at(&w, "alpha", "80", &["show", "T-4"]);
+    assert!(
+        !loose.contains("From:") && !loose.contains("Spawned:"),
+        "{loose}"
+    );
+    let (_, sliced) = run(&w, "alpha", &["show", "T-2"]);
+    assert_eq!(sliced["sections"][0]["from"], "T-1");
+
+    assert_eq!(w.event_kinds("alpha", "T-2"), ["created", "edge_added"]);
+
+    // Unknown and self targets are refused, and write nothing.
+    let before = events(&w);
+    let (code, v) = run(&w, "alpha", &["add", "bad", "--from", "T-99"]);
+    assert_eq!(
+        (code, v["error"]["code"].as_str()),
+        (5, Some("unknown_target"))
+    );
+    let (code, v) = run(&w, "alpha", &["edit", "T-1", "--from", "T-1"]);
+    assert_eq!((code, v["error"]["code"].as_str()), (5, Some("self_edge")));
+    assert_eq!(events(&w), before);
+}
+
+#[test]
+fn edit_from_replaces_clears_and_never_affects_readiness() {
+    let w = world_with(&["alpha"]);
+    for title in ["a", "b", "c"] {
+        run(&w, "alpha", &["add", title]);
+    }
+    let (code, v) = run(&w, "alpha", &["edit", "T-3", "--from", "T-1"]);
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(v["from_set"], "T-1");
+    // One `from` per item: a second one replaces the first.
+    let (_, v) = run(&w, "alpha", &["edit", "T-3", "--from", "T-2"]);
+    assert_eq!(
+        (&v["from_set"], &v["from_removed"]),
+        (&json!("T-2"), &json!("T-1"))
+    );
+    // The same value again changes nothing.
+    let (_, v) = run(&w, "alpha", &["edit", "T-3", "--from", "T-2"]);
+    assert_eq!(v["changed"], false);
+    assert!(text_at(&w, "alpha", "80", &["show", "T-2"]).contains("Spawned: T-3"));
+    // An empty value removes it.
+    let (_, v) = run(&w, "alpha", &["edit", "T-3", "--from", ""]);
+    assert_eq!(
+        (&v["from_set"], &v["from_removed"]),
+        (&json!(null), &json!("T-2"))
+    );
+    assert!(!text_at(&w, "alpha", "80", &["show", "T-3"]).contains("From:"));
+    assert_eq!(
+        w.scalar("SELECT COUNT(*) FROM edges WHERE type = 'from'"),
+        0
+    );
+
+    // Attached items stay ready, in the same order, whatever they came from.
+    let (_, before) = run(&w, "alpha", &["ready"]);
+    run(&w, "alpha", &["edit", "T-1", "--from", "T-3"]);
+    run(&w, "alpha", &["edit", "T-2", "--from", "T-1"]);
+    let (_, after) = run(&w, "alpha", &["ready"]);
+    assert_eq!(before, after);
+}
+
+#[test]
+fn edit_from_works_on_plan_items_but_nothing_else_does() {
+    let w = world_with(&["alpha"]);
+    run(&w, "alpha", &["add", "origin"]);
+    run(&w, "alpha", &["add", "from a plan"]);
+    w.sql("UPDATE items SET source_plan_version = 1 WHERE id = 'T-2'");
+    let (code, v) = run(&w, "alpha", &["edit", "T-2", "--from", "T-1"]);
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(v["from_set"], "T-1");
+    let (code, v) = run(
+        &w,
+        "alpha",
+        &["edit", "T-2", "--from", "T-1", "--title", "x"],
+    );
+    assert_eq!((code, v["error"]["code"].as_str()), (4, Some("plan_owned")));
+}
+
+#[test]
+fn backlog_lists_one_line_per_item_with_needs_and_origin() {
+    let w = world_with(&["alpha"]);
+    run(&w, "alpha", &["add", "Plain title"]);
+    run(
+        &w,
+        "alpha",
+        &[
+            "add",
+            "Verify check",
+            "--summary",
+            "Shogen runs each declared command and records the result",
+            "--depends",
+            "T-1",
+            "--from",
+            "T-1",
+        ],
+    );
+    run(&w, "alpha", &["add", "Third", "--depends", "T-1,T-2"]);
+
+    let text = text_at(&w, "alpha", "80", &["backlog"]);
+    insta::assert_snapshot!("backlog_text", text);
+    let narrow = text_at(&w, "alpha", "40", &["backlog"]);
+    assert!(narrow.contains('…'), "{narrow}");
+    assert!(narrow.contains("needs T-1"), "{narrow}");
+    insta::assert_snapshot!("backlog_text_narrow", narrow);
+
+    let (code, v) = run(&w, "alpha", &["backlog"]);
+    assert_eq!(code, 0, "{v}");
+    insta::assert_json_snapshot!("backlog_json", v);
+
+    // Accepted dependencies drop out of `needs`.
+    w.sql("UPDATE items SET state = 'done' WHERE id = 'T-1'");
+    let (_, v) = run(&w, "alpha", &["backlog"]);
+    assert_eq!(v["items"][1]["needs"], json!(["T-2"]));
+    // Nothing in the backlog.
+    w.sql("UPDATE items SET triage = 'ready'");
+    assert_eq!(
+        text_at(&w, "alpha", "80", &["backlog"]).trim(),
+        "The backlog is empty."
+    );
 }

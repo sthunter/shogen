@@ -7,6 +7,7 @@
 //! Stage 2 runner get the same answers for the same snapshot and time, and
 //! every rule is testable without a store. Nothing computed here is stored.
 
+pub mod backlog;
 pub mod checks;
 pub mod columns;
 pub mod flags;
@@ -44,6 +45,9 @@ pub struct Snapshot {
     pub depends: Vec<(ItemId, ItemId)>,
     /// The plan each item belongs to, with its position in that plan.
     pub plan_of: BTreeMap<ItemId, PlanSlot>,
+    /// The item each item was attached to (`from` edges), as `(item, origin)`.
+    /// Information only: nothing derived reads it.
+    pub from_of: BTreeMap<ItemId, ItemId>,
     pub plans: BTreeMap<ItemId, Plan>,
     /// Every event in the project, oldest first (by `events.id`). Payloads
     /// are only loaded for the kinds derived state inspects; the others are `{}`.

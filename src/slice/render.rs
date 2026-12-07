@@ -133,6 +133,13 @@ fn item_section(item: &ItemSection) -> String {
         or_none(item.model.map(|m| m.as_str())),
     ));
     lines.push(checks_line(&item.checks));
+    if let Some(origin) = &item.from {
+        lines.push(format!("From: {origin}"));
+    }
+    if !item.spawned.is_empty() {
+        let ids: Vec<String> = item.spawned.iter().map(ToString::to_string).collect();
+        lines.push(format!("Spawned: {}", ids.join(", ")));
+    }
     if item.risk == Some(Risk::High) {
         lines.push(format!(
             "Risk: high ({})",
@@ -516,6 +523,10 @@ fn protocol(slice: &Slice) -> String {
         "   - `assumption`: a question you couldn't settle, and the assumption you went ahead on;"
             .to_string(),
         "   - `gap`: something missing that stops the work.".to_string(),
+        format!(
+            "   An idea you capture while working this item, for later, goes in with \
+             `shogen add \"<title>\" --from {id}`; don't act on it."
+        ),
         if declares_verify(slice) {
             format!(
                 "4. Commit your work, then run `shogen verify {id}`: it runs the item's declared \
