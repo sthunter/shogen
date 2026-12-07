@@ -17,6 +17,7 @@ pub mod plans;
 pub mod readiness;
 pub mod revisions;
 pub mod status;
+pub mod verify;
 
 #[cfg(test)]
 pub(crate) mod fixture;

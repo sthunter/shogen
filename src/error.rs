@@ -216,6 +216,16 @@ pub enum Error {
 
     #[error("the store holds an unreadable value: {message}")]
     StoreCorrupt { message: String },
+
+    #[error("{id} declares no verify commands; they come from the plan's verify key")]
+    NoVerifyCommands { id: String },
+
+    /// At least one declared command failed. Every run was recorded first.
+    #[error("{}", format_verify_failed(id, runs))]
+    VerifyFailed {
+        id: String,
+        runs: Vec<crate::verify::RunReport>,
+    },
 }
 
 impl Error {
@@ -265,6 +275,8 @@ impl Error {
             Error::PlanInvalid { .. } => "plan_invalid",
             Error::NothingToEdit => "nothing_to_edit",
             Error::StoreCorrupt { .. } => "store_corrupt",
+            Error::NoVerifyCommands { .. } => "no_verify_commands",
+            Error::VerifyFailed { .. } => "verify_failed",
         }
     }
 
@@ -311,6 +323,8 @@ impl Error {
             | Error::EdgeKindNotAllowed { .. }
             | Error::EdgeExists { .. } => ErrorKind::Validation,
             Error::StoreCorrupt { .. } => ErrorKind::Internal,
+            Error::NoVerifyCommands { .. } => ErrorKind::Refused,
+            Error::VerifyFailed { .. } => ErrorKind::Validation,
         }
     }
 
@@ -341,9 +355,11 @@ impl Error {
             | Error::UnknownTarget { id }
             | Error::SelfEdge { id }
             | Error::PlanOwned { id }
-            | Error::PlanNotFound { id } => {
+            | Error::PlanNotFound { id }
+            | Error::NoVerifyCommands { id } => {
                 json!({ "id": id })
             }
+            Error::VerifyFailed { id, runs } => json!({ "id": id, "runs": runs }),
             Error::OperatorOnly { actor, .. } => json!({ "actor": actor }),
             Error::AlreadyClaimed {
                 id,
@@ -396,6 +412,35 @@ fn format_problems(problems: &[Problem]) -> String {
         .map(|p| format!("  line {}: {}: {}", p.line, p.code, p.message))
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// Lines of a failed command's output shown in the text message.
+const FAILED_OUTPUT_LINES: usize = 20;
+
+/// The `verify_failed` message: a summary, each run, and the end of each
+/// failed run's output.
+fn format_verify_failed(id: &str, runs: &[crate::verify::RunReport]) -> String {
+    let failed = runs.iter().filter(|r| !r.passed).count();
+    let mut lines = vec![format!(
+        "{id}: {failed} of {} verify command(s) failed (every run was recorded)",
+        runs.len()
+    )];
+    for r in runs {
+        let mark = if r.passed { "passed" } else { "FAILED" };
+        lines.push(format!(
+            "  {mark} `{}` ({})",
+            r.run.command,
+            r.run.outcome_text()
+        ));
+        if !r.passed && !r.output.trim().is_empty() {
+            let all: Vec<&str> = r.output.trim_end().lines().collect();
+            let from = all.len().saturating_sub(FAILED_OUTPUT_LINES);
+            for line in &all[from..] {
+                lines.push(format!("    | {line}"));
+            }
+        }
+    }
+    lines.join("\n")
 }
 
 fn format_allowed(allowed: &[&str]) -> String {

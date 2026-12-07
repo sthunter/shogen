@@ -26,6 +26,7 @@ use crate::derive::githeads;
 use crate::derive::graph;
 use crate::derive::readiness::Readiness;
 use crate::derive::revisions::{PendingRevision, pending_revision};
+use crate::derive::verify::{self, Run};
 use crate::error::Error;
 use crate::model::{
     HandoffSubkind, ItemId, ItemKind, ModelClass, Note, NoteKind, Project, Risk, State, Triage,
@@ -67,6 +68,9 @@ pub enum Section {
     /// 1b: the git range the item's work covers (T-11); only for items
     /// claimed in a project with a repo.
     Commits(CommitsSection),
+    /// 1c: the item's declared verify commands and each one's latest run
+    /// (T-25); only for items that declare any.
+    Verify { commands: Vec<VerifyEntry> },
     /// 2: the plan the item belongs to.
     Plan(PlanSection),
     /// 3: can it be claimed now, and if not, why not.
@@ -115,6 +119,23 @@ pub struct CommitsSection {
     /// latest session's own range.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub session: Option<SessionRange>,
+}
+
+/// One declared command and its latest recorded run, wherever it ran.
+/// Whether that run counts is the `verify` check's call (section 1).
+#[derive(Debug, Clone, Serialize)]
+pub struct VerifyEntry {
+    pub command: String,
+    pub latest: Option<LatestRun>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct LatestRun {
+    #[serde(flatten)]
+    pub run: Run,
+    pub passed: bool,
+    pub actor: String,
+    pub at: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -273,6 +294,29 @@ pub fn build(loaded: &Loaded, id: &ItemId) -> Result<Slice, Error> {
                 done: session_done,
             }),
         }));
+    }
+
+    // 1c: declared verify commands and their latest runs.
+    if !item.verify.is_empty() {
+        let runs = verify::runs(snapshot, id);
+        let commands = item
+            .verify
+            .iter()
+            .map(|command| VerifyEntry {
+                command: command.clone(),
+                latest: runs
+                    .iter()
+                    .rev()
+                    .find(|r| &r.command == command)
+                    .map(|r| LatestRun {
+                        passed: r.passed(),
+                        actor: r.actor.clone(),
+                        at: r.at.clone(),
+                        run: r.clone(),
+                    }),
+            })
+            .collect();
+        sections.push(Section::Verify { commands });
     }
 
     // 2: the plan header.

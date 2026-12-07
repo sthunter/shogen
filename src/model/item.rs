@@ -139,6 +139,10 @@ pub struct Item {
     pub state: State,
     pub triage: Triage,
     pub checks: Vec<String>,
+    /// The declared verify commands, as written in the plan (T-25). Left
+    /// out of JSON when there are none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub verify: Vec<String>,
     pub risk: Option<Risk>,
     pub risk_reason: Option<String>,
     pub track: Option<String>,
@@ -162,6 +166,8 @@ pub struct NewItem {
     pub triage: Triage,
     /// Resolved when the item is created and stored as is.
     pub checks: Vec<String>,
+    /// Declared verify commands; set only by plan import.
+    pub verify: Vec<String>,
     pub track: Option<String>,
     pub model_class: Option<ModelClass>,
     /// Set only by plan import.
@@ -183,6 +189,7 @@ impl NewItem {
             criteria: String::new(),
             triage: Triage::Backlog,
             checks: Vec::new(),
+            verify: Vec::new(),
             track: None,
             model_class: None,
             risk: None,

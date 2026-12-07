@@ -24,6 +24,9 @@ pub enum Allowed {
     IdList,
     /// A list of check names.
     CheckList,
+    /// A list of commands, each one line of text split into words on
+    /// spaces, with quotes grouping words (`model::command::split`).
+    CommandList,
     /// An ID: `PLAN-n` for the plan, `T-n` or `OP-n` for an item.
     Id,
     /// One of these words.
@@ -118,6 +121,7 @@ pub const KEYS: &[KeySpec] = &[
     key("track", Scope::Item, Allowed::Text, KeyDefault::Empty("none"), "A label for grouping items in lists"),
     key("triage", Scope::Item, Allowed::OneOf(TRIAGES), KeyDefault::Value("ready"), "ready, or backlog to keep it off the board until triaged"),
     key("model", Scope::Item, Allowed::OneOf(MODELS), KeyDefault::Empty("none"), "The recommended implementer class"),
+    key("verify", Scope::Item, Allowed::CommandList, KeyDefault::Empty("none"), "Commands `shogen verify` runs in the repo, without a shell; declaring any adds the verify check, which passes when each one's latest run at the done HEAD, on a clean tree, exited 0"),
 ];
 
 /// Keys that later packages add. Until then they are unknown keys, but the
@@ -125,7 +129,6 @@ pub const KEYS: &[KeySpec] = &[
 pub const NOT_YET: &[(&str, &str)] = &[
     ("refs", "T-16"),
     ("decisions", "T-18"),
-    ("verify", "T-25"),
     ("scope", "PLAN-2"),
     ("after", "PLAN-2"),
     ("max_parallel", "PLAN-2"),
@@ -145,7 +148,7 @@ pub const REMOVED: &[(&str, &str)] = &[
 /// Check names a later package implements, and which one. A name in a
 /// plan that the build doesn't register is `check_unknown`; this table
 /// only makes the message say when it arrives.
-pub const PLANNED_CHECKS: &[(&str, &str)] = &[("code-review", "T-17"), ("verify", "T-25")];
+pub const PLANNED_CHECKS: &[(&str, &str)] = &[("code-review", "T-17")];
 
 pub fn spec(scope: Scope, key: &str) -> Option<&'static KeySpec> {
     KEYS.iter().find(|k| k.scope == scope && k.key == key)
@@ -224,6 +227,6 @@ mod tests {
         assert!(unknown_key_message("refs", Scope::Item).contains("T-16"));
         assert!(unknown_key_message("tags", Scope::Item).contains("revision 7"));
         assert!(unknown_key_message("bogus", Scope::Item).contains("allowed: id, summary"));
-        assert!(unknown_check_message("verify").contains("T-25"));
+        assert!(unknown_check_message("code-review").contains("T-17"));
     }
 }

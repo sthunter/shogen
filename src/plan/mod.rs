@@ -88,6 +88,9 @@ pub struct ItemSpec {
     pub criteria: String,
     pub triage: Triage,
     pub checks: Vec<String>,
+    /// Declared verify commands, as written (T-25).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub verify: Vec<String>,
     pub depends: Vec<ItemId>,
     pub risk: Option<Risk>,
     pub risk_reason: Option<String>,
@@ -703,6 +706,7 @@ fn write_plan(
         new.criteria = item.criteria.clone();
         new.triage = item.triage;
         new.checks = item.checks.clone();
+        new.verify = item.verify.clone();
         new.track = item.track.clone();
         new.model_class = item.model;
         new.risk = item.risk;
@@ -811,6 +815,7 @@ fn stored_spec(snapshot: &Snapshot, item: &Item) -> ItemSpec {
         criteria: item.criteria.clone(),
         triage: item.triage,
         checks: item.checks.clone(),
+        verify: item.verify.clone(),
         depends: snapshot.upstreams(&item.id).into_iter().cloned().collect(),
         risk: item.risk,
         risk_reason: item.risk_reason.clone(),

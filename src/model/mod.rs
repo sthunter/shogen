@@ -1,5 +1,6 @@
 //! Plain types shared by the store, the library and the CLI.
 
+pub mod command;
 pub mod edges;
 pub mod id;
 pub mod item;

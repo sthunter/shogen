@@ -358,6 +358,7 @@ mod tests {
             state,
             triage: Triage::Ready,
             checks: vec![],
+            verify: Vec::new(),
             risk: None,
             risk_reason: None,
             track: None,

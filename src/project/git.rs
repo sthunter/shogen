@@ -97,6 +97,26 @@ pub fn head(dir: &Path) -> Result<Option<String>, Error> {
     Err(failed(&output))
 }
 
+/// The top of the working tree `dir` is in: the repo root, or a worktree's
+/// own root. `None` outside a repo (or with no git installed).
+pub fn toplevel(dir: &Path) -> Result<Option<PathBuf>, Error> {
+    let Some(output) = git_output(dir, &["rev-parse", "--show-toplevel"])? else {
+        return Ok(None);
+    };
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        if stderr.contains("not a git repository") || stderr.contains("must be run in a work tree")
+        {
+            return Ok(None);
+        }
+        return Err(failed(&output));
+    }
+    let top = PathBuf::from(String::from_utf8_lossy(&output.stdout).trim());
+    top.canonicalize().map(Some).map_err(|e| Error::GitFailed {
+        message: format!("cannot resolve {}: {e}", top.display()),
+    })
+}
+
 /// The paths `git status --porcelain` lists (modified, staged and untracked),
 /// empty when the tree is clean.
 pub fn dirty_paths(dir: &Path) -> Result<Vec<String>, Error> {

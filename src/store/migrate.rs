@@ -15,10 +15,16 @@ pub(crate) struct Migration {
 }
 
 /// Every migration, in order. Versions must be 1, 2, 3, ... with no gaps.
-pub(crate) const MIGRATIONS: &[Migration] = &[Migration {
-    version: 1,
-    sql: include_str!("../../migrations/0001_init.sql"),
-}];
+pub(crate) const MIGRATIONS: &[Migration] = &[
+    Migration {
+        version: 1,
+        sql: include_str!("../../migrations/0001_init.sql"),
+    },
+    Migration {
+        version: 2,
+        sql: include_str!("../../migrations/0002_verify.sql"),
+    },
+];
 
 /// The schema version this build expects.
 pub(crate) fn latest_version(migrations: &[Migration]) -> u32 {
@@ -130,7 +136,7 @@ mod tests {
     fn fresh_store_migrates_to_latest_without_backup() {
         let (_dir, mut conn, backups) = setup();
         migrate(&mut conn, MIGRATIONS, &backups).unwrap();
-        assert_eq!(user_version(&conn).unwrap(), 1);
+        assert_eq!(user_version(&conn).unwrap(), latest_version(MIGRATIONS));
         assert!(backup_files(&backups).is_empty());
     }
 
@@ -186,7 +192,7 @@ mod tests {
         let (_dir, mut conn, backups) = setup();
         migrate(&mut conn, MIGRATIONS, &backups).unwrap();
         migrate(&mut conn, MIGRATIONS, &backups).unwrap();
-        assert_eq!(user_version(&conn).unwrap(), 1);
+        assert_eq!(user_version(&conn).unwrap(), latest_version(MIGRATIONS));
         assert!(backup_files(&backups).is_empty());
     }
 

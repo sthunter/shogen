@@ -236,6 +236,7 @@ fn changed_fields(spec: &ItemSpec, item: &Item, snapshot: &Snapshot) -> Vec<&'st
     differs("spec", spec.spec != item.spec);
     differs("criteria", spec.criteria != item.criteria);
     differs("checks", spec.checks != item.checks);
+    differs("verify", spec.verify != item.verify);
     differs("depends", sorted(&spec.depends) != stored_depends);
     differs("risk", spec.risk != item.risk);
     differs("risk_reason", spec.risk_reason != item.risk_reason);
@@ -478,6 +479,7 @@ fn with_plan_fields(stored: &Item, spec: &ItemSpec, version: u32) -> Item {
         spec: spec.spec.clone(),
         criteria: spec.criteria.clone(),
         checks: spec.checks.clone(),
+        verify: spec.verify.clone(),
         risk: spec.risk,
         risk_reason: spec.risk_reason.clone(),
         track: spec.track.clone(),
@@ -584,6 +586,7 @@ pub fn write_revision(
                 new.criteria = item.criteria.clone();
                 new.triage = item.triage;
                 new.checks = item.checks.clone();
+                new.verify = item.verify.clone();
                 new.track = item.track.clone();
                 new.model_class = item.model;
                 new.risk = item.risk;

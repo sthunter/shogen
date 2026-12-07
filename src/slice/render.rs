@@ -10,9 +10,10 @@ use serde::Serialize;
 
 use super::{
     Capped, CommitsSection, ItemSection, PlanSection, Pointer, Pointers, Section, Slice,
-    UpstreamEntry,
+    UpstreamEntry, VerifyEntry,
 };
 use crate::derive::checks::CheckOutcome;
+use crate::derive::githeads::short;
 use crate::derive::readiness::Readiness;
 use crate::model::{HANDOFF_HEADINGS, ItemId, ItemKind, Named, Note, NoteKind, Risk, State, time};
 use crate::plan::sha256_hex;
@@ -90,6 +91,7 @@ fn body(slice: &Slice, now: Timestamp) -> String {
             Section::Overrides { notes } => overrides_section(notes, now),
             Section::Item(item) => item_section(item),
             Section::Commits(c) => commits_section(c),
+            Section::Verify { commands } => verify_section(&slice.id, commands, now),
             Section::Plan(plan) => plan_section(plan),
             Section::Readiness(r) => readiness_section(r),
             Section::Upstream { items } => upstream_section(items, now),
@@ -227,6 +229,36 @@ fn commits_section(c: &CommitsSection) -> String {
                 s.claim
             )),
         }
+    }
+    lines.join("\n")
+}
+
+fn verify_section(id: &ItemId, commands: &[VerifyEntry], now: Timestamp) -> String {
+    let mut lines = vec![
+        "## Verify".to_string(),
+        String::new(),
+        format!(
+            "Declared commands, each with its latest run. After committing, `shogen verify {id}` \
+             runs them at HEAD; only runs at the done HEAD on a clean tree count for the verify check."
+        ),
+        String::new(),
+    ];
+    for entry in commands {
+        let Some(latest) = &entry.latest else {
+            lines.push(format!("- `{}`: not run yet", entry.command));
+            continue;
+        };
+        let run = &latest.run;
+        let result = if latest.passed { "passed" } else { "failed" };
+        let head = run.head.as_deref().map_or("no commit", short);
+        let tree = if run.clean { "" } else { ", dirty tree" };
+        lines.push(format!(
+            "- `{}`: {result} ({}) at {head}{tree}, {} by {}",
+            entry.command,
+            run.outcome_text(),
+            time::relative(&latest.at, now),
+            latest.actor
+        ));
     }
     lines.join("\n")
 }
@@ -441,6 +473,14 @@ fn owner_text(slice: &Slice) -> String {
 /// runner's job, so it never mentions `next`. Step 1 depends on the state:
 /// claim an open item, continue an in-progress one; a done or cancelled
 /// item gets one line instead of the protocol.
+/// Whether the item declares verify commands (it has a Verify section).
+fn declares_verify(slice: &Slice) -> bool {
+    slice
+        .sections
+        .iter()
+        .any(|s| matches!(s, Section::Verify { .. }))
+}
+
 fn protocol(slice: &Slice) -> String {
     let id = &slice.id;
     if slice.kind == ItemKind::Operator {
@@ -476,7 +516,15 @@ fn protocol(slice: &Slice) -> String {
         "   - `assumption`: a question you couldn't settle, and the assumption you went ahead on;"
             .to_string(),
         "   - `gap`: something missing that stops the work.".to_string(),
-        "4. Commit your work.".to_string(),
+        if declares_verify(slice) {
+            format!(
+                "4. Commit your work, then run `shogen verify {id}`: it runs the item's declared \
+                 commands at HEAD and records each result. If one fails, fix it, commit and run it \
+                 again. Don't edit the tree between `verify` and `done`."
+            )
+        } else {
+            "4. Commit your work.".to_string()
+        },
         format!(
             "5. Finish with `shogen done {id} --handoff -`, with the handoff on stdin. If you \
              have to stop before you're done, use `shogen release {id} --handoff -` instead."

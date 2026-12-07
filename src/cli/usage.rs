@@ -14,6 +14,7 @@ Starting work on an item:
   shogen claim <id>                   claim it before you start
   shogen show <id>                    re-read the context at any time
   shogen note <id> --kind <kind> ...  progress, finding, assumption or gap
+  shogen verify <id>                  after committing, run its declared commands
   shogen done <id> --handoff -        finish, with the handoff on stdin
   shogen release <id> --handoff -     stop early and hand it back
 

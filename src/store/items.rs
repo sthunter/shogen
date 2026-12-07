@@ -11,7 +11,7 @@ use crate::model::{
 
 const ITEM_COLS: &str = "id, kind, title, summary, spec, criteria, state, triage, checks, \
     risk, risk_reason, track, model_class, owner, claimed_at, source_plan_version, \
-    created_at, updated_at";
+    created_at, updated_at, verify";
 
 /// An `items` row exactly as SQLite returns it. Turning the text columns into
 /// enums can fail on a damaged store, so that happens in `into_item`, where
@@ -35,6 +35,7 @@ struct RawItem {
     source_plan_version: Option<i64>,
     created_at: String,
     updated_at: String,
+    verify: String,
 }
 
 fn raw_item(row: &Row<'_>) -> rusqlite::Result<RawItem> {
@@ -57,6 +58,7 @@ fn raw_item(row: &Row<'_>) -> rusqlite::Result<RawItem> {
         source_plan_version: row.get(15)?,
         created_at: row.get(16)?,
         updated_at: row.get(17)?,
+        verify: row.get(18)?,
     })
 }
 
@@ -77,6 +79,10 @@ impl RawItem {
             serde_json::from_str(&self.checks).map_err(|e| Error::StoreCorrupt {
                 message: format!("checks of {id}: {e}"),
             })?;
+        let verify: Vec<String> =
+            serde_json::from_str(&self.verify).map_err(|e| Error::StoreCorrupt {
+                message: format!("verify of {id}: {e}"),
+            })?;
         let model_class = match self.model_class {
             Some(text) => Some(stored::<ModelClass>(&text)?),
             None => None,
@@ -95,6 +101,7 @@ impl RawItem {
             state: stored::<State>(&self.state)?,
             triage: stored::<Triage>(&self.triage)?,
             checks,
+            verify,
             risk,
             risk_reason: self.risk_reason,
             track: self.track,
@@ -196,11 +203,13 @@ pub fn insert_item(
     now: &str,
 ) -> Result<Item, Error> {
     let checks = serde_json::to_string(&new.checks)?;
+    let verify = serde_json::to_string(&new.verify)?;
     conn.execute(
         "INSERT INTO items (project_id, id, kind, title, summary, spec, criteria, state,
             triage, checks, track, model_class, risk, risk_reason, source_plan_version,
-            created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'open', ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?15)",
+            created_at, updated_at, verify)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'open', ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?15,
+            ?16)",
         params![
             project_id,
             id.to_string(),
@@ -217,6 +226,7 @@ pub fn insert_item(
             new.risk_reason,
             new.source_plan_version,
             now,
+            verify,
         ],
     )?;
     bump_counter_past(conn, project_id, id)?;
@@ -263,7 +273,7 @@ pub fn update_from_plan(
     conn.execute(
         "UPDATE items SET title = ?3, summary = ?4, spec = ?5, criteria = ?6, checks = ?7,
             risk = ?8, risk_reason = ?9, track = ?10, model_class = ?11,
-            source_plan_version = ?12, updated_at = ?13
+            source_plan_version = ?12, updated_at = ?13, verify = ?14
          WHERE project_id = ?1 AND id = ?2",
         params![
             project_id,
@@ -279,6 +289,7 @@ pub fn update_from_plan(
             item.model_class.map(ModelClass::as_str),
             item.source_plan_version,
             now,
+            serde_json::to_string(&item.verify)?,
         ],
     )?;
     Ok(())
