@@ -436,3 +436,19 @@ fn export_writes_verify_back_and_reimports_unchanged() {
     assert_eq!(report["diff"]["items"], serde_json::json!([]), "{report}");
     assert_eq!(report["diff"]["unchanged"], 2, "{report}");
 }
+
+#[test]
+fn a_file_left_by_a_killed_run_is_swept_by_the_next_run() {
+    let f = Fixture::new(&["true"]);
+    let scratch = f.w.home.path().join("verify");
+    std::fs::create_dir_all(&scratch).unwrap();
+    // What a run killed before it could clean up leaves behind, an hour old.
+    let stale = std::fs::File::create(scratch.join("verify-99999-0.out")).unwrap();
+    stale
+        .set_modified(std::time::SystemTime::now() - Duration::from_secs(3600))
+        .unwrap();
+    drop(stale);
+    assert_eq!(f.scratch_files(), 1);
+    assert_eq!(f.verify(None).0, 0);
+    assert_eq!(f.scratch_files(), 0);
+}

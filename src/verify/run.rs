@@ -4,7 +4,8 @@
 //! not a pipe: there are no reader threads, and a child (or a grandchild it
 //! left behind) can never block Shogen on a full pipe. Once the child exits
 //! or is killed, the last [`OUTPUT_CAP`] bytes are read back and the file is
-//! deleted.
+//! deleted. A file left by a run that was itself killed is removed by a later
+//! run's [`sweep_stale`].
 
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom};
@@ -37,6 +38,7 @@ pub struct Outcome {
 }
 
 /// The output file, deleted when this goes out of scope, whatever happened.
+/// Only made for a file this run created, so it never deletes another's.
 struct OutputFile(PathBuf);
 
 impl Drop for OutputFile {
@@ -55,16 +57,11 @@ pub fn run(
     scratch: &Path,
     timeout: Duration,
 ) -> Result<Outcome, Error> {
-    let file = OutputFile(scratch.join(unique_name()));
+    let (file, stdout) = create_output(scratch, unique_name)?;
     let io = |source| Error::StoreIo {
         path: file.0.clone(),
         source,
     };
-    let stdout = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&file.0)
-        .map_err(io)?;
     // A second handle on the same open file: both streams share one offset,
     // so their writes interleave instead of overwriting each other.
     let stderr = stdout.try_clone().map_err(io)?;
@@ -130,6 +127,62 @@ fn wait(
     }
 }
 
+/// How many names `create_output` tries before giving up.
+const NAME_TRIES: usize = 100;
+
+/// Create a new output file in `scratch` under the first name from `next`
+/// that isn't taken. A name left by an earlier process with the same ID is
+/// skipped, never reused or removed.
+fn create_output(
+    scratch: &Path,
+    mut next: impl FnMut() -> String,
+) -> Result<(OutputFile, File), Error> {
+    let mut last = scratch.to_path_buf();
+    for _ in 0..NAME_TRIES {
+        let path = scratch.join(next());
+        match OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(file) => return Ok((OutputFile(path), file)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => last = path,
+            Err(source) => return Err(Error::StoreIo { path, source }),
+        }
+    }
+    Err(Error::StoreIo {
+        path: last,
+        source: std::io::Error::new(
+            std::io::ErrorKind::AlreadyExists,
+            format!("no free output file name after {NAME_TRIES} tries"),
+        ),
+    })
+}
+
+/// Remove output files in `scratch` that no live run can own: last written
+/// more than `older_than` ago. A run creates its file, writes to it for at
+/// most its timeout and then deletes it, so a file older than the longest
+/// timeout was left by a run that was killed (Ctrl-C, a crash). Errors are
+/// ignored: a file another sweep removed first is fine, and a sweep never
+/// stops a run.
+pub fn sweep_stale(scratch: &Path, older_than: Duration) {
+    let Ok(entries) = std::fs::read_dir(scratch) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if !(name.starts_with("verify-") && name.ends_with(".out")) {
+            continue;
+        }
+        let stale = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|modified| modified.elapsed().ok())
+            .is_some_and(|age| age > older_than);
+        if stale {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
 /// A name no other run uses: this process's ID and a per-process counter.
 fn unique_name() -> String {
     static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -178,6 +231,44 @@ mod tests {
 
         std::fs::write(&path, "short").unwrap();
         assert_eq!(tail(&path).unwrap(), ("short".to_string(), false));
+    }
+
+    #[test]
+    fn a_taken_name_is_skipped_and_left_alone() {
+        let dir = tempfile::TempDir::new().unwrap();
+        std::fs::write(dir.path().join("a"), "someone else's").unwrap();
+        let mut names = ["a", "a", "b"].into_iter().map(String::from);
+        let (file, _) = create_output(dir.path(), || names.next().unwrap()).unwrap();
+        assert_eq!(file.0, dir.path().join("b"));
+        drop(file);
+        assert!(!dir.path().join("b").exists());
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("a")).unwrap(),
+            "someone else's"
+        );
+
+        let err = create_output(dir.path(), || "a".to_string()).err().unwrap();
+        assert_eq!(err.code(), "store_io");
+    }
+
+    #[test]
+    fn sweep_removes_only_old_output_files() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let hour_ago = std::time::SystemTime::now() - Duration::from_secs(3600);
+        for name in ["verify-1-0.out", "keep.txt"] {
+            let f = File::create(dir.path().join(name)).unwrap();
+            f.set_modified(hour_ago).unwrap();
+        }
+        File::create(dir.path().join("verify-2-0.out")).unwrap();
+        sweep_stale(dir.path(), Duration::from_secs(60));
+        let mut left: Vec<String> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        left.sort();
+        assert_eq!(left, ["keep.txt", "verify-2-0.out"]);
+        // A missing directory is not an error.
+        sweep_stale(&dir.path().join("nope"), Duration::from_secs(60));
     }
 
     #[test]

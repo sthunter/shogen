@@ -98,6 +98,9 @@ pub fn verify(
     let repo_path = git::main_repo_root(&dir)?.ok_or_else(not_a_repo)?;
     let scratch = req.home.join(SCRATCH_DIR);
     home::ensure_private_dir(&scratch)?;
+    // Files left by a killed run. A live run (this build's or a test's) is
+    // never older than the longer timeout, plus a minute to read and delete.
+    run::sweep_stale(&scratch, TIMEOUT.max(req.timeout) + Duration::from_secs(60));
     let now = time::format(req.now);
 
     let mut reports = Vec::with_capacity(argvs.len());
