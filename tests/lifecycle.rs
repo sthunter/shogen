@@ -632,8 +632,8 @@ fn cancel_reason_rules_and_atomicity() {
 fn done_with_pending_check_is_not_yet_accepted() {
     let w = world();
     run_json(&w, None, None, &["add", "Checked task"]); // T-1
-    // Attach an unimplemented check (`verify`), which evaluates as pending.
-    w.sql("UPDATE items SET checks = '[\"verify\"]' WHERE id = 'T-1'");
+    // Attach an unimplemented check (`code-review`), which evaluates as pending.
+    w.sql("UPDATE items SET checks = '[\"code-review\"]' WHERE id = 'T-1'");
     run_json(&w, None, None, &["triage", "T-1", "ready"]);
     run_json(&w, Some("agent-1"), None, &["claim", "T-1"]);
 

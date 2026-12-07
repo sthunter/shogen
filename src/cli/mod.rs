@@ -9,6 +9,7 @@ pub mod plan;
 pub mod project;
 pub mod prompt;
 pub mod usage;
+pub mod verify;
 
 use std::path::{Path, PathBuf};
 
@@ -71,6 +72,8 @@ pub enum Command {
     Release(lifecycle::ReleaseArgs),
     /// Mark an in-progress item done, with a handoff.
     Done(lifecycle::DoneArgs),
+    /// Run an item's declared verify commands here and record each result.
+    Verify(verify::VerifyArgs),
     /// Attach a progress, finding, gap or assumption note to an item.
     Note(lifecycle::NoteArgs),
     /// Set triage (`ready` or `backlog`) on one or more open items.
@@ -167,6 +170,7 @@ pub fn dispatch(cli: &Cli, command: &Command, home: &Path) -> Result<String, Err
         Command::Claim(args) => lifecycle::claim(&mut store, &ctx, args),
         Command::Release(args) => lifecycle::release(&mut store, &ctx, args),
         Command::Done(args) => lifecycle::done(&mut store, &ctx, args),
+        Command::Verify(args) => verify::verify(&mut store, &ctx, args),
         Command::Note(args) => lifecycle::note(&mut store, &ctx, args),
         Command::Triage(args) => lifecycle::triage(&mut store, &ctx, args),
         Command::Cancel(args) => lifecycle::cancel(&mut store, &ctx, args),

@@ -14,7 +14,7 @@ fn mode(path: &Path) -> u32 {
 }
 
 #[test]
-fn open_creates_private_home_and_migrates_to_v1() {
+fn open_creates_private_home_and_migrates_to_the_latest_version() {
     let tmp = TempDir::new().unwrap();
     // A nested path that doesn't exist yet, as on a real first run.
     let home = tmp.path().join("nested").join("shogen-home");
@@ -23,8 +23,8 @@ fn open_creates_private_home_and_migrates_to_v1() {
 
     assert!(home.join("store.db").is_file());
     assert!(home.join("backups").is_dir());
-    assert_eq!(store.schema_version().unwrap(), 1);
-    assert_eq!(Store::latest_schema_version(), 1);
+    assert_eq!(store.schema_version().unwrap(), 2);
+    assert_eq!(Store::latest_schema_version(), 2);
     #[cfg(unix)]
     {
         assert_eq!(mode(&home), 0o700, "home mode");
@@ -64,7 +64,7 @@ fn reopening_is_a_no_op() {
     let tmp = TempDir::new().unwrap();
     drop(Store::open(tmp.path()).unwrap());
     let store = Store::open(tmp.path()).unwrap();
-    assert_eq!(store.schema_version().unwrap(), 1);
+    assert_eq!(store.schema_version().unwrap(), 2);
     assert_eq!(
         std::fs::read_dir(tmp.path().join("backups"))
             .unwrap()
@@ -347,10 +347,10 @@ fn columns(store: &Store, table: &str) -> Vec<String> {
 }
 
 #[test]
-fn schema_v1_has_the_revision_7_columns_and_none_of_the_removed_ones() {
+fn schema_has_the_revision_7_columns_and_none_of_the_removed_ones() {
     let tmp = TempDir::new().unwrap();
     let store = Store::open(tmp.path()).unwrap();
-    assert_eq!(store.schema_version().unwrap(), 1);
+    assert_eq!(store.schema_version().unwrap(), 2);
 
     let items = columns(&store, "items");
     for want in [
@@ -361,6 +361,7 @@ fn schema_v1_has_the_revision_7_columns_and_none_of_the_removed_ones() {
         "owner",
         "claimed_at",
         "source_plan_version",
+        "verify",
     ] {
         assert!(items.iter().any(|c| c == want), "items lacks {want}");
     }

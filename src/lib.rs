@@ -13,5 +13,6 @@ pub mod plan;
 pub mod project;
 pub mod slice;
 pub mod store;
+pub mod verify;
 
 pub use error::{Error, ErrorKind};

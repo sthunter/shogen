@@ -1,5 +1,6 @@
 ---
 source: tests/plan.rs
+assertion_line: 289
 expression: "report[\"errors\"]"
 ---
 [
@@ -16,7 +17,7 @@ expression: "report[\"errors\"]"
   {
     "code": "check_unknown",
     "line": 13,
-    "message": "check \"verify\" is not implemented in this build (it arrives with T-25)"
+    "message": "check \"code-review\" is not implemented in this build (it arrives with T-17)"
   },
   {
     "code": "unknown_key",

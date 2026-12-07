@@ -65,7 +65,7 @@ fn fixture() -> World {
            (1, 'T-7', 'task', 'Someday', NULL, 'open', 'backlog', '[]', NULL, NULL, '{t}', '{t}'),
            (1, 'T-8', 'task', 'Dropped', NULL, 'cancelled', 'ready', '[]', NULL, NULL, '{t}', '{t}'),
            (1, 'T-9', 'task', 'Needs dropped', NULL, 'open', 'ready', '[]', NULL, NULL, '{t}', '{t}'),
-           (1, 'T-10', 'task', 'Merged later', NULL, 'done', 'ready', '[\"verify\"]', NULL, NULL, '{t}', '{t}'),
+           (1, 'T-10', 'task', 'Merged later', NULL, 'done', 'ready', '[\"code-review\"]', NULL, NULL, '{t}', '{t}'),
            (1, 'T-11', 'task', 'Drafted', NULL, 'open', 'ready', '[]', NULL, NULL, '{t}', '{t}'),
            (1, 'T-12', 'task', 'Follow-up', NULL, 'open', 'ready', '[]', NULL, NULL, '{t}', '{t}');
          INSERT INTO edges (project_id, from_id, to_id, type, attrs, created_at) VALUES

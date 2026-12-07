@@ -262,7 +262,7 @@ tags: [x]
 ```yaml
 id: T-1
 risk: high
-checks: [verify]
+checks: [code-review]
 decisions: [D-1]
 ```
 

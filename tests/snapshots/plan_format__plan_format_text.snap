@@ -1,6 +1,6 @@
 ---
 source: tests/plan_format.rs
-assertion_line: 129
+assertion_line: 128
 expression: format_text(&w)
 ---
 Plan format
@@ -60,7 +60,7 @@ Plan keys
   item_checks
     The default checks for the plan's items
     Value: a list of check names, such as [a, b]
-    Allowed: commit, merged
+    Allowed: commit, merged, verify
     Default: the project default ([commit] with a repo, else [])
 
   merge_target
@@ -99,7 +99,7 @@ Item keys
   checks
     The item's checks, overriding the plan's item_checks
     Value: a list of check names, such as [a, b]
-    Allowed: commit, merged
+    Allowed: commit, merged, verify
     Default: the plan's item_checks
 
   risk
@@ -130,11 +130,15 @@ Item keys
     Allowed: lightweight, standard, advanced, frontier
     Default: none
 
+  verify
+    Commands `shogen verify` runs in the repo, without a shell; declaring any adds the verify check, which passes when each one's latest run at the done HEAD, on a clean tree, exited 0
+    Value: a list of commands, such as ["cargo test"]; each is split on spaces, with quotes grouping words, and run without a shell
+    Default: none
+
 Not accepted yet (the importer rejects these today)
 
   refs (arrives with T-16)
   decisions (arrives with T-18)
-  verify (arrives with T-25)
   scope (arrives with PLAN-2)
   after (arrives with PLAN-2)
   max_parallel (arrives with PLAN-2)

@@ -423,6 +423,7 @@ mod tests {
             state: State::Open,
             triage: Triage::Backlog,
             checks: vec![],
+            verify: Vec::new(),
             risk: None,
             risk_reason: None,
             track: None,

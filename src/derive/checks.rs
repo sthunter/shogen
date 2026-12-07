@@ -11,6 +11,7 @@ use serde::Serialize;
 
 use super::Snapshot;
 use super::githeads::{self, GitHead, ItemGit, Merged, MergedKey};
+use super::verify;
 use crate::model::{Item, ItemId, ItemKind, Plan, State};
 
 /// What a check kind can be attached to. T-6 uses this to reject a
@@ -94,7 +95,7 @@ impl Registry {
     }
 
     /// The kinds this build ships: `operator` (T-9), `commit` and `merged`
-    /// (T-11). `code-review` (T-17) and `verify` (T-25) add theirs.
+    /// (T-11), and `verify` (T-25). `code-review` (T-17) adds its own.
     pub fn builtin() -> Registry {
         Registry::new(vec![
             CheckKind {
@@ -111,6 +112,11 @@ impl Registry {
                 name: MERGED_CHECK,
                 scope: CheckScope::Item,
                 eval: merged_check,
+            },
+            CheckKind {
+                name: VERIFY_CHECK,
+                scope: CheckScope::Item,
+                eval: verify_check,
             },
         ])
     }
@@ -486,6 +492,59 @@ fn merged_check(ctx: &CheckCtx<'_>, target: Target<'_>) -> CheckResult {
     }
 }
 
+/// The item check over the declared verify commands (T-25).
+pub const VERIFY_CHECK: &str = "verify";
+
+/// `verify`: every declared command's latest run that counts for the done
+/// HEAD (same repo and HEAD, clean tree) exited 0. Pending while a command
+/// has no such run; failed when the latest such run failed. Runs at other
+/// HEADs, and runs on a dirty tree, never count, however they ended.
+fn verify_check(ctx: &CheckCtx<'_>, target: Target<'_>) -> CheckResult {
+    let (item, _, done) = match git_subject(ctx, target) {
+        Ok(subject) => subject,
+        Err(result) => return result,
+    };
+    if item.verify.is_empty() {
+        // Import never gives an item the check without commands.
+        return CheckResult::new(CheckStatus::Failed, "no verify commands are declared");
+    }
+    let short = githeads::short(&done.head);
+    let runs = verify::runs(ctx.snapshot, &item.id);
+    let mut failed = Vec::new();
+    let mut missing = Vec::new();
+    for command in &item.verify {
+        let latest = runs
+            .iter()
+            .rev()
+            .find(|r| &r.command == command && r.counts_for(&done));
+        match latest {
+            Some(run) if run.passed() => {}
+            Some(run) => failed.push(format!("`{command}` ({})", run.outcome_text())),
+            None => missing.push(format!("`{command}`")),
+        }
+    }
+    if !failed.is_empty() {
+        return CheckResult::new(
+            CheckStatus::Failed,
+            format!("failed at {short}: {}", failed.join(", ")),
+        );
+    }
+    if !missing.is_empty() {
+        return CheckResult::new(
+            CheckStatus::Pending,
+            format!(
+                "no run at {short} on a clean tree yet: {}; run `shogen verify {}`",
+                missing.join(", "),
+                item.id
+            ),
+        );
+    }
+    CheckResult::new(
+        CheckStatus::Passed,
+        format!("{} command(s) passed at {short}", item.verify.len()),
+    )
+}
+
 /// Accepted: done, and every check passed or was waived. An item with no
 /// checks is accepted as soon as it is done.
 pub fn is_accepted(item: &Item, checks: &[CheckOutcome]) -> bool {
@@ -666,11 +725,153 @@ mod tests {
         assert_eq!(builtin.scope_of("commit"), Some(CheckScope::Item));
         assert_eq!(builtin.scope_of("merged"), Some(CheckScope::Item));
         assert_eq!(builtin.scope_of("operator"), Some(CheckScope::Plan));
-        assert!(builtin.get("verify").is_none());
+        assert_eq!(builtin.scope_of("verify"), Some(CheckScope::Item));
         let reg = test_registry();
         assert_eq!(reg.scope_of("tests"), Some(CheckScope::Item));
         assert_eq!(reg.scope_of("signoff"), Some(CheckScope::Plan));
         assert_eq!(reg.scope_of("nope"), None);
+    }
+
+    // -------------------------------------------------------------- verify
+
+    fn verify_outcome(runs: &[serde_json::Value]) -> (CheckStatus, String) {
+        let head = |phase: &str, head: &str| json!({"phase": phase, "repo": "r", "repo_path": "/repo", "head": head, "clean": true});
+        let mut fx = Fx::new()
+            .item("T-1", |i| {
+                i.state = State::Done;
+                i.checks = vec![VERIFY_CHECK.into()];
+                i.verify = vec!["a".into(), "b".into()];
+            })
+            .event("T-1", githeads::GIT_HEAD_EVENT, head("claim", "base"))
+            .event("T-1", githeads::GIT_HEAD_EVENT, head("done", "done"));
+        for run in runs {
+            fx = fx.event("T-1", verify::VERIFIED_EVENT, run.clone());
+        }
+        let snap = fx.build();
+        let reg = Registry::builtin();
+        let ctx = CheckCtx {
+            snapshot: &snap,
+            registry: &reg,
+        };
+        let result = verify_check(&ctx, Target::Item(snap.item(&id("T-1")).unwrap()));
+        (result.status, result.text)
+    }
+
+    fn run(
+        command: &str,
+        exit: Option<i32>,
+        f: impl FnOnce(&mut serde_json::Value),
+    ) -> serde_json::Value {
+        let mut v = json!({"command": command, "exit_code": exit, "timed_out": false,
+            "duration_ms": 1, "repo_path": "/repo", "head": "done", "clean": true});
+        f(&mut v);
+        v
+    }
+
+    #[test]
+    fn verify_check_table() {
+        use CheckStatus::*;
+        let ok = |c: &str| run(c, Some(0), |_| {});
+        let fail = |c: &str| run(c, Some(1), |_| {});
+        let cases: Vec<(&str, Vec<serde_json::Value>, CheckStatus)> = vec![
+            ("no runs", vec![], Pending),
+            ("one of two passed", vec![ok("a")], Pending),
+            ("both passed", vec![ok("a"), ok("b")], Passed),
+            (
+                "a later failure wins",
+                vec![ok("a"), ok("b"), fail("a")],
+                Failed,
+            ),
+            (
+                "a later pass wins",
+                vec![fail("a"), ok("a"), ok("b")],
+                Passed,
+            ),
+            ("a failure with another missing", vec![fail("a")], Failed),
+            (
+                "other HEAD",
+                vec![ok("a"), run("b", Some(0), |v| v["head"] = "base".into())],
+                Pending,
+            ),
+            (
+                "other repo",
+                vec![
+                    ok("a"),
+                    run("b", Some(0), |v| v["repo_path"] = "/elsewhere".into()),
+                ],
+                Pending,
+            ),
+            (
+                "dirty",
+                vec![ok("a"), run("b", Some(0), |v| v["clean"] = false.into())],
+                Pending,
+            ),
+            (
+                "a dirty failure doesn't count",
+                vec![
+                    ok("a"),
+                    ok("b"),
+                    run("b", Some(1), |v| v["clean"] = false.into()),
+                ],
+                Passed,
+            ),
+            (
+                "no commits",
+                vec![
+                    ok("a"),
+                    run("b", Some(0), |v| v["head"] = serde_json::Value::Null),
+                ],
+                Pending,
+            ),
+            (
+                "timed out",
+                vec![ok("a"), run("b", None, |v| v["timed_out"] = true.into())],
+                Failed,
+            ),
+            (
+                "could not start",
+                vec![ok("a"), run("b", None, |v| v["error"] = "not found".into())],
+                Failed,
+            ),
+            (
+                "killed by a signal",
+                vec![ok("a"), run("b", None, |_| {})],
+                Failed,
+            ),
+            (
+                "an undeclared command doesn't count",
+                vec![ok("a"), ok("c")],
+                Pending,
+            ),
+        ];
+        for (name, runs, want) in cases {
+            assert_eq!(verify_outcome(&runs).0, want, "{name}");
+        }
+        assert_eq!(
+            verify_outcome(&[ok("a"), run("b", None, |v| v["timed_out"] = true.into())]).1,
+            "failed at done: `b` (timed out)"
+        );
+        assert_eq!(
+            verify_outcome(&[ok("a"), ok("b")]).1,
+            "2 command(s) passed at done"
+        );
+    }
+
+    #[test]
+    fn verify_waits_for_done_and_its_head() {
+        let snap = Fx::new()
+            .item("T-1", |i| {
+                i.state = State::InProgress;
+                i.verify = vec!["a".into()];
+            })
+            .build();
+        let reg = Registry::builtin();
+        let ctx = CheckCtx {
+            snapshot: &snap,
+            registry: &reg,
+        };
+        let result = verify_check(&ctx, Target::Item(snap.item(&id("T-1")).unwrap()));
+        assert_eq!(result.status, CheckStatus::Pending);
     }
 
     // ------------------------------------------------------------ operator

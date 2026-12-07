@@ -1,6 +1,6 @@
 ---
 source: tests/plan_format.rs
-assertion_line: 123
+assertion_line: 122
 expression: value
 ---
 {
@@ -38,7 +38,8 @@ expression: value
     {
       "allowed": [
         "commit",
-        "merged"
+        "merged",
+        "verify"
       ],
       "default": "the project default ([commit] with a repo, else [])",
       "description": "The default checks for the plan's items",
@@ -107,7 +108,8 @@ expression: value
     {
       "allowed": [
         "commit",
-        "merged"
+        "merged",
+        "verify"
       ],
       "default": "the plan's item_checks",
       "description": "The item's checks, overriding the plan's item_checks",
@@ -170,6 +172,15 @@ expression: value
       "required": false,
       "scope": "item",
       "value": "one word from the allowed list"
+    },
+    {
+      "allowed": [],
+      "default": "none",
+      "description": "Commands `shogen verify` runs in the repo, without a shell; declaring any adds the verify check, which passes when each one's latest run at the done HEAD, on a clean tree, exited 0",
+      "key": "verify",
+      "required": false,
+      "scope": "item",
+      "value": "a list of commands, such as [\"cargo test\"]; each is split on spaces, with quotes grouping words, and run without a shell"
     }
   ],
   "later_keys": [
@@ -180,10 +191,6 @@ expression: value
     {
       "arrives_with": "T-18",
       "key": "decisions"
-    },
-    {
-      "arrives_with": "T-25",
-      "key": "verify"
     },
     {
       "arrives_with": "PLAN-2",

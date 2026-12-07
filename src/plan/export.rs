@@ -10,6 +10,7 @@
 use serde::Serialize;
 
 use super::{ItemSpec, stored_items};
+use crate::derive::checks::VERIFY_CHECK;
 use crate::derive::revisions::{PendingRevision, pending_revision};
 use crate::error::Error;
 use crate::model::{ItemId, Named, PlanRecord, Project, Triage};
@@ -135,8 +136,18 @@ fn render_item(item: &ItemSpec, plan_item_checks: &[String], out: &mut Vec<Strin
     if !item.depends.is_empty() {
         meta.push(format!("depends: {}", id_list(&item.depends)));
     }
-    if item.checks != plan_item_checks {
-        meta.push(format!("checks: {}", name_list(&item.checks)));
+    // The verify check comes with the verify key, which adds it at the end:
+    // leave it out of `checks` when that is where it is, so a plan that
+    // never wrote it doesn't gain a `checks` line.
+    let mut checks = item.checks.clone();
+    if !item.verify.is_empty() && checks.last().map(String::as_str) == Some(VERIFY_CHECK) {
+        checks.pop();
+    }
+    if checks != plan_item_checks {
+        meta.push(format!("checks: {}", name_list(&checks)));
+    }
+    if !item.verify.is_empty() {
+        meta.push(format!("verify: {}", name_list(&item.verify)));
     }
     if let Some(risk) = item.risk {
         meta.push(format!("risk: {}", risk.as_str()));

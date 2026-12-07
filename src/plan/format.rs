@@ -127,6 +127,10 @@ fn entry(spec: &KeySpec, registry: &Registry) -> KeyEntry {
             "a list of check names, such as [a, b]".to_string(),
             words(&registry.names(check_scope(spec))),
         ),
+        Allowed::CommandList => (
+            "a list of commands, such as [\"cargo test\"]; each is split on spaces, with quotes grouping words, and run without a shell".to_string(),
+            Vec::new(),
+        ),
         Allowed::Id => {
             let shape = match spec.scope {
                 Scope::Plan => "a plan ID: PLAN-<n>",
@@ -177,7 +181,10 @@ mod tests {
                 .unwrap()
         };
         assert_eq!(allowed("plan", "checks"), ["operator"]);
-        assert_eq!(allowed("plan", "item_checks"), ["commit", "merged"]);
-        assert_eq!(allowed("item", "checks"), ["commit", "merged"]);
+        assert_eq!(
+            allowed("plan", "item_checks"),
+            ["commit", "merged", "verify"]
+        );
+        assert_eq!(allowed("item", "checks"), ["commit", "merged", "verify"]);
     }
 }

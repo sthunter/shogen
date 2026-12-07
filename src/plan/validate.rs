@@ -12,7 +12,9 @@ use super::keys::{self, Allowed, KeyDefault, KeySpec, Scope};
 use super::parse::{ParsedItem, ParsedPlan, YamlBlock};
 use super::{ItemSpec, NewId, PlanHeader, PlanSpec, Problem, Roles, roles};
 use crate::derive::Snapshot;
+use crate::derive::checks::VERIFY_CHECK;
 use crate::derive::checks::{CheckScope, Registry};
+use crate::model::command;
 use crate::model::edges::find_cycle;
 use crate::model::{ItemId, ItemKind, ModelClass, Named, Prefix, Risk, Triage};
 
@@ -143,6 +145,37 @@ fn shape(spec: &KeySpec, v: &Value) -> Result<Val, (&'static str, String)> {
                 Ok(Val::List(out))
             }
             _ => Err(wrong("a list, such as [a, b]")),
+        },
+        Allowed::CommandList => match v {
+            Value::Sequence(seq) => {
+                let mut out = Vec::new();
+                for entry in seq {
+                    let Value::String(s) = entry else {
+                        return Err(wrong(&format!(
+                            "a list of commands as text, with no {}",
+                            describe(entry)
+                        )));
+                    };
+                    let s = s.trim();
+                    if s.contains('\n') {
+                        return Err((
+                            "invalid_value",
+                            format!("{key}: each command must be one line"),
+                        ));
+                    }
+                    if let Err(e) = command::split(s) {
+                        let shown = if s.is_empty() {
+                            String::new()
+                        } else {
+                            format!(" {s:?}")
+                        };
+                        return Err(("invalid_value", format!("{key}: command{shown}: {e}")));
+                    }
+                    out.push(s.to_string());
+                }
+                Ok(Val::List(out))
+            }
+            _ => Err(wrong("a list of commands, such as [\"cargo test\"]")),
         },
         Allowed::OneOf(words) => match v {
             Value::String(s) if words.contains(&s.trim()) => Ok(Val::Text(s.trim().to_string())),
@@ -557,6 +590,7 @@ fn item(
         depends: Vec::new(),
         // The `Rule` default for checks: the plan's item_checks.
         checks: default_checks.to_vec(),
+        verify: f.list("verify").map(<[String]>::to_vec).unwrap_or_default(),
         // `fields` always fills triage from the table's `Value` default, so
         // the fallback is never used (`table_defaults_pass_their_own_shape`).
         triage: named(f.text("triage")).unwrap_or(Triage::Ready),
@@ -596,6 +630,26 @@ fn item(
     }
     if let Some(names) = f.list("checks") {
         spec.checks = checks(names, Scope::Item, registry, f.line("checks"), problems);
+    }
+    // The verify check comes with the commands: declaring any adds it, and
+    // it can't be asked for without them.
+    let has_verify_check = spec.checks.iter().any(|c| c == VERIFY_CHECK);
+    if !spec.verify.is_empty() && !has_verify_check {
+        spec.checks.push(VERIFY_CHECK.to_string());
+    }
+    if spec.verify.is_empty() && has_verify_check {
+        let line = if f.has("checks") {
+            f.line("checks")
+        } else {
+            parsed.heading_line
+        };
+        problems.push(Problem::new(
+            line,
+            "invalid_value",
+            format!(
+                "{id} has the verify check but no verify commands; declare them with a verify key, which adds the check"
+            ),
+        ));
     }
     let raw = f
         .list("depends")
@@ -734,6 +788,7 @@ mod tests {
             state: State::Open,
             triage: Triage::Ready,
             checks: Vec::new(),
+            verify: Vec::new(),
             risk: None,
             risk_reason: None,
             track: None,
@@ -812,7 +867,13 @@ mod tests {
             ("risk without a reason", plan(&item("T-1", "risk: high\n")), vec![(11, "risk_reason_required")]),
             ("@accepted ref", plan(&(item("T-1", "") + &item("T-2", "depends: [T-1@accepted]\n"))), vec![(19, "bad_ref")]),
             ("not a ref", plan(&item("T-1", "depends: [nope]\n")), vec![(11, "bad_ref")]),
-            ("unimplemented check", plan(&item("T-1", "checks: [verify]\n")), vec![(11, "check_unknown")]),
+            ("unimplemented check", plan(&item("T-1", "checks: [code-review]\n")), vec![(11, "check_unknown")]),
+            ("verify check without commands", plan(&item("T-1", "checks: [verify]\n")), vec![(11, "invalid_value")]),
+            ("verify from item_checks without commands", "# P\n\n```yaml\nid: PLAN-1\nitem_checks: [verify]\n```\n\n### T-1: T\n\n```yaml\nid: T-1\n```\n".to_string(), vec![(8, "invalid_value")]),
+            ("empty verify command", plan(&item("T-1", "verify: [\"cargo test\", \"  \"]\n")), vec![(11, "invalid_value")]),
+            ("unclosed quote in verify", plan(&item("T-1", "verify: [\"echo 'a b\"]\n")), vec![(11, "invalid_value")]),
+            ("verify not a list", plan(&item("T-1", "verify: cargo test\n")), vec![(11, "invalid_value")]),
+            ("verify entry not text", plan(&item("T-1", "verify: [[a]]\n")), vec![(11, "invalid_value")]),
             ("unknown check", plan(&item("T-1", "checks: [lint]\n")), vec![(11, "check_unknown")]),
             ("decisions key", plan(&item("T-1", "decisions: [D-1]\n")), vec![(11, "unknown_key")]),
             ("refs key", plan(&item("T-1", "refs: [R-1]\n")), vec![(11, "unknown_key")]),
@@ -945,6 +1006,10 @@ mod tests {
                     assert_eq!(task.triage.as_str(), word)
                 }
                 (Scope::Item, "model", KeyDefault::Empty(_)) => assert_eq!(task.model, None),
+                (Scope::Item, "verify", KeyDefault::Empty(_)) => {
+                    assert!(task.verify.is_empty());
+                    assert!(!task.checks.iter().any(|c| c == "verify"));
+                }
                 other => panic!("no default test for {other:?}: add one here"),
             }
         }
@@ -996,6 +1061,39 @@ mod tests {
         assert_eq!(
             run(item_check_on_plan, &empty_snapshot(), &registry).1,
             [(5, "check_item_only")]
+        );
+    }
+
+    #[test]
+    fn declaring_verify_adds_the_check() {
+        let source = plan(
+            &(item("T-1", "verify: [\"cargo test\", \"echo 'a | b'\"]\n")
+                + &item("T-2", "checks: []\nverify: [\"cargo test\"]\n")
+                + &item(
+                    "T-3",
+                    "checks: [verify, commit]\nverify: [\"cargo test\"]\n",
+                )),
+        );
+        let (spec, problems) = validate(
+            &parse(&source),
+            &empty_snapshot(),
+            &Registry::builtin(),
+            &["commit".to_string()],
+        );
+        assert_eq!(problems, []);
+        let got: Vec<(Vec<String>, Vec<String>)> = spec
+            .items
+            .iter()
+            .map(|i| (i.checks.clone(), i.verify.clone()))
+            .collect();
+        let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            got,
+            [
+                (s(&["commit", "verify"]), s(&["cargo test", "echo 'a | b'"])),
+                (s(&["verify"]), s(&["cargo test"])),
+                (s(&["verify", "commit"]), s(&["cargo test"])),
+            ]
         );
     }
 

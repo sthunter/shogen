@@ -58,6 +58,7 @@ impl Fx {
             state: State::Open,
             triage: Triage::Ready,
             checks: Vec::new(),
+            verify: Vec::new(),
             risk: None,
             risk_reason: None,
             track: None,

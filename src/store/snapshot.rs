@@ -16,7 +16,8 @@ use crate::store::items;
 /// still loaded (its id, subject, kind, actor and time matter for ordering
 /// and ages), but with an empty payload, so heavy payloads such as claim
 /// slices (T-7) never get read. A package whose check needs a payload adds
-/// its kind here, and keeps large text (such as verify output, T-25) out of it.
+/// its kind here, and keeps large text out of it: `verified` payloads are
+/// loaded without their `output` (T-25).
 pub const PAYLOAD_KINDS: &[&str] = &[
     "check_waived",
     "dep_waived",
@@ -172,7 +173,8 @@ fn load_events(conn: &Connection, project_id: i64) -> Result<Vec<Event>, Error> 
         .collect();
     let sql = format!(
         "SELECT id, subject_id, kind, actor,
-                CASE WHEN kind IN ({}) THEN payload ELSE '{{}}' END,
+                CASE WHEN kind = 'verified' THEN json_remove(payload, '$.output')
+                     WHEN kind IN ({}) THEN payload ELSE '{{}}' END,
                 created_at
          FROM events WHERE project_id = ?1 ORDER BY id",
         placeholders.join(", ")
