@@ -26,6 +26,8 @@ pub struct AddRequest {
     pub spec: String,
     pub criteria: String,
     pub depends: Vec<ItemId>,
+    /// The item this one came from.
+    pub from: Option<ItemId>,
     pub track: Option<String>,
     pub model: Option<ModelClass>,
 }
@@ -35,6 +37,7 @@ pub struct AddRequest {
 pub struct Added {
     pub item: Item,
     pub depends: Vec<ItemId>,
+    pub from: Option<ItemId>,
 }
 
 /// The operator is the only actor that may create operator items: they hold up
@@ -102,7 +105,18 @@ pub fn add(
             }
         }
 
-        Ok(Added { item, depends })
+        let from = match &req.from {
+            Some(origin) if add_from_edge(tx, project.id, &id, origin, actor, &now)? => {
+                Some(origin.clone())
+            }
+            _ => None,
+        };
+
+        Ok(Added {
+            item,
+            depends,
+            from,
+        })
     })
 }
 
@@ -132,6 +146,41 @@ fn add_depends_edge(
     Ok(created)
 }
 
+/// Attach `item` to the item it `origin`ated from, and write the event.
+/// `false` if that attachment was already there.
+fn add_from_edge(
+    conn: &rusqlite::Connection,
+    project_id: i64,
+    item: &ItemId,
+    origin: &ItemId,
+    actor: &str,
+    now: &str,
+) -> Result<bool, Error> {
+    let attrs = json!({});
+    let created = edges::add_edge(conn, project_id, item, origin, EdgeType::From, &attrs, now)?;
+    if created {
+        events::insert(
+            conn,
+            project_id,
+            Some(&item.to_string()),
+            "edge_added",
+            actor,
+            &json!({ "type": "from", "to": origin, "attrs": attrs }),
+            now,
+        )?;
+    }
+    Ok(created)
+}
+
+/// What `edit --from` was asked to do.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FromChange {
+    /// Attach to this item, replacing any current attachment.
+    Set(ItemId),
+    /// Remove the attachment.
+    Clear,
+}
+
 // ---------------------------------------------------------------------- edit
 
 /// Every field is optional; only the ones given change.
@@ -147,6 +196,7 @@ pub struct EditRequest {
     pub model: Option<ModelClass>,
     pub add_depends: Vec<ItemId>,
     pub remove_depends: Vec<ItemId>,
+    pub from: Option<FromChange>,
 }
 
 impl EditRequest {
@@ -159,6 +209,20 @@ impl EditRequest {
             && self.model.is_none()
             && self.add_depends.is_empty()
             && self.remove_depends.is_empty()
+            && self.from.is_none()
+    }
+
+    /// Whether anything besides the `from` attachment is being changed.
+    /// The attachment isn't plan content, so it may be edited on plan items.
+    fn touches_content(&self) -> bool {
+        self.title.is_some()
+            || self.summary.is_some()
+            || self.spec.is_some()
+            || self.criteria.is_some()
+            || self.track.is_some()
+            || self.model.is_some()
+            || !self.add_depends.is_empty()
+            || !self.remove_depends.is_empty()
     }
 }
 
@@ -169,6 +233,10 @@ pub struct Edited {
     pub fields: Vec<&'static str>,
     pub depends_added: Vec<ItemId>,
     pub depends_removed: Vec<ItemId>,
+    /// The item it is now attached to, when this edit changed that.
+    pub from_set: Option<ItemId>,
+    /// The item it was detached from, when this edit removed or replaced that.
+    pub from_removed: Option<ItemId>,
 }
 
 impl Edited {
@@ -176,13 +244,16 @@ impl Edited {
         !self.fields.is_empty()
             || !self.depends_added.is_empty()
             || !self.depends_removed.is_empty()
+            || self.from_set.is_some()
+            || self.from_removed.is_some()
     }
 }
 
 /// Change an item. Writes nothing when the edit changes nothing. Field
 /// changes get one `edited` event; each dependency change gets its own
 /// `edge_added` / `edge_removed` event. An item that came from a plan is
-/// refused with `plan_owned`: it changes only through the plan.
+/// refused with `plan_owned` (it changes only through the plan), except for
+/// its `from` attachment.
 pub fn edit(
     store: &mut Store,
     project: &Project,
@@ -197,7 +268,7 @@ pub fn edit(
     store.write(|tx| {
         let before = items::find_item(tx, project.id, id)?
             .ok_or_else(|| Error::ItemNotFound { id: id.to_string() })?;
-        if before.source_plan_version.is_some() {
+        if before.source_plan_version.is_some() && req.touches_content() {
             return Err(Error::PlanOwned { id: id.to_string() });
         }
         let now = time::now();
@@ -273,6 +344,39 @@ pub fn edit(
             }
         }
 
+        // The attachment: one `from` per item, so a new one replaces the old.
+        let current = edges::edges_out(tx, project.id, id)?
+            .into_iter()
+            .find(|e| e.edge_type == EdgeType::From)
+            .map(|e| e.to);
+        let mut from_set = None;
+        let mut from_removed = None;
+        if let Some(change) = &req.from {
+            let wanted = match change {
+                FromChange::Set(origin) => Some(origin),
+                FromChange::Clear => None,
+            };
+            if current.as_ref() != wanted {
+                if let Some(old) = &current {
+                    edges::remove_edge(tx, project.id, id, old, EdgeType::From)?;
+                    events::insert(
+                        tx,
+                        project.id,
+                        Some(&id.to_string()),
+                        "edge_removed",
+                        actor,
+                        &json!({ "type": "from", "to": old }),
+                        &now,
+                    )?;
+                    from_removed = Some(old.clone());
+                }
+                if let Some(origin) = wanted {
+                    add_from_edge(tx, project.id, id, origin, actor, &now)?;
+                    from_set = Some(origin.clone());
+                }
+            }
+        }
+
         let edges_changed = !depends_added.is_empty() || !depends_removed.is_empty();
         if !fields.is_empty() || edges_changed {
             items::update_item(tx, project.id, &item, &now)?;
@@ -294,6 +398,8 @@ pub fn edit(
             fields,
             depends_added,
             depends_removed,
+            from_set,
+            from_removed,
         })
     })
 }

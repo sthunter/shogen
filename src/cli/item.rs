@@ -9,13 +9,13 @@ use jiff::Timestamp;
 use serde::Serialize;
 use shogen::Error;
 use shogen::derive::checks::Registry;
-use shogen::item::{self, AddRequest, EditRequest, ListFilter, RawItem};
+use shogen::item::{self, AddRequest, EditRequest, FromChange, ListFilter, RawItem};
 use shogen::model::{Edge, Item, ItemId, ItemKind, ModelClass, Named, State, Triage, time};
 use shogen::output::Render;
 use shogen::slice::{self, Independent, Rendered};
 use shogen::store::Store;
 
-use super::{Ctx, emit};
+use super::{Ctx, MIN_TEXT, emit, terminal_width, truncate};
 
 /// Possible values for a flag, taken from the library's list of names.
 fn names<T: Named>() -> PossibleValuesParser {
@@ -48,6 +48,9 @@ pub struct AddArgs {
     /// Items this one depends on, by ID (it waits until each is accepted). Comma-separated or repeated.
     #[arg(long, value_delimiter = ',', value_name = "REF")]
     pub depends: Vec<String>,
+    /// The item this one came from (information only; it never affects readiness).
+    #[arg(long, value_name = "ID")]
+    pub from: Option<String>,
     #[arg(long)]
     pub track: Option<String>,
     /// The recommended implementer class.
@@ -82,6 +85,9 @@ pub struct EditArgs {
     /// Remove dependencies by item ID. Comma-separated or repeated.
     #[arg(long, value_delimiter = ',', value_name = "ID")]
     pub remove_depends: Vec<String>,
+    /// Attach to the item this one came from; an empty value removes the attachment.
+    #[arg(long, value_name = "ID")]
+    pub from: Option<String>,
     #[command(flatten)]
     pub actor: ActorArg,
 }
@@ -155,6 +161,7 @@ pub fn add(store: &mut Store, ctx: &Ctx<'_>, args: &AddArgs) -> Result<String, E
     let project = ctx.resolve(store)?.project;
     let kind = ItemKind::parse(&args.kind)?;
     let depends = parse_all(&args.depends, ItemId::parse_item)?;
+    let from = args.from.as_deref().map(ItemId::parse_item).transpose()?;
     let model = parse_opt::<ModelClass>(&args.model)?;
 
     let mut stdin = Stdin::default();
@@ -175,6 +182,7 @@ pub fn add(store: &mut Store, ctx: &Ctx<'_>, args: &AddArgs) -> Result<String, E
             spec,
             criteria,
             depends,
+            from,
             track: args.track.clone(),
             model,
         },
@@ -184,6 +192,7 @@ pub fn add(store: &mut Store, ctx: &Ctx<'_>, args: &AddArgs) -> Result<String, E
         &AddResult {
             item: added.item,
             depends: added.depends,
+            from: added.from,
         },
         ctx.json,
     )
@@ -195,6 +204,11 @@ pub fn edit(store: &mut Store, ctx: &Ctx<'_>, args: &EditArgs) -> Result<String,
     let add_depends = parse_all(&args.add_depends, ItemId::parse_item)?;
     let remove_depends = parse_all(&args.remove_depends, ItemId::parse_item)?;
     let model = parse_opt::<ModelClass>(&args.model)?;
+    let from = match args.from.as_deref().map(str::trim) {
+        None => None,
+        Some("") => Some(FromChange::Clear),
+        Some(text) => Some(FromChange::Set(ItemId::parse_item(text)?)),
+    };
 
     let mut stdin = Stdin::default();
     let spec = stdin.text("--spec", args.spec.as_deref())?;
@@ -213,6 +227,7 @@ pub fn edit(store: &mut Store, ctx: &Ctx<'_>, args: &EditArgs) -> Result<String,
             model,
             add_depends,
             remove_depends,
+            from,
         },
         &ctx.actor(args.actor.actor.as_deref()),
     )?;
@@ -223,6 +238,8 @@ pub fn edit(store: &mut Store, ctx: &Ctx<'_>, args: &EditArgs) -> Result<String,
             fields: edited.fields,
             depends_added: edited.depends_added,
             depends_removed: edited.depends_removed,
+            from_set: edited.from_set,
+            from_removed: edited.from_removed,
         },
         ctx.json,
     )
@@ -307,6 +324,8 @@ pub struct AddResult {
     pub item: Item,
     /// The dependency edges written.
     pub depends: Vec<ItemId>,
+    /// The item it was attached to, if `--from` was given.
+    pub from: Option<ItemId>,
 }
 
 impl Render for AddResult {
@@ -323,6 +342,9 @@ impl Render for AddResult {
         for dep in &self.depends {
             lines.push(format!("  depends on {dep}"));
         }
+        if let Some(origin) = &self.from {
+            lines.push(format!("  from {origin}"));
+        }
         lines.join("\n")
     }
 }
@@ -335,6 +357,8 @@ pub struct EditResult {
     pub fields: Vec<&'static str>,
     pub depends_added: Vec<ItemId>,
     pub depends_removed: Vec<ItemId>,
+    pub from_set: Option<ItemId>,
+    pub from_removed: Option<ItemId>,
 }
 
 impl Render for EditResult {
@@ -352,6 +376,12 @@ impl Render for EditResult {
         }
         for id in &self.depends_removed {
             lines.push(format!("  removed dependency {id}"));
+        }
+        if let Some(old) = &self.from_removed {
+            lines.push(format!("  detached from {old}"));
+        }
+        if let Some(origin) = &self.from_set {
+            lines.push(format!("  attached to {origin}"));
         }
         lines.join("\n")
     }
@@ -398,29 +428,10 @@ impl Render for ListResult {
     }
 }
 
-/// The width to fit `list` into: the `COLUMNS` variable when the shell
-/// exports it, else 80. (No terminal crate, so no direct query.)
-fn terminal_width() -> usize {
-    std::env::var("COLUMNS")
-        .ok()
-        .and_then(|v| v.trim().parse::<usize>().ok())
-        .filter(|w| *w > 0)
-        .unwrap_or(80)
-}
-
-/// Cut `text` to at most `max` characters, ending in `…` when it was cut.
-fn truncate(text: &str, max: usize) -> String {
-    if text.chars().count() <= max {
-        return text.to_string();
-    }
-    let kept: String = text.chars().take(max.saturating_sub(1)).collect();
-    format!("{kept}…")
-}
-
 impl ListResult {
-    /// Columns: ID, STATE, TRIAGE, TITLE (with the summary after it), TRACK.
-    /// Only summaries are cut to fit `width`; titles are never cut, so a very
-    /// narrow terminal simply wraps.
+    /// Columns: ID, STATE, TRIAGE, TRACK, then the summary (the title when
+    /// there is none). The text goes last and unpadded, and ends in one `…`
+    /// when it would run past `width`.
     fn render_table(&self, width: usize) -> String {
         let len = |s: &str| s.chars().count();
         let cells: Vec<[String; 4]> = self
@@ -443,40 +454,24 @@ impl ListResult {
                 *w = (*w).max(len(cell));
             }
         }
-        // What is left for the title column once the others and the
-        // two-space gaps between the five columns are taken out.
-        let title_budget = width.saturating_sub(w[0] + w[1] + w[2] + w[3] + 4 * 2);
-
-        let titles: Vec<String> = self
-            .items
-            .iter()
-            .map(|i| {
-                let Some(summary) = &i.summary else {
-                    return i.title.clone();
-                };
-                let sep = " — ";
-                let room = title_budget.saturating_sub(len(&i.title) + len(sep));
-                if room >= 2 {
-                    format!("{}{sep}{}", i.title, truncate(summary, room))
-                } else {
-                    i.title.clone()
-                }
-            })
-            .collect();
-        let title_w = titles.iter().map(|t| len(t)).max().unwrap_or(0).max(5);
-
-        let line = |id: &str, state: &str, triage: &str, title: &str, track: &str| {
-            format!(
-                "{id:<w0$}  {state:<w1$}  {triage:<w2$}  {title:<tw$}  {track}",
+        let line = |row: &[String; 4], text: &str| {
+            let head = format!(
+                "{:<w0$}  {:<w1$}  {:<w2$}  {:<w3$}  ",
+                row[0],
+                row[1],
+                row[2],
+                row[3],
                 w0 = w[0],
                 w1 = w[1],
                 w2 = w[2],
-                tw = title_w,
-            )
+                w3 = w[3],
+            );
+            let room = width.saturating_sub(len(&head)).max(MIN_TEXT);
+            format!("{head}{}", truncate(text, room))
         };
-        let mut lines = vec![line("ID", "STATE", "TRIAGE", "TITLE", "TRACK")];
-        for (row, title) in cells.iter().zip(&titles) {
-            lines.push(line(&row[0], &row[1], &row[2], title, &row[3]));
+        let mut lines = vec![line(&header, "SUMMARY")];
+        for (row, item) in cells.iter().zip(&self.items) {
+            lines.push(line(row, item.summary.as_deref().unwrap_or(&item.title)));
         }
         lines.join("\n")
     }

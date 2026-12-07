@@ -1,0 +1,7 @@
+---
+source: tests/items.rs
+expression: narrow
+---
+T-1  Plain title
+T-2  Shogen runs each de…   needs T-1        from T-1
+T-3  Third                  needs T-1, T-2

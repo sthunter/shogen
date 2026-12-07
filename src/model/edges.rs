@@ -15,6 +15,9 @@ use super::id::{ItemId, Prefix};
 pub enum EdgeType {
     Depends,
     Plan,
+    /// Attaches an item to the one it came from. Information only: it never
+    /// affects readiness, ordering or cycles.
+    From,
 }
 
 impl EdgeType {
@@ -22,6 +25,7 @@ impl EdgeType {
         match self {
             EdgeType::Depends => "depends",
             EdgeType::Plan => "plan",
+            EdgeType::From => "from",
         }
     }
 
@@ -29,6 +33,7 @@ impl EdgeType {
         match s {
             "depends" => Some(EdgeType::Depends),
             "plan" => Some(EdgeType::Plan),
+            "from" => Some(EdgeType::From),
             _ => None,
         }
     }
@@ -54,6 +59,7 @@ impl NodeKind {
 pub const VOCABULARY: &[(EdgeType, NodeKind, NodeKind)] = &[
     (EdgeType::Depends, NodeKind::Item, NodeKind::Item),
     (EdgeType::Plan, NodeKind::Item, NodeKind::Plan),
+    (EdgeType::From, NodeKind::Item, NodeKind::Item),
 ];
 
 pub fn is_allowed(ty: EdgeType, from: NodeKind, to: NodeKind) -> bool {
@@ -157,5 +163,7 @@ mod tests {
         assert!(!is_allowed(EdgeType::Depends, Item, Plan));
         assert!(!is_allowed(EdgeType::Plan, Item, Item));
         assert!(!is_allowed(EdgeType::Plan, Plan, Plan));
+        assert!(is_allowed(EdgeType::From, Item, Item));
+        assert!(!is_allowed(EdgeType::From, Item, Plan));
     }
 }

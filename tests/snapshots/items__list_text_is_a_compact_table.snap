@@ -1,9 +1,8 @@
 ---
 source: tests/items.rs
-assertion_line: 700
 expression: "String::from_utf8(out.stdout).unwrap()"
 ---
-ID    STATE  TRIAGE   TITLE                TRACK
-T-1   open   backlog  short                core
-T-2   open   backlog  third                -
-OP-1  open   backlog  a much longer title  -
+ID    STATE  TRIAGE   TRACK  SUMMARY
+T-1   open   backlog  core   short
+T-2   open   backlog  -      third
+OP-1  open   backlog  -      a much longer title

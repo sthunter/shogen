@@ -1,0 +1,34 @@
+---
+source: tests/items.rs
+expression: v
+---
+{
+  "items": [
+    {
+      "from": null,
+      "id": "T-1",
+      "needs": [],
+      "summary": null,
+      "title": "Plain title"
+    },
+    {
+      "from": "T-1",
+      "id": "T-2",
+      "needs": [
+        "T-1"
+      ],
+      "summary": "Shogen runs each declared command and records the result",
+      "title": "Verify check"
+    },
+    {
+      "from": null,
+      "id": "T-3",
+      "needs": [
+        "T-1",
+        "T-2"
+      ],
+      "summary": null,
+      "title": "Third"
+    }
+  ]
+}

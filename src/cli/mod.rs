@@ -64,6 +64,8 @@ pub enum Command {
     Ready(board::ReadyArgs),
     /// Pick the next ready task, and say why.
     Next(board::NextArgs),
+    /// List the open backlog, one line per item: what it is, what it waits on, where it came from.
+    Backlog,
     /// The project at a glance: columns, what needs you, work in progress, what's next.
     Status,
     /// Claim a ready item to start work on it.
@@ -166,6 +168,7 @@ pub fn dispatch(cli: &Cli, command: &Command, home: &Path) -> Result<String, Err
         Command::Prompt(args) => prompt::prompt(&store, &ctx, args),
         Command::Ready(args) => board::ready(&store, &ctx, args),
         Command::Next(args) => board::next(&store, &ctx, args),
+        Command::Backlog => board::backlog_cmd(&store, &ctx),
         Command::Status => board::status_cmd(&store, &ctx),
         Command::Claim(args) => lifecycle::claim(&mut store, &ctx, args),
         Command::Release(args) => lifecycle::release(&mut store, &ctx, args),
@@ -190,4 +193,27 @@ pub fn emit<T: Serialize + Render>(value: &T, json: bool) -> Result<String, Erro
     } else {
         Ok(value.render_text())
     }
+}
+
+/// The width to fit listings into: the `COLUMNS` variable when the shell
+/// exports it, else 80. (No terminal crate, so no direct query.)
+pub fn terminal_width() -> usize {
+    std::env::var("COLUMNS")
+        .ok()
+        .and_then(|v| v.trim().parse::<usize>().ok())
+        .filter(|w| *w > 0)
+        .unwrap_or(80)
+}
+
+/// The least room a listing leaves for an item's text, however narrow the
+/// terminal: below this the line wraps instead.
+pub const MIN_TEXT: usize = 20;
+
+/// Cut `text` to at most `max` characters, ending in `…` when it was cut.
+pub fn truncate(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_string();
+    }
+    let kept: String = text.chars().take(max.saturating_sub(1)).collect();
+    format!("{kept}…")
 }

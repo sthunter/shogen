@@ -100,6 +100,12 @@ pub struct ItemSection {
     pub model: Option<ModelClass>,
     pub spec: String,
     pub criteria: String,
+    /// The item this one was attached to. Left out of JSON when standalone.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from: Option<ItemId>,
+    /// Items attached to this one, in ID order. Left out of JSON when none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub spawned: Vec<ItemId>,
     /// A newer plan version whose text differs from the item's, not applied
     /// because the item had started (T-8). Left out of JSON when there is none.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -267,6 +273,13 @@ pub fn build(loaded: &Loaded, id: &ItemId) -> Result<Slice, Error> {
         model: item.model_class,
         spec: item.spec.clone(),
         criteria: item.criteria.clone(),
+        from: snapshot.from_of.get(id).cloned(),
+        spawned: snapshot
+            .from_of
+            .iter()
+            .filter(|(_, origin)| *origin == id)
+            .map(|(spawn, _)| spawn.clone())
+            .collect(),
         pending_revision: pending_revision(snapshot, item),
     }));
 

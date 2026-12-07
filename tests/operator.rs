@@ -364,6 +364,7 @@ fn close_waives_the_checks_that_have_not_passed() {
             spec: String::new(),
             criteria: String::new(),
             depends: vec![],
+            from: None,
             track: None,
             model: None,
         },

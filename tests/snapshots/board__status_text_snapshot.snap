@@ -11,6 +11,6 @@ Needs you:
 In progress:
   T-3  Derived state — readiness and columns  (agent-7, claimed 3h ago, last event 5m ago)
 Next:
-  T-5   Plan import — create-only import
+  T-5   create-only import
   T-6   Backup
   T-12  Follow-up

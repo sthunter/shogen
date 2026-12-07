@@ -90,6 +90,7 @@ fn concurrent_claims_pick_one_winner_and_give_loser_already_claimed() {
                 spec: String::new(),
                 criteria: String::new(),
                 depends: vec![],
+                from: None,
                 track: None,
                 model: None,
             },
