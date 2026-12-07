@@ -1,0 +1,11 @@
+---
+source: tests/export.rs
+assertion_line: 188
+expression: result
+---
+{
+  "as_of": "2026-12-06T12:00:00.000Z",
+  "bytes": 1014,
+  "id": "PLAN-1",
+  "path": "[work]/export.md"
+}

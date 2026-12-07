@@ -3,6 +3,7 @@
 
 pub mod backup;
 pub mod board;
+pub mod export;
 pub mod item;
 pub mod lifecycle;
 pub mod plan;
@@ -90,6 +91,8 @@ pub enum Command {
     Close(lifecycle::CloseArgs),
     /// Operator: waive a check on an item, or let it go ahead without an upstream.
     Waive(lifecycle::WaiveArgs),
+    /// Write an item or a plan to a Markdown file, as a snapshot (a plan export re-imports).
+    Export(export::ExportArgs),
     /// Import, activate, list, show and export plans, and print the plan format.
     #[command(subcommand)]
     Plan(plan::PlanCommand),
@@ -181,6 +184,7 @@ pub fn dispatch(cli: &Cli, command: &Command, home: &Path) -> Result<String, Err
         Command::Reopen(args) => lifecycle::reopen(&mut store, &ctx, args),
         Command::Close(args) => lifecycle::close(&mut store, &ctx, args),
         Command::Waive(args) => lifecycle::waive(&mut store, &ctx, args),
+        Command::Export(args) => export::export_cmd(&store, &ctx, args),
         Command::Plan(sub) => plan::run(&mut store, &ctx, sub),
         Command::Backup => backup::backup_store(&store, &ctx),
     }
