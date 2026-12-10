@@ -47,7 +47,7 @@ For each task in the batch, in order:
    tmux new-session -d -s work-<ID> -c <root>/.claude/worktrees/<ID> \
      "D=$TMPDIR/shogen-work; export INSTA_UPDATE=no; \
       claude -p --model <model ID> --output-format stream-json --verbose \
-        --allowedTools 'Read,Edit,Write,Grep,Glob,Bash(cargo:*),Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git add:*),Bash(git commit:*),Bash(shogen status:*),Bash(shogen show:*),Bash(shogen prompt:*),Bash(shogen note:*),Bash(shogen add:*),Bash(shogen release:*),Bash(ls:*),Bash(mv:*),Bash(jq:*)' \
+        --allowedTools 'Read,Edit,Write,Grep,Glob,Bash(cargo:*),Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git add:*),Bash(git commit:*),Bash(shogen status:*),Bash(shogen show:*),Bash(shogen prompt:*),Bash(shogen note:*),Bash(shogen backlog:*),Bash(shogen backlog add:*),Bash(shogen release:*),Bash(ls:*),Bash(mv:*),Bash(jq:*)' \
         < \$D/<W>.prompt.txt > \$D/<W>.log 2>&1; \
       echo \$? > \$D/<W>.exit"
    ```
@@ -117,6 +117,6 @@ Each note is `shogen note OP-3 --kind finding --as orchestrator-claude-code-<you
 ## Never
 
 - Merge, rebase, push, create the target branch, or change `<target>` or the main checkout's branch.
-- Run `shogen done`, or any operator verb (`approve`, `close`, `reopen`, `waive`, `cancel`, `triage`, `plan import --apply`).
+- Run `shogen done`, or any operator verb (`approve`, `close`, `reopen`, `waive`, `cancel`, `plan import --apply`).
 - Delete a worktree or branch. `/land-wt` removes them once a task lands; anything else is the operator's call.
 - Start a worker on a task whose worktree already exists.

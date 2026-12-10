@@ -16,7 +16,7 @@ Run `shogen status` first. If it reports no Shogen project for this directory, s
 ## 2. Plan, don't implement
 
 - Don't offer to implement while planning. The plan is the deliverable.
-- End on what is still undecided: the open questions, and the assumption you made for each.
+- Settle routine choices yourself and state your assumptions concisely for acceptance. End only on decisions reserved for the operator — choices that are hard to undo or visible outside the project, change scope or intent, or conflict with evidence or an earlier operator decision — each with your recommendation.
 - Don't write the plan into the repo as a notes or todo file. Shogen replaces those. Write it where the operator asked, or give it to them to import.
 
 ## 3. Items
@@ -24,6 +24,7 @@ Run `shogen status` first. If it reports no Shogen project for this directory, s
 - **Titles are outcomes.** Write what is true once the item is done ("Plans export to Markdown"), not the activity ("Work on export").
 - **Every item gets a `summary`.** One line saying what the item delivers. It shows in listings, so make it readable without the spec.
 - **Size each item for its `model` class.** An item should fit one session of the model you recommend. Split anything that doesn't.
+- **Build for real operation.** Don't specify flags, options, refusals, or guards for hypothetical cases nobody has hit; prefer one good default and capture speculative edge cases with `shogen backlog add`.
 - **Acceptance criteria are checkable.** Write each one so a reviewer can say yes or no.
 
 ## 4. Risk and checks
@@ -47,4 +48,4 @@ Run `shogen status` first. If it reports no Shogen project for this directory, s
 
 Run `shogen plan import <file>` (a dry run: it writes nothing) and fix every error it reports. Repeat until it reports none. Read its preflight too: the waves, the operator items and the high-risk items should match what you meant.
 
-Never run `shogen plan import --apply`. Importing is the operator's decision.
+Never run `shogen plan import --apply`. Importing (which activates the plan directly) is the operator's decision.

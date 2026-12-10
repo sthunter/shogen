@@ -13,11 +13,18 @@ The installed `shogen` on PATH is the tracker and the source of truth for this w
 
 1. Run `shogen status` first.
 2. Work from `shogen prompt <id>` or `shogen show <id>`. Claim before starting: `shogen claim <id> --as <harness>-<model ID>` (e.g. `--as opencode-claude-sonnet-5-5`), and pass the same `--as` to every `note`. Then branch `task/<id>-<short-slug>` from the plan's merge target (`shogen plan show <plan> --json | jq -r '.plan.merge_target // "main"'`) and commit only there.
-3. Record findings as you go: `shogen note <id> --kind finding "..."`. Capture unrelated ideas with `shogen add "..."` instead of acting on them.
+3. Record findings as you go: `shogen note <id> --kind finding "..."`. Capture unrelated ideas with `shogen backlog add "..." --from <id> --type <type>` (e.g. `idea`, `fix`, `chore`, `spike`; no title-prefix convention) instead of acting on them.
 4. Commit, with the handoff in the body of your last commit. **Don't run `shogen done`** unless `shogen show <id>` lists a `merged` check, even though `shogen prompt` says to: until then the operator lands the branch with `/land`, which runs `done` with your handoff, so done means landed. If you're stopping partway (context running out, blocked), use `shogen release <id> --handoff -`.
 - One task at a time per checkout, even when several are ready.
 - **Never** create plan, notes, todo or eval Markdown files in the repo. That's what Shogen replaces.
-- **Never** run operator verbs (`approve`, `close`, `reopen`, `waive`, `cancel`, `triage`, `plan import --apply`, `plan activate`) unless the operator asks you to.
+- **Never** run operator verbs (`approve`, `close`, `reopen`, `waive`, `cancel`, `plan import --apply`) unless the operator asks you to.
+
+### Operator attention
+
+1. **Build for real operation.** Don't add flags, options, refusals, or guards for cases nobody has hit; prefer one good default and capture speculative edge cases with `shogen backlog add`.
+2. **Decide within your item.** Make the call, record an `assumption` note (`shogen note <id> --kind assumption "..."`), and carry on.
+3. **Ask the operator only** when the choice is hard to undo or visible outside the project, changes the plan's scope or intent, or conflicts with evidence or an earlier operator decision — ask one self-contained question with your recommendation.
+4. **A side answer is not an approval.** Something said in passing is context, not a yes to anything else.
 
 ### Reviewing a task
 

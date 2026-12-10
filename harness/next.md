@@ -12,7 +12,7 @@ Until the preflight passes and the operator has seen the report, everything is r
 
 ## 1. Pick the task
 
-- If the message names a task, use it. Otherwise use the item `shogen next` picks. If nothing is ready, stop and show `shogen status`.
+- If the message names a task, use it: passing an explicit `<id>` works for any claimable item (plan or standalone backlog). Otherwise use the item `shogen next` picks (which selects the next ready item from active plans only). If nothing is ready, stop and show `shogen status`.
 - Read its fields with `shogen show <id> --json | jq '.sections[] | select(.key == "item" or .key == "plan" or .key == "readiness")'`.
 - If its `kind` is `operator`, stop: it's the operator's to do.
 - **Readiness.** If `readiness.ready` is false, stop and list the preconditions with `ok: false`. An item is ready only when every upstream item is accepted, and until the `merged` check exists that means landed: `/land` is the only thing that runs `shogen done`.
