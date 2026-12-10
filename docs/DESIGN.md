@@ -13,7 +13,7 @@ Status: 2026-11-28, v3. Brought in line with implementation plan revision 8 and 
 
 **Built:** T-3 and T-22 (schema v1 in the plan).
 
-**Nodes** (things with IDs): plan (`PLAN-n`), task (`T-n`), operator item (`OP-n`); later, decision (`D-n`) and reference (`R-n`). A **task** (`kind: task`) is any agent-executable unit of work—standalone (created with `shogen add`, editable directly) or inside a plan (plan-owned, ordered in waves). An **operator item** (`kind: operator`) is a task only the operator does, such as the cutover. The runner never dispatches one, and only the `operator` actor can create, claim, release or complete it (T-22, T-5). Code review packages (`REV-n`) live in their own `reviews` table (T-17), not `items`, so readiness, `next` and plan progress never have to filter them. Checkpoints are not items: they are records the operator sets on an item or between two waves of a plan (5.13). **Records attached to a node:** notes, checkpoints, verification runs, code review findings, events.
+**Nodes** (things with IDs): plan (`PLAN-n`), task (`T-n`), operator item (`OP-n`); later, decision (`D-n`) and reference (`R-n`). A **task** (`kind: task`) is any agent-executable unit of work—standalone (created with `shogen backlog add`, editable directly) or inside a plan (plan-owned, ordered in waves). An **operator item** (`kind: operator`) is a task only the operator does, such as the cutover. The runner never dispatches one, and only the `operator` actor can create, claim, release or complete it (T-22, T-5). Code review packages (`REV-n`) live in their own `reviews` table (T-17), not `items`, so readiness, `next` and plan progress never have to filter them. Checkpoints are not items: they are records the operator sets on an item or between two waves of a plan (5.13). **Records attached to a node:** notes, checkpoints, verification runs, code review findings, events.
 
 **Edges** are structured field references, the same in plan files, CLI flags and the store, written as rows in one `edges` table. The vocabulary is closed and validated; a new edge type is a schema change.
 
@@ -44,7 +44,7 @@ Ordering between plans (`after`) is a plan key read by the runner, not an edge (
 **The monitor (Stage 2)** shows T-4's computed columns read-only, alongside the plan strips and roster (5.15).
 
 **For the board (Stage 3):**
-- The only pick-and-place moves are operator transitions: triage (Backlog → Ready), approve and reopen. Everything else is a verb: a detail-pane button, the right-click menu or a key.
+- The only pick-and-place moves are operator transitions: approve and reopen. Everything else is a verb: a detail-pane button, the right-click menu or a key.
 - Rows are optional: group by track, plan or owner, or not at all.
 - Checkpoints show on their item or as a band between waves. Reached checkpoints, ready operator items, failed checks, stalled sessions and plans awaiting approval appear in the attention queue.
 
@@ -64,7 +64,7 @@ Ordering between plans (`after`) is a plan key read by the runner, not an edge (
 ### 5.4 Mouse (clicks only)
 
 - **Stage 2 TUI:** click to select, click again to expand in place, scroll, and the controls on the plan overview: a click on an item or on the gap between two waves to set or clear a checkpoint, the auto toggle, resume at a reached checkpoint, and step. Also: an interactive session on a ready item. A key toggles mouse capture off so you can select text natively.
-- **Stage 3 (board):** right-click verb menus that show key bindings, triage buttons and attention-card options, each intervention with a reason prompt.
+- **Stage 3 (board):** right-click verb menus that show key bindings and attention-card options, each intervention with a reason prompt.
 - No drag.
 
 ### 5.5 Context slice
@@ -86,7 +86,7 @@ Ordering between plans (`after`) is a plan key read by the runner, not an edge (
 
 **Planned:** T-17 (code review packages, findings, the `code-review` check, remediation), OP-2 (manual experiment), Stage 2 (dispatch).
 
-- **Terms:** *code review* checks one item's code and produces findings; *remediation* fixes its blocking findings. Each can be automated (agents the runner dispatches) or manual (the operator). *Approval* is only the end-of-plan sign-off (5.3), a checkpoint is a pause to check in, and checking a draft plan is preflight. None of these is a review.
+- **Terms:** *code review* checks one item's code and produces findings; *remediation* fixes its blocking findings. Each can be automated (agents the runner dispatches) or manual (the operator). *Approval* is only the end-of-plan sign-off (5.3), a checkpoint is a pause to check in, and dry-running `plan import` is preflight. None of these is a review.
 - **Code review is a check:** `code-review` in an item's `checks`. There is no advisory mode: minor findings never block, so a code review that must pass already lets the small things through. The default is no code review.
 - **Automated or manual:** an automated code review is a reviewer agent; a manual one is the operator (or the `/review` command) submitting findings with the same `shogen findings submit`, so both feed the same check. The runner dispatches automated code review and remediation like any other work, when the plan's auto is on; there is no separate setting. `shogen review run REV-n` runs the reviewer agent by hand (OP-2 does that before any dispatch code exists).
 
@@ -116,8 +116,8 @@ Ordering between plans (`after`) is a plan key read by the runner, not an edge (
 - **Decision request:** a question, options, the agent's recommendation and the assumption it is proceeding on. Non-blocking by default: it appears in the attention queue and is answered while work continues. Only the operator can make one blocking.
 - Later, with decision requests: `shogen wait <request-id> --timeout 10m` polls the store (no network) so an orchestrator can wait on the operator.
 - **Session labels:** `SHOGEN_SESSION` or `--as` set the actor (since T-3). Parent labels (`orch-1/worker-3`) come with T-19.
-- **Operator items** can be claimed, released and completed only by the `operator` actor, and only the operator can create one (`add --kind operator`), because an operator task stops the items that depend on it (T-5, T-22). Checkpoints and the auto toggle are operator-only for the same reason.
-- **Roles are a convention.** Operator verbs (approve, waive, close, cancel, triage, import and re-import) will require `--operator` or an interactive confirmation once T-19 lands, and launched sessions get deny rules for them. This guards against well-meaning overreach, not adversaries. Until then, `approve <plan>`, `waive` and operator-item mutations are enforced `operator_only` (T-22, T-5, T-9, T-10).
+- **Operator items** can be claimed, released and completed only by the `operator` actor, and only the operator can create one (`backlog add --kind operator`), because an operator task stops the items that depend on it (T-5, T-22). Checkpoints and the auto toggle are operator-only for the same reason.
+- **Roles are a convention.** Operator verbs (approve, waive, close, cancel, import and re-import) will require `--operator` or an interactive confirmation once T-19 lands, and launched sessions get deny rules for them. This guards against well-meaning overreach, not adversaries. Until then, `approve <plan>`, `waive` and operator-item mutations are enforced `operator_only` (T-22, T-5, T-9, T-10).
 - **External orchestrators** drive the same deterministic runner step (`run --once`), or claim and prompt items themselves (UC13).
 
 ### 5.10 Store, projects and repos
@@ -143,11 +143,11 @@ Ordering between plans (`after`) is a plan key read by the runner, not an edge (
 - **Impact:** `shogen impact <id|plan>` lists transitive dependents across tracks, including accepted work. Computed, never acted on automatically, and it follows declared edges only.
 - **Planning context:** `shogen context <id|plan> --planning` gives a planning agent what it needs to draft a small sub-plan: specs, decisions, references, handoffs and notes of the revised work; the impacted items; the parent plan's constraints.
 
-### 5.12 Inbox and triage
+### 5.12 Plans and standalone backlog
 
-**Built:** the `triage` verb (T-5). `add` creates items in `backlog` (T-22), so nothing an agent captures is dispatched until the operator triages it as ready. Imported items default to `ready`, and the plan's draft status gates them until activation. Only `ready` items enter the ready computation.
+**Built:** plans activate directly on `plan import --apply` (T-54); there is no `draft` status and no `triage` verb (T-55). `ready` and `next` operate wave-first over active plans only. Standalone items live in the backlog (`shogen backlog` and `shogen backlog add --from <id> --type <type>`, T-55 and T-56), stay out of `ready`/`next`, and can still be claimed directly by ID.
 
-**Later (T-12):** capture with provenance (`add --from`), an untriaged state and an Inbox column, `default_project`.
+**Later:** `default_project` and richer inbox/triage workflows if real use asks for them.
 
 ### 5.13 Automation: the runner, worktrees and launchers
 
