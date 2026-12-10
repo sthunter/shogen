@@ -118,12 +118,6 @@ Item keys
     Value: one line of text
     Default: none
 
-  triage
-    ready, or backlog to keep it off the board until triaged
-    Value: one word from the allowed list
-    Allowed: ready, backlog
-    Default: ready
-
   model
     The recommended implementer class
     Value: one word from the allowed list

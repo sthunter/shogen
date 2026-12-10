@@ -1,6 +1,6 @@
 ---
 source: tests/plan.rs
-assertion_line: 468
+assertion_line: 499
 expression: show
 ---
 {
@@ -11,7 +11,7 @@ expression: show
     "base_version": null,
     "imported_at": "2026-11-28T12:00:00.000Z",
     "source_path": "[work]/gated.md",
-    "source_sha256": "66008cc80948eab0b64fecd66860477924fbce1f48021bd8c4b57403080cbb6a",
+    "source_sha256": "519231544a594732a369b2c0ac0c66413128e6e44448b6739d8f8eb921c72dcf",
     "version": 1
   },
   "plan": {
@@ -39,7 +39,6 @@ expression: show
       "state": "open",
       "summary": "before the gate",
       "title": "First",
-      "triage": "ready",
       "wave": 0
     },
     {
@@ -49,7 +48,6 @@ expression: show
       "state": "open",
       "summary": null,
       "title": "Sign off",
-      "triage": "ready",
       "wave": 1
     },
     {
@@ -59,17 +57,15 @@ expression: show
       "state": "open",
       "summary": null,
       "title": "After",
-      "triage": "ready",
       "wave": 2
     },
     {
-      "column": "backlog",
+      "column": "awaiting_upstream",
       "id": "T-12",
       "kind": "task",
       "state": "open",
       "summary": null,
       "title": "Later",
-      "triage": "backlog",
       "wave": 3
     },
     {
@@ -79,7 +75,6 @@ expression: show
       "state": "open",
       "summary": null,
       "title": "Independent",
-      "triage": "ready",
       "wave": 0
     },
     {
@@ -89,7 +84,6 @@ expression: show
       "state": "open",
       "summary": null,
       "title": "Needs the standalone task",
-      "triage": "ready",
       "wave": 1
     }
   ],

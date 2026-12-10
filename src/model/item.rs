@@ -11,7 +11,7 @@ use crate::error::Error;
 /// way in the CLI and JSON. Each enum below lists its names once in `TABLE`;
 /// `as_str`, `parse` and `names` come from that table.
 pub trait Named: Copy + PartialEq + 'static {
-    /// What the values are called in error messages ("state", "triage", ...).
+    /// What the values are called in error messages ("state", "kind", ...).
     const WHAT: &'static str;
     const TABLE: &'static [(&'static str, Self)];
 
@@ -82,19 +82,6 @@ impl Named for State {
     ];
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Triage {
-    Ready,
-    Backlog,
-}
-
-impl Named for Triage {
-    const WHAT: &'static str = "triage";
-    const TABLE: &'static [(&'static str, Triage)] =
-        &[("ready", Triage::Ready), ("backlog", Triage::Backlog)];
-}
-
 /// How much checking an item gets beyond the normal amount. Set only by plan import.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -137,7 +124,6 @@ pub struct Item {
     pub spec: String,
     pub criteria: String,
     pub state: State,
-    pub triage: Triage,
     pub checks: Vec<String>,
     /// The declared verify commands, as written in the plan (T-25). Left
     /// out of JSON when there are none.
@@ -163,7 +149,6 @@ pub struct NewItem {
     pub summary: Option<String>,
     pub spec: String,
     pub criteria: String,
-    pub triage: Triage,
     /// Resolved when the item is created and stored as is.
     pub checks: Vec<String>,
     /// Declared verify commands; set only by plan import.
@@ -178,8 +163,7 @@ pub struct NewItem {
 }
 
 impl NewItem {
-    /// A backlog item with no checks. Nothing an agent captures is dispatched
-    /// until the operator triages it `ready`.
+    /// A new open item with no checks.
     pub fn new(kind: ItemKind, title: &str) -> NewItem {
         NewItem {
             kind,
@@ -187,7 +171,6 @@ impl NewItem {
             summary: None,
             spec: String::new(),
             criteria: String::new(),
-            triage: Triage::Backlog,
             checks: Vec::new(),
             verify: Vec::new(),
             track: None,
@@ -227,7 +210,6 @@ mod tests {
     fn every_enum_round_trips_through_its_names() {
         round_trip::<ItemKind>();
         round_trip::<State>();
-        round_trip::<Triage>();
         round_trip::<Risk>();
         round_trip::<ModelClass>();
     }
@@ -239,8 +221,6 @@ mod tests {
         assert!(ItemKind::parse("todo").is_err());
         assert!(State::parse("accepted").is_err());
         assert!(State::parse("superseded").is_err());
-        assert!(Triage::parse("shaping").is_err());
-        assert!(Triage::parse("untriaged").is_err());
     }
 
     #[test]
@@ -252,16 +232,14 @@ mod tests {
         }
         check::<ItemKind>();
         check::<State>();
-        check::<Triage>();
         check::<Risk>();
         check::<ModelClass>();
     }
 
     #[test]
-    fn new_items_are_backlog_with_no_checks() {
+    fn new_items_have_no_checks() {
         for kind in [ItemKind::Task, ItemKind::Operator] {
             let item = NewItem::new(kind, "x");
-            assert_eq!(item.triage, Triage::Backlog);
             assert!(item.checks.is_empty());
         }
     }

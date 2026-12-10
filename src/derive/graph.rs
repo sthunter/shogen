@@ -7,7 +7,7 @@
 //!   in either direction. These can run alongside it at any time, which
 //!   waves alone understate.
 //!
-//! Every item counts, whatever its state or triage.
+//! Every item counts, whatever its state.
 
 use std::collections::{BTreeMap, BTreeSet};
 

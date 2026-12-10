@@ -1,6 +1,6 @@
 ---
 source: tests/items.rs
-assertion_line: 745
+assertion_line: 712
 expression: v
 ---
 {
@@ -48,7 +48,6 @@ expression: v
     "summary": "One line about it",
     "title": "The task",
     "track": "core",
-    "triage": "backlog",
     "updated_at": "[time]"
   }
 }

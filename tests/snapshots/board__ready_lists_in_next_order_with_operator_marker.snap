@@ -1,8 +1,7 @@
 ---
 source: tests/board.rs
+assertion_line: 135
 expression: text
 ---
 T-5   Plan import — create-only import
 OP-1  Cutover (operator) — import the plan
-T-6   Backup
-T-12  Follow-up

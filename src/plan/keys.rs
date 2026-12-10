@@ -70,7 +70,6 @@ pub struct KeySpec {
 pub const SUMMARY_MAX: usize = 120;
 
 pub const KINDS: &[&str] = &["task", "operator"];
-pub const TRIAGES: &[&str] = &["ready", "backlog"];
 pub const RISKS: &[&str] = &["high"];
 pub const MODELS: &[&str] = &["lightweight", "standard", "advanced", "frontier"];
 
@@ -119,7 +118,6 @@ pub const KEYS: &[KeySpec] = &[
     key("risk", Scope::Item, Allowed::OneOf(RISKS), KeyDefault::Empty("normal"), "high, for items whose results need more checking"),
     key("risk_reason", Scope::Item, Allowed::Text, KeyDefault::Empty("none"), "Why the item is high risk, in one line; required with risk"),
     key("track", Scope::Item, Allowed::Text, KeyDefault::Empty("none"), "A label for grouping items in lists"),
-    key("triage", Scope::Item, Allowed::OneOf(TRIAGES), KeyDefault::Value("ready"), "ready, or backlog to keep it off the board until triaged"),
     key("model", Scope::Item, Allowed::OneOf(MODELS), KeyDefault::Empty("none"), "The recommended implementer class"),
     key("verify", Scope::Item, Allowed::CommandList, KeyDefault::Empty("none"), "Commands `shogen verify` runs in the repo, without a shell; declaring any adds the verify check, which passes when each one's latest run at the done HEAD, on a clean tree, exited 0"),
 ];
@@ -190,12 +188,11 @@ pub fn unknown_check_message(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{ItemKind, ModelClass, Named, Risk, Triage};
+    use crate::model::{ItemKind, ModelClass, Named, Risk};
 
     #[test]
     fn word_lists_match_the_model_names() {
         assert_eq!(KINDS, ItemKind::names().as_slice());
-        assert_eq!(TRIAGES, Triage::names().as_slice());
         assert_eq!(RISKS, Risk::names().as_slice());
         assert_eq!(MODELS, ModelClass::names().as_slice());
     }

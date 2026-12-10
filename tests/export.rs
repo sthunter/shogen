@@ -13,8 +13,7 @@ const NOW: &str = "2026-12-06T12:00:00Z";
 
 /// Every key the round trip must keep: plan checks, item checks (default and
 /// overridden), dependencies on tasks and operator items, verify commands
-/// (with characters YAML cares about), risk keys, summary, track, model and
-/// triage.
+/// (with characters YAML cares about), risk keys, summary, track and model.
 const PLAN: &str = r#"# Export round trip
 
 ```yaml
@@ -66,7 +65,6 @@ Items on top of the store.
 ```yaml
 id: OP-1
 depends: [T-2]
-triage: backlog
 ```
 
 The operator looks it over.
@@ -161,7 +159,7 @@ fn planned_state(w: &World) -> [Vec<Vec<Option<String>>>; 3] {
         ),
         rows(
             w,
-            "SELECT id, kind, title, summary, spec, criteria, triage, checks, verify, \
+            "SELECT id, kind, title, summary, spec, criteria, checks, verify, \
              risk, risk_reason, track, model_class FROM items ORDER BY id",
         ),
         rows(

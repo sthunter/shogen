@@ -1,10 +1,10 @@
 ---
 source: tests/board.rs
-assertion_line: 90
+assertion_line: 91
 expression: text
 ---
 Project: alpha
-Upcoming 1 · Ready 4 · In progress 1 · Blocked 1 · Checking 1 · Check failed 0 · Accepted 2 · Backlog 1
+Upcoming 1 · Ready 2 · In progress 1 · Blocked 1 · Checking 1 · Check failed 0 · Accepted 2 · Backlog 3
 Needs you:
   OP-1    Cutover — import the plan  (operator item ready)
   PLAN-1  Groundwork  (awaiting approval)
@@ -12,6 +12,4 @@ Needs you:
 In progress:
   T-3  Derived state — readiness and columns  (agent-7, claimed 3h ago, last event 5m ago)
 Next:
-  T-5   create-only import
-  T-6   Backup
-  T-12  Follow-up
+  T-5  create-only import

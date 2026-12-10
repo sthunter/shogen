@@ -1,4 +1,4 @@
-//! `claim`, `release`, `done`, `note`, `triage`, `cancel` and the operator
+//! `claim`, `release`, `done`, `note`, `cancel` and the operator
 //! overrides `approve`, `reopen`, `close` and `waive`: clap
 //! definitions, stdin/file input reading, result types and text rendering.
 
@@ -12,10 +12,9 @@ use shogen::Error;
 use shogen::derive::checks::Registry;
 use shogen::derive::githeads::short;
 use shogen::item::lifecycle::{
-    self, Cancelled, Claimed, Closed, Completed, DoneGit, Released, Reopened, Triaged, Waived,
-    Waiver,
+    self, Cancelled, Claimed, Closed, Completed, DoneGit, Released, Reopened, Waived, Waiver,
 };
-use shogen::model::{ItemId, Named, Note, NoteKind, Triage};
+use shogen::model::{ItemId, Named, Note, NoteKind};
 use shogen::output::Render;
 use shogen::plan::{self, Approved};
 use shogen::project::git;
@@ -89,15 +88,6 @@ pub struct NoteArgs {
     /// Note text, or `-` to read it from stdin.
     #[arg(value_name = "TEXT|-", allow_hyphen_values = true)]
     pub body: String,
-    #[command(flatten)]
-    pub actor: ActorArg,
-}
-
-#[derive(Debug, Args)]
-pub struct TriageArgs {
-    /// One or more item IDs followed by `ready` or `backlog`.
-    #[arg(required = true, num_args = 2.., value_name = "ID... ready|backlog")]
-    pub args: Vec<String>,
     #[command(flatten)]
     pub actor: ActorArg,
 }
@@ -229,30 +219,6 @@ pub fn note(store: &mut Store, ctx: &Ctx<'_>, args: &NoteArgs) -> Result<String,
     };
     let saved = lifecycle::add_note(store, &project, &id, kind, &body, &actor, now)?;
     emit(&NoteResult { note: saved }, ctx.json)
-}
-
-pub fn triage(store: &mut Store, ctx: &Ctx<'_>, args: &TriageArgs) -> Result<String, Error> {
-    let Some((triage_arg, id_args)) = args.args.split_last() else {
-        return Err(Error::Usage {
-            message: "expected at least one item ID followed by ready|backlog".to_string(),
-        });
-    };
-    let target = Triage::parse(triage_arg).map_err(|_| Error::Usage {
-        message: format!(
-            "invalid triage {triage_arg:?}: expected one of: {}",
-            Triage::names().join(", ")
-        ),
-    })?;
-    let ids: Vec<ItemId> = id_args
-        .iter()
-        .map(|s| ItemId::parse_item(s))
-        .collect::<Result<_, _>>()?;
-
-    let project = ctx.resolve(store)?.project;
-    let now = ctx.now()?;
-    let actor = ctx.actor(args.actor.actor.as_deref());
-    let triaged = lifecycle::triage(store, &project, &ids, target, &actor, now)?;
-    emit(&TriageResult(triaged), ctx.json)
 }
 
 pub fn cancel(store: &mut Store, ctx: &Ctx<'_>, args: &CancelArgs) -> Result<String, Error> {
@@ -423,28 +389,6 @@ impl Render for NoteResult {
             self.note.kind.as_str(),
             self.note.id
         )
-    }
-}
-
-#[derive(Debug, Serialize)]
-#[serde(transparent)]
-pub struct TriageResult(pub Triaged);
-
-impl Render for TriageResult {
-    fn render_text(&self) -> String {
-        let target = self.0.triage.as_str();
-        self.0
-            .items
-            .iter()
-            .map(|item| {
-                if item.changed {
-                    format!("triaged {} → {target}", item.id)
-                } else {
-                    format!("{} already {target}", item.id)
-                }
-            })
-            .collect::<Vec<_>>()
-            .join("\n")
     }
 }
 

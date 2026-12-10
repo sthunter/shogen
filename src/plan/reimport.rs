@@ -14,9 +14,6 @@
 //!   never deleted; one that comes back is restored;
 //! - an item the file adds (a `new-<n>` key or an unused literal ID) is
 //!   created.
-//!
-//! Triage is the operator's (the `triage` verb), so a re-import never
-//! changes an existing item's triage; a difference is reported as a warning.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -24,12 +21,12 @@ use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use super::{ImportRequest, ItemSpec, PlanSpec, Problem, Source, add_edge, import_graph};
+use super::{ImportRequest, ItemSpec, PlanSpec, Source, add_edge, import_graph};
 use crate::derive::Snapshot;
 use crate::derive::revisions::outstanding_revision;
 use crate::error::Error;
 use crate::model::edges::EdgeType;
-use crate::model::{Item, ItemId, Named, NewItem, PlanRecord, PlanVersion, State, time};
+use crate::model::{Item, ItemId, NewItem, PlanRecord, PlanVersion, State, time};
 use crate::store::{edges, events, items, plans};
 
 /// What happens to one item.
@@ -222,7 +219,6 @@ fn sorted(ids: &[ItemId]) -> Vec<ItemId> {
 }
 
 /// The fields of `spec` that differ from the stored item, in a fixed order.
-/// Triage is not compared (see the module comment).
 fn changed_fields(spec: &ItemSpec, item: &Item, snapshot: &Snapshot) -> Vec<&'static str> {
     let stored_depends: Vec<ItemId> = snapshot.upstreams(&item.id).into_iter().cloned().collect();
     let mut fields = Vec::new();
@@ -303,17 +299,15 @@ fn check_change(
     })
 }
 
-/// Compare `spec` with plan `record` in `snapshot`. Returns the diff and
-/// its warnings (`triage_kept`).
+/// Compare `spec` with plan `record` in `snapshot`.
 pub fn diff(
     spec: &PlanSpec,
     record: &PlanRecord,
     snapshot: &Snapshot,
     latest: u32,
     base: u32,
-) -> (PlanDiff, Vec<Problem>) {
+) -> PlanDiff {
     let plan = &record.id;
-    let mut warnings = Vec::new();
     let mut changes = Vec::new();
     let mut unchanged = 0;
     for item in &spec.items {
@@ -333,18 +327,6 @@ pub fn diff(
             });
             continue;
         };
-        if item.triage != stored.triage {
-            warnings.push(Problem::new(
-                item.line.unwrap_or(1),
-                "triage_kept",
-                format!(
-                    "{} is triaged {} in the store and {} in the file; re-import keeps the store's (change it with shogen triage)",
-                    item.id,
-                    stored.triage.as_str(),
-                    item.triage.as_str()
-                ),
-            ));
-        }
         let fields = changed_fields(item, stored, snapshot);
         let was_orphaned = snapshot
             .plan_of
@@ -429,15 +411,14 @@ pub fn diff(
         }
     }
 
-    let diff = PlanDiff {
+    PlanDiff {
         latest_version: latest,
         version: latest + 1,
         base,
         header: header_fields(spec, record),
         items: changes,
         unchanged,
-    };
-    (diff, warnings)
+    }
 }
 
 // --------------------------------------------------------------------- write
@@ -584,7 +565,6 @@ pub fn write_revision(
                 new.summary = item.summary.clone();
                 new.spec = item.spec.clone();
                 new.criteria = item.criteria.clone();
-                new.triage = item.triage;
                 new.checks = item.checks.clone();
                 new.verify = item.verify.clone();
                 new.track = item.track.clone();
@@ -847,7 +827,7 @@ mod tests {
         let (spec, problems) =
             validate::validate(&parse::parse(source), &snap, &test_registry(), &[]);
         assert_eq!(problems, []);
-        diff(&spec, &record(), &snap, 1, 1).0
+        diff(&spec, &record(), &snap, 1, 1)
     }
 
     #[test]
@@ -926,7 +906,7 @@ mod tests {
             let (spec, problems) =
                 validate::validate(&parse::parse(source), &snap, &test_registry(), &[]);
             assert_eq!(problems, []);
-            diff(&spec, &record(), &snap, 1, 1).0
+            diff(&spec, &record(), &snap, 1, 1)
         };
         let head = "# P\n\n```yaml\nid: PLAN-1\n```\n\n";
         let reordered = format!(

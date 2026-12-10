@@ -31,14 +31,14 @@ fn run_json(w: &World, args: &[&str]) -> (i32, Value) {
 }
 
 /// A project `alpha` covering every column, both plan outcomes and an
-/// operator item. Inserted with SQL, since no command sets state, triage or
-/// plans yet.
+/// operator item. Inserted with SQL for exact timestamps and state coverage.
 ///
 /// - PLAN-1 (plan check `operator`): T-1 and T-2, both done, so it
 ///   awaits approval.
-/// - PLAN-2: T-3 in progress; T-4 waits on it; T-5 ready; OP-1 ready.
-/// - Standalone: T-6 ready; T-7 backlog; T-8 cancelled; T-9 blocked on T-8;
-///   T-10 done with a pending check; T-12 ready, depending on T-1.
+/// - PLAN-2: T-3 in progress; T-4 waits on it; T-5 ready; OP-1 ready;
+///   T-9 blocked on cancelled T-8.
+/// - Standalone: T-6 backlog; T-7 backlog; T-8 cancelled;
+///   T-10 done with a pending check; T-12 backlog (depending on T-1).
 fn fixture() -> World {
     let w = World::new();
     w.shogen(&w.root())
@@ -50,21 +50,21 @@ fn fixture() -> World {
         "INSERT INTO plans (project_id, id, title, checks, created_at, updated_at) VALUES
            (1, 'PLAN-1', 'Groundwork', '[\"operator\"]', '{t}', '{t}'),
            (1, 'PLAN-2', 'Agent loop', '[]', '{t}', '{t}');
-         INSERT INTO items (project_id, id, kind, title, summary, state, triage, checks,
+         INSERT INTO items (project_id, id, kind, title, summary, state, checks,
                             owner, claimed_at, created_at, updated_at) VALUES
-           (1, 'T-1', 'task', 'Store', NULL, 'done', 'ready', '[]', NULL, NULL, '{t}', '{t}'),
-           (1, 'T-2', 'task', 'Projects', NULL, 'done', 'ready', '[]', NULL, NULL, '{t}', '{t}'),
-           (1, 'T-3', 'task', 'Derived state', 'readiness and columns', 'in_progress', 'ready', '[]',
+           (1, 'T-1', 'task', 'Store', NULL, 'done', '[]', NULL, NULL, '{t}', '{t}'),
+           (1, 'T-2', 'task', 'Projects', NULL, 'done', '[]', NULL, NULL, '{t}', '{t}'),
+           (1, 'T-3', 'task', 'Derived state', 'readiness and columns', 'in_progress', '[]',
                'agent-7', '2026-11-28T09:00:00.000Z', '{t}', '{t}'),
-           (1, 'T-4', 'task', 'Lifecycle verbs', NULL, 'open', 'ready', '[]', NULL, NULL, '{t}', '{t}'),
-           (1, 'T-5', 'task', 'Plan import', 'create-only import', 'open', 'ready', '[]', NULL, NULL, '{t}', '{t}'),
-           (1, 'OP-1', 'operator', 'Cutover', 'import the plan', 'open', 'ready', '[]', NULL, NULL, '{t}', '{t}'),
-           (1, 'T-6', 'task', 'Backup', NULL, 'open', 'ready', '[]', NULL, NULL, '{t}', '{t}'),
-           (1, 'T-7', 'task', 'Someday', NULL, 'open', 'backlog', '[]', NULL, NULL, '{t}', '{t}'),
-           (1, 'T-8', 'task', 'Dropped', NULL, 'cancelled', 'ready', '[]', NULL, NULL, '{t}', '{t}'),
-           (1, 'T-9', 'task', 'Needs dropped', NULL, 'open', 'ready', '[]', NULL, NULL, '{t}', '{t}'),
-           (1, 'T-10', 'task', 'Merged later', NULL, 'done', 'ready', '[\"code-review\"]', NULL, NULL, '{t}', '{t}'),
-           (1, 'T-12', 'task', 'Follow-up', NULL, 'open', 'ready', '[]', NULL, NULL, '{t}', '{t}');
+           (1, 'T-4', 'task', 'Lifecycle verbs', NULL, 'open', '[]', NULL, NULL, '{t}', '{t}'),
+           (1, 'T-5', 'task', 'Plan import', 'create-only import', 'open', '[]', NULL, NULL, '{t}', '{t}'),
+           (1, 'OP-1', 'operator', 'Cutover', 'import the plan', 'open', '[]', NULL, NULL, '{t}', '{t}'),
+           (1, 'T-6', 'task', 'Backup', NULL, 'open', '[]', NULL, NULL, '{t}', '{t}'),
+           (1, 'T-7', 'task', 'Someday', NULL, 'open', '[]', NULL, NULL, '{t}', '{t}'),
+           (1, 'T-8', 'task', 'Dropped', NULL, 'cancelled', '[]', NULL, NULL, '{t}', '{t}'),
+           (1, 'T-9', 'task', 'Needs dropped', NULL, 'open', '[]', NULL, NULL, '{t}', '{t}'),
+           (1, 'T-10', 'task', 'Merged later', NULL, 'done', '[\"code-review\"]', NULL, NULL, '{t}', '{t}'),
+           (1, 'T-12', 'task', 'Follow-up', NULL, 'open', '[]', NULL, NULL, '{t}', '{t}');
          INSERT INTO edges (project_id, from_id, to_id, type, attrs, created_at) VALUES
            (1, 'T-1', 'PLAN-1', 'plan', '{{\"ord\":1}}', '{t}'),
            (1, 'T-2', 'PLAN-1', 'plan', '{{\"ord\":2}}', '{t}'),
@@ -72,6 +72,7 @@ fn fixture() -> World {
            (1, 'T-4', 'PLAN-2', 'plan', '{{\"ord\":2}}', '{t}'),
            (1, 'T-5', 'PLAN-2', 'plan', '{{\"ord\":3}}', '{t}'),
            (1, 'OP-1', 'PLAN-2', 'plan', '{{\"ord\":4}}', '{t}'),
+           (1, 'T-9', 'PLAN-2', 'plan', '{{\"ord\":5}}', '{t}'),
            (1, 'T-4', 'T-3', 'depends', '{{}}', '{t}'),
            (1, 'T-9', 'T-8', 'depends', '{{}}', '{t}'),
            (1, 'T-12', 'T-1', 'depends', '{{}}', '{t}');
@@ -134,7 +135,7 @@ fn ready_lists_in_next_order_with_operator_marker() {
     insta::assert_snapshot!(text);
 
     let (_, value) = run_json(&w, &["--project", "alpha", "ready"]);
-    assert_eq!(ids(&value["items"]), ["T-5", "OP-1", "T-6", "T-12"]);
+    assert_eq!(ids(&value["items"]), ["T-5", "OP-1"]);
     assert_eq!(value["items"][1]["kind"], "operator");
     assert_eq!(value["items"][1]["plan"], "PLAN-2");
     assert_eq!(value["items"][0]["summary"], "create-only import");
@@ -146,23 +147,12 @@ fn ready_lists_in_next_order_with_operator_marker() {
 }
 
 #[test]
-fn next_and_next_after() {
+fn next_picks_top_plan_item_and_rejects_removed_after_flag() {
     let w = fixture();
     let (code, value) = run_json(&w, &["--project", "alpha", "next"]);
     assert_eq!(code, 0);
     assert_eq!(value["item"]["id"], "T-5");
     assert_eq!(value["reason"], "first ready item in PLAN-2 order");
-
-    let (_, value) = run_json(&w, &["--project", "alpha", "next", "--after", "T-1"]);
-    assert_eq!(value["item"]["id"], "T-12");
-    assert_eq!(value["reason"], "ready direct dependent of T-1");
-
-    let (_, value) = run_json(&w, &["--project", "alpha", "next", "--after", "T-3"]);
-    assert_eq!(value["item"]["id"], "T-5");
-    assert_eq!(
-        value["reason"],
-        "no ready dependent of T-3; first ready item in PLAN-2 order"
-    );
 
     let (_, text) = run(&w, &["--project", "alpha", "next"]);
     assert_eq!(
@@ -170,15 +160,160 @@ fn next_and_next_after() {
         "T-5  Plan import — create-only import\nwhy: first ready item in PLAN-2 order\n"
     );
 
-    let (code, value) = run_json(&w, &["--project", "alpha", "next", "--after", "T-99"]);
-    assert_eq!(code, 3);
-    assert_eq!(value["error"]["code"], "item_not_found");
-    let (code, value) = run_json(
-        &w,
-        &["--project", "alpha", "next", "--after", "T-1@accepted"],
-    );
+    // `--after` is removed from `next`.
+    let (code, value) = run_json(&w, &["--project", "alpha", "next", "--after", "T-1"]);
     assert_eq!(code, 2);
-    assert_eq!(value["error"]["code"], "bad_ref");
+    assert_eq!(value["error"]["code"], "usage");
+}
+
+#[test]
+fn wave_first_ordering_beats_file_order_and_ignores_cross_plan_upstreams() {
+    let w = World::new();
+    w.shogen(&w.root())
+        .args(["project", "create", "alpha"])
+        .assert()
+        .success();
+    let plan1 = w.root().join("plan1.md");
+    std::fs::write(
+        &plan1,
+        "# Plan 1\n\n```yaml\nid: PLAN-1\nchecks: []\n```\n\n\
+         ### T-1: Base\n\n```yaml\nid: T-1\n```\n",
+    )
+    .unwrap();
+    let (code, _) = run(
+        &w,
+        &[
+            "--project",
+            "alpha",
+            "plan",
+            "import",
+            plan1.to_str().unwrap(),
+            "--apply",
+        ],
+    );
+    assert_eq!(code, 0);
+    assert_eq!(run(&w, &["--project", "alpha", "claim", "T-1"]).0, 0);
+    assert_eq!(run(&w, &["--project", "alpha", "done", "T-1"]).0, 0);
+
+    // Branch A (T-2 -> T-3) is declared before wave-0 sibling T-4.
+    // T-2 depends on accepted T-1 in PLAN-1 (cross-plan edge).
+    let plan2 = w.root().join("plan2.md");
+    std::fs::write(
+        &plan2,
+        "# Plan 2\n\n```yaml\nid: PLAN-2\nchecks: []\n```\n\n\
+         ### T-2: Branch A root\n\n```yaml\nid: T-2\ndepends: [T-1]\n```\n\n\
+         ### T-3: Branch A child\n\n```yaml\nid: T-3\ndepends: [T-2]\n```\n\n\
+         ### T-4: Branch B root\n\n```yaml\nid: T-4\n```\n",
+    )
+    .unwrap();
+    let (code, _) = run(
+        &w,
+        &[
+            "--project",
+            "alpha",
+            "plan",
+            "import",
+            plan2.to_str().unwrap(),
+            "--apply",
+        ],
+    );
+    assert_eq!(code, 0);
+
+    // Cross-plan upstream T-1 does not push T-2 out of wave 0 of PLAN-2, so
+    // T-2 (ord 1) comes before T-4 (ord 3).
+    let (_, ready) = run_json(&w, &["--project", "alpha", "ready"]);
+    assert_eq!(ids(&ready["items"]), ["T-2", "T-4"]);
+    let (_, pick) = run_json(&w, &["--project", "alpha", "next"]);
+    assert_eq!(pick["item"]["id"], "T-2");
+
+    // Once T-2 finishes, T-3 (in-plan wave 1, ord 2) and T-4 (in-plan wave 0,
+    // ord 3) are both ready: wave 0 wins over file order.
+    assert_eq!(run(&w, &["--project", "alpha", "claim", "T-2"]).0, 0);
+    assert_eq!(run(&w, &["--project", "alpha", "done", "T-2"]).0, 0);
+    let (_, ready) = run_json(&w, &["--project", "alpha", "ready"]);
+    assert_eq!(ids(&ready["items"]), ["T-4", "T-3"]);
+    let (_, pick) = run_json(&w, &["--project", "alpha", "next"]);
+    assert_eq!(pick["item"]["id"], "T-4");
+}
+
+#[test]
+fn standalone_items_and_operator_items_stay_in_backlog_while_claim_checks_deps() {
+    let w = World::new();
+    w.shogen(&w.root())
+        .args(["project", "create", "alpha"])
+        .assert()
+        .success();
+    assert_eq!(
+        run(&w, &["--project", "alpha", "add", "Standalone root"]).0,
+        0
+    ); // T-1
+    assert_eq!(
+        run(
+            &w,
+            &[
+                "--project",
+                "alpha",
+                "add",
+                "Standalone dependent",
+                "--depends",
+                "T-1"
+            ]
+        )
+        .0,
+        0
+    ); // T-2
+    assert_eq!(
+        run(
+            &w,
+            &[
+                "--project",
+                "alpha",
+                "add",
+                "Publish crate",
+                "--kind",
+                "operator"
+            ]
+        )
+        .0,
+        0
+    ); // OP-1
+
+    // All three count under Backlog; none are Ready, Next, or Needs you.
+    let (_, status) = run_json(&w, &["--project", "alpha", "status"]);
+    assert_eq!(status["columns"]["backlog"], 3);
+    assert_eq!(status["columns"]["ready"], 0);
+    assert_eq!(status["columns"]["awaiting_upstream"], 0);
+    assert_eq!(status["needs_you"]["operator_items"], json!([]));
+    assert_eq!(status["next"], json!([]));
+
+    let (_, ready) = run_json(&w, &["--project", "alpha", "ready"]);
+    assert_eq!(ready["items"], json!([]));
+    let (_, next) = run_json(&w, &["--project", "alpha", "next"]);
+    assert_eq!(next, json!({"item": null, "reason": null}));
+
+    // `backlog` lists all three and shows `needs T-1` for T-2.
+    let (_, backlog_json) = run_json(&w, &["--project", "alpha", "backlog"]);
+    assert_eq!(ids(&backlog_json["items"]), ["T-1", "T-2", "OP-1"]);
+    assert_eq!(backlog_json["items"][1]["needs"], json!(["T-1"]));
+    let (_, backlog_text) = run(&w, &["--project", "alpha", "backlog"]);
+    assert!(backlog_text.contains("needs T-1"), "{backlog_text}");
+
+    // `claim` enforces dependencies on standalone items without any triage step.
+    let (code, err) = run_json(&w, &["--project", "alpha", "claim", "T-2"]);
+    assert_eq!(code, 4);
+    assert_eq!(err["error"]["code"], "not_ready");
+    assert_eq!(
+        err["error"]["details"]["reasons"],
+        json!(["T-1 not done (open)"])
+    );
+
+    // Unblocked standalone items can be claimed directly.
+    assert_eq!(run(&w, &["--project", "alpha", "claim", "T-1"]).0, 0);
+    assert_eq!(run(&w, &["--project", "alpha", "done", "T-1"]).0, 0);
+    // Once T-1 is accepted, T-2 can be claimed directly too.
+    assert_eq!(run(&w, &["--project", "alpha", "claim", "T-2"]).0, 0);
+    // Standalone operator item can be claimed directly by the operator.
+    assert_eq!(run(&w, &["--project", "alpha", "claim", "OP-1"]).0, 0);
 }
 
 #[test]

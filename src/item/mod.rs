@@ -13,7 +13,7 @@ use serde_json::json;
 use crate::error::Error;
 use crate::model::edges::EdgeType;
 use crate::model::{
-    Edge, Item, ItemId, ItemKind, ModelClass, Named, NewItem, Project, State, Triage, time,
+    Edge, Item, ItemId, ItemKind, ModelClass, Named, NewItem, Project, State, time,
 };
 use crate::store::{Store, edges, events, items};
 
@@ -57,7 +57,7 @@ pub(crate) fn default_checks(conn: &Connection, project: &Project) -> Result<Vec
     })
 }
 
-/// Create an item (`open`, `backlog`) and its edges, in one transaction.
+/// Create a standalone item (`open`) and its edges, in one transaction.
 /// Writes a `created` event, and an `edge_added` event for each edge.
 pub fn add(
     store: &mut Store,
@@ -410,7 +410,6 @@ pub fn edit(
 #[derive(Debug, Default)]
 pub struct ListFilter {
     pub state: Option<State>,
-    pub triage: Option<Triage>,
     pub plan: Option<ItemId>,
     pub track: Option<String>,
     pub model: Option<ModelClass>,
@@ -437,7 +436,6 @@ pub fn filter_items(
         .into_iter()
         .filter(|item| {
             filter.state.is_none_or(|s| item.state == s)
-                && filter.triage.is_none_or(|t| item.triage == t)
                 && filter.model.is_none_or(|m| item.model_class == Some(m))
                 && filter
                     .track
@@ -527,7 +525,6 @@ mod tests {
             spec: String::new(),
             criteria: String::new(),
             state: State::Open,
-            triage: Triage::Backlog,
             checks: vec![],
             verify: Vec::new(),
             risk: None,
@@ -553,19 +550,16 @@ mod tests {
         let all = vec![
             item("T-1", |i| {
                 i.state = State::Open;
-                i.triage = Triage::Ready;
                 i.track = Some("core".into());
                 i.model_class = Some(ModelClass::Standard);
             }),
             item("T-2", |i| {
                 i.state = State::Done;
-                i.triage = Triage::Ready;
                 i.track = Some("core".into());
                 i.model_class = Some(ModelClass::Advanced);
             }),
             item("T-3", |i| {
                 i.state = State::Open;
-                i.triage = Triage::Backlog;
                 i.track = Some("site".into());
             }),
             item("T-4", |_| {}),
@@ -595,23 +589,6 @@ mod tests {
                     ..Default::default()
                 },
                 want: &["T-1", "T-3", "T-4"],
-            },
-            Case {
-                name: "triage",
-                filter: ListFilter {
-                    triage: Some(Triage::Ready),
-                    ..Default::default()
-                },
-                want: &["T-1", "T-2"],
-            },
-            Case {
-                name: "state + triage",
-                filter: ListFilter {
-                    state: Some(State::Open),
-                    triage: Some(Triage::Ready),
-                    ..Default::default()
-                },
-                want: &["T-1"],
             },
             Case {
                 name: "track",
@@ -668,7 +645,6 @@ mod tests {
                 name: "everything",
                 filter: ListFilter {
                     state: Some(State::Open),
-                    triage: Some(Triage::Ready),
                     plan: plan("PLAN-1"),
                     track: Some("core".into()),
                     model: Some(ModelClass::Standard),

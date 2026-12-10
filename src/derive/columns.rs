@@ -5,18 +5,18 @@ use serde::Serialize;
 
 use super::checks::{CheckOutcome, Outcome};
 use super::readiness::{Problem, Readiness};
-use crate::model::{Item, State, Triage};
+use crate::model::{Item, State};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Column {
-    /// Open, triaged ready; every failing precondition is an upstream not yet accepted.
+    /// Open plan item; every failing precondition is an upstream not yet accepted.
     AwaitingUpstream,
-    /// Ready to claim.
+    /// Open plan item ready to claim.
     Ready,
     /// Claimed.
     InProgress,
-    /// Open, triaged ready, with something wrong: a cancelled upstream.
+    /// Open plan item with something wrong: a cancelled/missing upstream, missing plan, or orphan.
     Blocked,
     /// Done, with at least one check pending and none failed.
     AwaitingChecks,
@@ -69,14 +69,20 @@ impl Column {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Placement {
     Column(Column),
-    /// Listed separately, not on the board: open items triaged `backlog`.
+    /// Listed separately, not on the board: open standalone items (no plan).
     Backlog,
     /// Cancelled items, hidden by default.
     Hidden,
 }
 
-/// Place one item, given its readiness and its own check outcomes.
-pub fn placement(item: &Item, readiness: &Readiness, checks: &[CheckOutcome]) -> Placement {
+/// Place one item, given whether it belongs to a plan, its readiness, and its
+/// own check outcomes.
+pub fn placement(
+    item: &Item,
+    in_plan: bool,
+    readiness: &Readiness,
+    checks: &[CheckOutcome],
+) -> Placement {
     match item.state {
         State::Cancelled => Placement::Hidden,
         State::InProgress => Placement::Column(Column::InProgress),
@@ -91,19 +97,17 @@ pub fn placement(item: &Item, readiness: &Readiness, checks: &[CheckOutcome]) ->
             }
         }
         State::Open => {
-            if item.triage == Triage::Backlog {
+            if !in_plan {
                 return Placement::Backlog;
             }
             if readiness.ready {
                 return Placement::Column(Column::Ready);
             }
-            let failing: Vec<Problem> = readiness
+            let blocked = readiness
                 .preconditions
                 .iter()
-                .filter(|p| !p.ok)
-                .map(|p| p.problem)
-                .collect();
-            if failing.contains(&Problem::Wrong) {
+                .any(|p| !p.ok && p.problem != Problem::Waiting);
+            if blocked {
                 Placement::Column(Column::Blocked)
             } else {
                 // Every failing precondition is an upstream not yet accepted.
@@ -133,8 +137,11 @@ mod tests {
     #[test]
     fn upstream_wait_is_upcoming_not_blocked() {
         let fx = Fx::new()
+            .plan("PLAN-1", &[])
             .item("T-1", |_| {})
             .item("T-2", |_| {})
+            .in_plan("T-1", "PLAN-1", 1)
+            .in_plan("T-2", "PLAN-1", 2)
             .dep("T-2", "T-1");
         assert_eq!(
             place(fx, "T-2"),
@@ -145,8 +152,10 @@ mod tests {
     #[test]
     fn cancelled_upstream_is_blocked() {
         let fx = Fx::new()
+            .plan("PLAN-1", &[])
             .state("T-1", State::Cancelled)
             .item("T-2", |_| {})
+            .in_plan("T-2", "PLAN-1", 1)
             .dep("T-2", "T-1");
         assert_eq!(place(fx, "T-2"), Placement::Column(Column::Blocked));
     }
@@ -159,7 +168,10 @@ mod tests {
             Fx::new().item("T-1", move |i| { i.state = State::Done; i.checks = checks; })
         };
         let cases: Vec<(&str, Fx, Placement)> = vec![
-            ("open ready", Fx::new().item("T-1", |_| {}), Placement::Column(Column::Ready)),
+            ("open ready in plan", Fx::new().plan("PLAN-1", &[]).item("T-1", |_| {}).in_plan("T-1", "PLAN-1", 1), Placement::Column(Column::Ready)),
+            ("open standalone is backlog", Fx::new().item("T-1", |_| {}), Placement::Backlog),
+            ("open standalone waiting on dep is still backlog", Fx::new().item("T-1", |_| {}).item("T-2", |_| {}).dep("T-1", "T-2"), Placement::Backlog),
+            ("open standalone with cancelled dep is still backlog", Fx::new().item("T-1", |_| {}).state("T-2", State::Cancelled).dep("T-1", "T-2"), Placement::Backlog),
             ("in progress", Fx::new().state("T-1", State::InProgress), Placement::Column(Column::InProgress)),
             ("in progress with a cancelled upstream stays in progress", Fx::new().state("T-1", State::InProgress).state("T-2", State::Cancelled).dep("T-1", "T-2"), Placement::Column(Column::InProgress)),
             ("done, no checks", done_with(&[]), Placement::Column(Column::Accepted)),
@@ -168,7 +180,6 @@ mod tests {
             ("done, failed and pending", done_with(&["tests", "lint"]).event("T-1", "lint_failed", json!({})), Placement::Column(Column::CheckFailed)),
             ("done, all passed", done_with(&["tests"]).event("T-1", "tests_passed", json!({})), Placement::Column(Column::Accepted)),
             ("done, waived", done_with(&["tests"]).event("T-1", "check_waived", json!({"check": "tests", "reason": "r"})), Placement::Column(Column::Accepted)),
-            ("backlog", Fx::new().item("T-1", |i| i.triage = Triage::Backlog), Placement::Backlog),
             ("cancelled", Fx::new().state("T-1", State::Cancelled), Placement::Hidden),
         ];
         for (name, fx, want) in cases {

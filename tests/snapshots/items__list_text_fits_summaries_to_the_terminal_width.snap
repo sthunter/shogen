@@ -1,7 +1,8 @@
 ---
 source: tests/items.rs
+assertion_line: 527
 expression: narrow
 ---
-ID   STATE  TRIAGE   TRACK  SUMMARY
-T-1  open   backlog  -      a summary that is far…
-T-2  open   backlog  -      no summary here
+ID   STATE  TRACK  SUMMARY
+T-1  open   -      a summary that is far too long…
+T-2  open   -      no summary here

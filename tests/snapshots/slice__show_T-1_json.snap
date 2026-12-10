@@ -18,8 +18,7 @@ expression: show_json
       "spec": "Write the thing.",
       "state": "open",
       "summary": "An item nothing has happened to yet",
-      "title": "Fresh item",
-      "triage": "ready"
+      "title": "Fresh item"
     },
     {
       "constraints": {
@@ -49,10 +48,6 @@ expression: show_json
         {
           "ok": true,
           "text": "state is open"
-        },
-        {
-          "ok": true,
-          "text": "triaged ready"
         }
       ],
       "ready": true
@@ -82,7 +77,7 @@ expression: show_json
       "upstream_transitive": []
     }
   ],
-  "sha256": "6ec8ad16b1c757cd9e7cc870f8b5df571fb9a1466d33ffec689306739ea50cf7",
-  "size_chars": 605,
-  "text": "# T-1: Fresh item\n\nSummary: An item nothing has happened to yet\nKind: task. State: open. Triage: ready. Model: lightweight.\nChecks: none\n\n## Spec\n\nWrite the thing.\n\n## Acceptance criteria\n\n- The thing exists.\n\n## Plan: PLAN-1 v1: Slice fixture\n\n### Goal\n\nExercise the context slice: one fresh item, one with history, one high-risk item.\n\n### Constraints\n\n- No network.\n\n### Success criteria\n\n- An agent starts from `shogen prompt` alone.\n\n## Readiness: ready\n\n- [x] state is open\n- [x] triaged ready\n\n## Related items\n\nOthers in the plan:\n- T-2: Upstream\n- T-3: With history\n- T-4: Risky\n- OP-1: Sign off\n"
+  "sha256": "7a43441ef9654387cdd1b51d44ae48da35a85f52eb9894e61fc4c25a4d153d0c",
+  "size_chars": 570,
+  "text": "# T-1: Fresh item\n\nSummary: An item nothing has happened to yet\nKind: task. State: open. Model: lightweight.\nChecks: none\n\n## Spec\n\nWrite the thing.\n\n## Acceptance criteria\n\n- The thing exists.\n\n## Plan: PLAN-1 v1: Slice fixture\n\n### Goal\n\nExercise the context slice: one fresh item, one with history, one high-risk item.\n\n### Constraints\n\n- No network.\n\n### Success criteria\n\n- An agent starts from `shogen prompt` alone.\n\n## Readiness: ready\n\n- [x] state is open\n\n## Related items\n\nOthers in the plan:\n- T-2: Upstream\n- T-3: With history\n- T-4: Risky\n- OP-1: Sign off\n"
 }

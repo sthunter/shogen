@@ -149,18 +149,6 @@ expression: value
     },
     {
       "allowed": [
-        "ready",
-        "backlog"
-      ],
-      "default": "ready",
-      "description": "ready, or backlog to keep it off the board until triaged",
-      "key": "triage",
-      "required": false,
-      "scope": "item",
-      "value": "one word from the allowed list"
-    },
-    {
-      "allowed": [
         "lightweight",
         "standard",
         "advanced",

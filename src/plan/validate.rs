@@ -16,7 +16,7 @@ use crate::derive::checks::VERIFY_CHECK;
 use crate::derive::checks::{CheckScope, Registry};
 use crate::model::command;
 use crate::model::edges::find_cycle;
-use crate::model::{ItemId, ItemKind, ModelClass, Named, Prefix, Risk, Triage};
+use crate::model::{ItemId, ItemKind, ModelClass, Named, Prefix, Risk};
 
 /// A value that passed its key's shape check.
 #[derive(Debug, Clone)]
@@ -591,9 +591,6 @@ fn item(
         // The `Rule` default for checks: the plan's item_checks.
         checks: default_checks.to_vec(),
         verify: f.list("verify").map(<[String]>::to_vec).unwrap_or_default(),
-        // `fields` always fills triage from the table's `Value` default, so
-        // the fallback is never used (`table_defaults_pass_their_own_shape`).
-        triage: named(f.text("triage")).unwrap_or(Triage::Ready),
         risk: named::<Risk>(f.text("risk")),
         risk_reason: f.text("risk_reason").map(str::to_string),
         track: f.text("track").map(str::to_string),
@@ -787,7 +784,6 @@ mod tests {
             spec: String::new(),
             criteria: String::new(),
             state: State::Open,
-            triage: Triage::Ready,
             checks: Vec::new(),
             verify: Vec::new(),
             risk: None,
@@ -881,7 +877,8 @@ mod tests {
             ("tags key", plan(&item("T-1", "tags: [a]\n")), vec![(11, "unknown_key")]),
             ("priority key", plan(&item("T-1", "priority: 1\n")), vec![(11, "unknown_key")]),
             ("review key", plan(&item("T-1", "review: agent\n")), vec![(11, "unknown_key")]),
-            ("unknown value", plan(&item("T-1", "triage: shaping\n")), vec![(11, "invalid_value")]),
+            ("triage key is unknown", plan(&item("T-1", "triage: backlog\n")), vec![(11, "unknown_key")]),
+            ("unknown value", plan(&item("T-1", "model: giant\n")), vec![(11, "invalid_value")]),
             ("wrong shape", plan(&item("T-1", "depends: T-2\n")), vec![(11, "invalid_value")]),
             ("kind conflicts with prefix", plan(&item("OP-1", "kind: task\n")), vec![(11, "kind_mismatch")]),
             ("kind conflicts with T prefix", plan(&item("T-1", "kind: operator\n")), vec![(11, "kind_mismatch")]),
@@ -1003,9 +1000,6 @@ mod tests {
                     assert_eq!(task.risk_reason, None)
                 }
                 (Scope::Item, "track", KeyDefault::Empty(_)) => assert_eq!(task.track, None),
-                (Scope::Item, "triage", KeyDefault::Value(word)) => {
-                    assert_eq!(task.triage.as_str(), word)
-                }
                 (Scope::Item, "model", KeyDefault::Empty(_)) => assert_eq!(task.model, None),
                 (Scope::Item, "verify", KeyDefault::Empty(_)) => {
                     assert!(task.verify.is_empty());
@@ -1101,21 +1095,17 @@ mod tests {
     #[test]
     fn defaults_are_resolved() {
         let registry = later_registry();
-        let source = "# P\n\n```yaml\nid: PLAN-2\nitem_checks: [merged]\nbase: 3\n```\n\n### OP-4: Gate\n\n```yaml\nid: OP-4\n```\n\n### T-5: Own checks\n\n```yaml\nid: T-5\nchecks: []\ntriage: backlog\nrisk: high\nrisk_reason: \"touches auth\"\nmodel: advanced\ndepends: [OP-4, OP-4]\n```\n";
+        let source = "# P\n\n```yaml\nid: PLAN-2\nitem_checks: [merged]\nbase: 3\n```\n\n### OP-4: Gate\n\n```yaml\nid: OP-4\n```\n\n### T-5: Own checks\n\n```yaml\nid: T-5\nchecks: []\nrisk: high\nrisk_reason: \"touches auth\"\nmodel: advanced\ndepends: [OP-4, OP-4]\n```\n";
         let (spec, got) = run(source, &empty_snapshot(), &registry);
         assert_eq!(got, []);
         assert_eq!(spec.header.id, Some(ItemId::parse("PLAN-2").unwrap()));
         assert_eq!(spec.header.base, Some(3));
         let (op, t) = (&spec.items[0], &spec.items[1]);
         assert_eq!(
-            (op.kind, op.triage, op.checks.clone()),
-            (
-                ItemKind::Operator,
-                Triage::Ready,
-                vec!["merged".to_string()]
-            )
+            (op.kind, op.checks.clone()),
+            (ItemKind::Operator, vec!["merged".to_string()])
         );
-        assert_eq!((t.kind, t.triage), (ItemKind::Task, Triage::Backlog));
+        assert_eq!(t.kind, ItemKind::Task);
         assert!(t.checks.is_empty());
         assert_eq!(
             (t.risk, t.risk_reason.as_deref()),

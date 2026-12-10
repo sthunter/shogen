@@ -1,6 +1,7 @@
 ---
 source: tests/lifecycle.rs
-expression: "json!({\n    \"triage\": triage, \"claim\": claim, \"note\": note, \"release\": release,\n    \"done\": done, \"cancel\": cancel,\n})"
+assertion_line: 762
+expression: "json!({\n    \"claim\": claim, \"note\": note, \"release\": release, \"done\": done, \"cancel\":\n    cancel,\n})"
 ---
 {
   "cancel": {
@@ -45,18 +46,5 @@ expression: "json!({\n    \"triage\": triage, \"claim\": claim, \"note\": note, 
     "warnings": [
       "handoff is missing heading: Verification"
     ]
-  },
-  "triage": {
-    "items": [
-      {
-        "changed": true,
-        "id": "T-1"
-      },
-      {
-        "changed": true,
-        "id": "T-2"
-      }
-    ],
-    "triage": "ready"
   }
 }

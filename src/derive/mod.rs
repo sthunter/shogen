@@ -160,7 +160,8 @@ pub fn evaluate(snapshot: &Snapshot, registry: &Registry, now: Timestamp) -> Eva
     for item in snapshot.items.values() {
         let item_checks = outcomes.get(&item.id).cloned().unwrap_or_default();
         let readiness = readiness::readiness(snapshot, item, &outcomes);
-        let placement = columns::placement(item, &readiness, &item_checks);
+        let in_plan = snapshot.plan_of.contains_key(&item.id);
+        let placement = columns::placement(item, in_plan, &readiness, &item_checks);
         let accepted = checks::is_accepted(item, &item_checks);
         let flags = flags::upstream_flags(snapshot, item, &outcomes);
         items.insert(

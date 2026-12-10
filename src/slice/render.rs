@@ -126,10 +126,9 @@ fn item_section(item: &ItemSection) -> String {
         lines.push(format!("Summary: {summary}"));
     }
     lines.push(format!(
-        "Kind: {}. State: {}. Triage: {}. Model: {}.",
+        "Kind: {}. State: {}. Model: {}.",
         item.kind.as_str(),
         item.state.as_str(),
-        item.triage.as_str(),
         or_none(item.model.map(|m| m.as_str())),
     ));
     lines.push(checks_line(&item.checks));

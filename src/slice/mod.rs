@@ -29,7 +29,7 @@ use crate::derive::revisions::{PendingRevision, pending_revision};
 use crate::derive::verify::{self, Run};
 use crate::error::Error;
 use crate::model::{
-    HandoffSubkind, ItemId, ItemKind, ModelClass, Note, NoteKind, Project, Risk, State, Triage,
+    HandoffSubkind, ItemId, ItemKind, ModelClass, Note, NoteKind, Project, Risk, State,
 };
 use crate::store::Store;
 
@@ -92,7 +92,6 @@ pub struct ItemSection {
     pub summary: Option<String>,
     pub kind: ItemKind,
     pub state: State,
-    pub triage: Triage,
     /// One outcome per check, in the item's order.
     pub checks: Vec<CheckOutcome>,
     pub risk: Option<Risk>,
@@ -266,7 +265,6 @@ pub fn build(loaded: &Loaded, id: &ItemId) -> Result<Slice, Error> {
         summary: item.summary.clone(),
         kind: item.kind,
         state: item.state,
-        triage: item.triage,
         checks: view.checks.clone(),
         risk: item.risk,
         risk_reason: item.risk_reason.clone(),

@@ -1,9 +1,7 @@
 ---
 source: tests/lifecycle.rs
-expression: "format!(\"{triage_text}---\\n{claim_text}---\\n{note_text}---\\n{release_text}---\\n{done_text}---\\n{cancel_text}\")"
----
-triaged T-1 → ready
-triaged T-2 → ready
+assertion_line: 728
+expression: "format!(\"{claim_text}---\\n{note_text}---\\n{release_text}---\\n{done_text}---\\n{cancel_text}\")"
 ---
 claimed T-1 (owner: agent-1)
 ---

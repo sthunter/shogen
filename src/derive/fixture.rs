@@ -6,7 +6,7 @@ use serde_json::Value;
 
 use super::checks::{CheckCtx, CheckKind, CheckResult, CheckScope, CheckStatus, Registry, Target};
 use super::{Event, PlanSlot, Snapshot};
-use crate::model::{Item, ItemId, ItemKind, Plan, Project, State, Triage};
+use crate::model::{Item, ItemId, ItemKind, Plan, Project, State};
 
 pub fn id(s: &str) -> ItemId {
     ItemId::parse(s).unwrap()
@@ -16,8 +16,8 @@ pub fn ids<'a>(list: impl IntoIterator<Item = &'a ItemId>) -> Vec<String> {
     list.into_iter().map(ToString::to_string).collect()
 }
 
-/// A snapshot builder. Items start `open` and triaged `ready`, with no plan
-/// and no checks, so each case only states what is different.
+/// A snapshot builder. Items start `open`, with no plan and no checks, so
+/// each case only states what is different.
 pub struct Fx {
     snap: Snapshot,
 }
@@ -57,7 +57,6 @@ impl Fx {
             spec: String::new(),
             criteria: String::new(),
             state: State::Open,
-            triage: Triage::Ready,
             checks: Vec::new(),
             verify: Vec::new(),
             risk: None,

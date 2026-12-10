@@ -1,7 +1,7 @@
 //! The lifecycle transition table, represented as data.
 //!
 //! Each row names a verb, the states it may run from, the state it moves to
-//! (`None` when it leaves `state` alone, as `triage` does), what extra input
+//! (`None` when it leaves `state` alone, as `waive` does), what extra input
 //! it requires, and its role/enforcement. Runtime handlers call [`validate`]
 //! instead of hard-coding state, role or requirement checks, so later override
 //! verbs (T-9, T-10) are new rows in [`TRANSITIONS`] rather than new code paths.
@@ -22,7 +22,6 @@ pub enum Verb {
     Claim,
     Release,
     Done,
-    Triage,
     Cancel,
     Reopen,
     Close,
@@ -35,7 +34,6 @@ impl Named for Verb {
         ("claim", Verb::Claim),
         ("release", Verb::Release),
         ("done", Verb::Done),
-        ("triage", Verb::Triage),
         ("cancel", Verb::Cancel),
         ("reopen", Verb::Reopen),
         ("close", Verb::Close),
@@ -87,7 +85,7 @@ pub struct Transition {
     pub requires: Requirement,
     pub role: Role,
     /// For `Role::Operator` verbs, whether non-`operator` actors are refused at
-    /// runtime with `operator_only`. `false` for T-5's `triage` and `cancel`;
+    /// runtime with `operator_only`. `false` for `cancel`;
     /// T-9 and T-10 set `true` on enforced override verbs.
     pub enforce_role: bool,
 }
@@ -115,14 +113,6 @@ pub const TRANSITIONS: &[Transition] = &[
         to: Some(State::Done),
         requires: Requirement::Handoff,
         role: Role::Agent,
-        enforce_role: false,
-    },
-    Transition {
-        verb: Verb::Triage,
-        from: &[State::Open],
-        to: None,
-        requires: Requirement::Nothing,
-        role: Role::Operator,
         enforce_role: false,
     },
     Transition {
@@ -345,7 +335,6 @@ pub fn validate(verb: Verb, ctx: &TransitionCtx<'_>) -> Result<Validated, Error>
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::Triage;
 
     fn sample_item(id: &str, kind: ItemKind, state: State) -> Item {
         Item {
@@ -356,7 +345,6 @@ mod tests {
             spec: String::new(),
             criteria: String::new(),
             state,
-            triage: Triage::Ready,
             checks: vec![],
             verify: Vec::new(),
             risk: None,
@@ -416,10 +404,6 @@ mod tests {
             assert!(!ok.warnings.is_empty());
         }
 
-        // Triage: Open -> None (state unchanged).
-        let ok = validate(Verb::Triage, &ctx(&open, "agent-1")).unwrap();
-        assert_eq!(ok.transition.to, None);
-
         // Cancel: Open (standalone) needs no reason; active plan, InProgress and Done require one.
         let ok = validate(Verb::Cancel, &ctx(&open, "agent-1")).unwrap();
         assert_eq!(ok.transition.to, Some(State::Cancelled));
@@ -463,22 +447,16 @@ mod tests {
             (
                 State::Open,
                 &[Verb::Release, Verb::Done, Verb::Reopen],
-                &["claim", "triage", "cancel", "close", "waive"],
+                &["claim", "cancel", "close", "waive"],
             ),
             (
                 State::InProgress,
-                &[Verb::Triage, Verb::Reopen],
+                &[Verb::Reopen],
                 &["release", "done", "cancel", "close", "waive"],
             ),
             (
                 State::Done,
-                &[
-                    Verb::Claim,
-                    Verb::Release,
-                    Verb::Done,
-                    Verb::Triage,
-                    Verb::Close,
-                ],
+                &[Verb::Claim, Verb::Release, Verb::Done, Verb::Close],
                 &["cancel", "reopen", "waive"],
             ),
             (
@@ -487,7 +465,6 @@ mod tests {
                     Verb::Claim,
                     Verb::Release,
                     Verb::Done,
-                    Verb::Triage,
                     Verb::Cancel,
                     Verb::Reopen,
                     Verb::Close,
@@ -541,11 +518,11 @@ mod tests {
         relaxed_release.requires = Requirement::Nothing;
         assert!(relaxed_release.validate(&ctx(&in_prog, "agent-1")).is_ok());
 
-        // Giving a Triage row Requirement::Handoff enforces handoffs automatically.
-        let mut handoff_triage = *row(Verb::Triage);
-        handoff_triage.requires = Requirement::Handoff;
+        // Giving a Claim row Requirement::Handoff enforces handoffs automatically.
+        let mut handoff_claim = *row(Verb::Claim);
+        handoff_claim.requires = Requirement::Handoff;
         assert_eq!(
-            handoff_triage
+            handoff_claim
                 .validate(&ctx(&open, "agent-1"))
                 .unwrap_err()
                 .code(),
