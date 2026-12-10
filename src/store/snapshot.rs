@@ -9,7 +9,7 @@ use serde_json::Value;
 use crate::derive::githeads::GitFacts;
 use crate::derive::{Event, PlanSlot, Snapshot};
 use crate::error::Error;
-use crate::model::{ItemId, Named, Plan, PlanStatus, Project};
+use crate::model::{ItemId, Plan, Project};
 use crate::store::items;
 
 /// Event kinds whose payloads derived state reads. Every other event is
@@ -136,23 +136,20 @@ fn load(conn: &Connection, project: &Project) -> Result<Snapshot, Error> {
 }
 
 fn load_plans(conn: &Connection, project_id: i64) -> Result<BTreeMap<ItemId, Plan>, Error> {
-    let mut stmt = conn.prepare(
-        "SELECT id, title, status, checks, merge_target FROM plans WHERE project_id = ?1",
-    )?;
+    let mut stmt =
+        conn.prepare("SELECT id, title, checks, merge_target FROM plans WHERE project_id = ?1")?;
     let rows = stmt.query_map(params![project_id], |r| {
         Ok((
             r.get::<_, String>(0)?,
             r.get::<_, String>(1)?,
             r.get::<_, String>(2)?,
-            r.get::<_, String>(3)?,
-            r.get::<_, Option<String>>(4)?,
+            r.get::<_, Option<String>>(3)?,
         ))
     })?;
     let mut plans = BTreeMap::new();
     for row in rows {
-        let (id, title, status, checks, merge_target) = row?;
+        let (id, title, checks, merge_target) = row?;
         let id = parse_id(&id)?;
-        let status = PlanStatus::parse(&status).map_err(corrupt)?;
         let checks: Vec<String> =
             serde_json::from_str(&checks).map_err(|e| Error::StoreCorrupt {
                 message: format!("checks of {id}: {e}"),
@@ -162,7 +159,6 @@ fn load_plans(conn: &Connection, project_id: i64) -> Result<BTreeMap<ItemId, Pla
             Plan {
                 id,
                 title,
-                status,
                 checks,
                 merge_target,
             },
@@ -238,8 +234,8 @@ mod tests {
         store
             .conn()
             .execute_batch(&format!(
-                "INSERT INTO plans (project_id, id, title, status, checks, created_at, updated_at)
-                 VALUES ({pid}, 'PLAN-2', 'Plan', 'active', '[\"operator\"]', 't', 't');
+                "INSERT INTO plans (project_id, id, title, checks, created_at, updated_at)
+                 VALUES ({pid}, 'PLAN-2', 'Plan', '[\"operator\"]', 't', 't');
                  INSERT INTO items (project_id, id, kind, title, state, triage, created_at, updated_at)
                  VALUES ({pid}, 'T-1', 'task', 'one', 'done', 'ready', 't', 't'),
                         ({pid}, 'T-2', 'task', 'two', 'open', 'ready', 't', 't'),
@@ -274,10 +270,7 @@ mod tests {
             })
         );
         let plan = snap.plans.get(&id("PLAN-2")).unwrap();
-        assert_eq!(
-            (plan.status, plan.checks.clone()),
-            (PlanStatus::Active, vec!["operator".to_string()])
-        );
+        assert_eq!(plan.checks, vec!["operator".to_string()]);
 
         // The project's own events (creation included), oldest first, with
         // every column; only listed kinds keep their payload.

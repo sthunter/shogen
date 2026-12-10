@@ -397,8 +397,8 @@ mod tests {
         let conn = store.conn();
         for plan in ["PLAN-1", "PLAN-2"] {
             conn.execute(
-                "INSERT INTO plans (project_id, id, title, status, created_at, updated_at)
-                 VALUES (?1, ?2, 't', 'draft', ?3, ?3)",
+                "INSERT INTO plans (project_id, id, title, created_at, updated_at)
+                 VALUES (?1, ?2, 't', ?3, ?3)",
                 params![a, plan, NOW],
             )
             .unwrap();

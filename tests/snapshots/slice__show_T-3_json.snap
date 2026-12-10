@@ -1,5 +1,6 @@
 ---
 source: tests/slice.rs
+assertion_line: 148
 expression: show_json
 ---
 {
@@ -52,10 +53,6 @@ expression: show_json
         {
           "ok": true,
           "text": "triaged ready"
-        },
-        {
-          "ok": true,
-          "text": "plan PLAN-1 is active"
         },
         {
           "ok": true,
@@ -135,7 +132,7 @@ expression: show_json
       "upstream_transitive": []
     }
   ],
-  "sha256": "65c1e38da30f6d36f1be83212d5ed7b8f21bb871ac934c740af4536419416b35",
-  "size_chars": 1338,
-  "text": "# T-3: With history\n\nSummary: Released once, with a finding on record\nKind: task. State: open. Triage: ready. Model: advanced.\nChecks: none\n\n## Spec\n\nBuild on the groundwork.\n\n## Acceptance criteria\n\n- It builds on T-2.\n\n## Plan: PLAN-1 v1: Slice fixture\n\n### Goal\n\nExercise the context slice: one fresh item, one with history, one high-risk item.\n\n### Constraints\n\n- No network.\n\n### Success criteria\n\n- An agent starts from `shogen prompt` alone.\n\n## Readiness: ready\n\n- [x] state is open\n- [x] triaged ready\n- [x] plan PLAN-1 is active\n- [x] T-2 accepted\n\n## Upstream\n\n### T-2: Upstream (done, accepted)\n\nLatest handoff (done, by agent-1, 3h ago):\n\n> ## Summary\n> Laid the groundwork.\n>\n> ## What changed\n> None\n>\n> ## Verification\n> None\n>\n> ## Deviations from spec\n> None\n>\n> ## Not done\n> None\n>\n> ## Follow-ups created\n> None\n>\n> ## Gotchas\n> None\n\n## Earlier release handoffs\n\n### Released, by agent-2, 3h ago\n\n> ## Summary\n> Got halfway; ran out of context.\n>\n> ## What changed\n> None\n>\n> ## Verification\n> None\n>\n> ## Deviations from spec\n> None\n>\n> ## Not done\n> None\n>\n> ## Follow-ups created\n> None\n>\n> ## Gotchas\n> None\n\n## Notes\n\n### Finding, by agent-2, 3h ago\n\n> T-2 left a TODO in the parser\n\n## Related items\n\nDownstream (these depend on this item):\n- OP-1: Sign off\n\nOthers in the plan:\n- T-1: Fresh item\n- T-4: Risky\n"
+  "sha256": "c21a76ef7f745b1292792f7495646600e3b294c02f47a821d8a4ded62cc4f96e",
+  "size_chars": 1310,
+  "text": "# T-3: With history\n\nSummary: Released once, with a finding on record\nKind: task. State: open. Triage: ready. Model: advanced.\nChecks: none\n\n## Spec\n\nBuild on the groundwork.\n\n## Acceptance criteria\n\n- It builds on T-2.\n\n## Plan: PLAN-1 v1: Slice fixture\n\n### Goal\n\nExercise the context slice: one fresh item, one with history, one high-risk item.\n\n### Constraints\n\n- No network.\n\n### Success criteria\n\n- An agent starts from `shogen prompt` alone.\n\n## Readiness: ready\n\n- [x] state is open\n- [x] triaged ready\n- [x] T-2 accepted\n\n## Upstream\n\n### T-2: Upstream (done, accepted)\n\nLatest handoff (done, by agent-1, 3h ago):\n\n> ## Summary\n> Laid the groundwork.\n>\n> ## What changed\n> None\n>\n> ## Verification\n> None\n>\n> ## Deviations from spec\n> None\n>\n> ## Not done\n> None\n>\n> ## Follow-ups created\n> None\n>\n> ## Gotchas\n> None\n\n## Earlier release handoffs\n\n### Released, by agent-2, 3h ago\n\n> ## Summary\n> Got halfway; ran out of context.\n>\n> ## What changed\n> None\n>\n> ## Verification\n> None\n>\n> ## Deviations from spec\n> None\n>\n> ## Not done\n> None\n>\n> ## Follow-ups created\n> None\n>\n> ## Gotchas\n> None\n\n## Notes\n\n### Finding, by agent-2, 3h ago\n\n> T-2 left a TODO in the parser\n\n## Related items\n\nDownstream (these depend on this item):\n- OP-1: Sign off\n\nOthers in the plan:\n- T-1: Fresh item\n- T-4: Risky\n"
 }

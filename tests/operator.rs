@@ -80,7 +80,6 @@ fn world() -> World {
     let path = w.root().join("plan.md");
     std::fs::write(&path, PLAN).unwrap();
     ok(&w, &["plan", "import", path.to_str().unwrap(), "--apply"]);
-    ok(&w, &["plan", "activate", "PLAN-1"]);
     w
 }
 
@@ -182,22 +181,6 @@ fn a_cancelled_item_does_not_hold_up_approval() {
     ok(&w, &["cancel", "T-2", "--reason", "not needed"]);
     ok(&w, &["approve", "PLAN-1"]);
     assert_eq!(progress(&w), "complete");
-}
-
-#[test]
-fn approving_a_draft_plan_is_an_invalid_transition() {
-    let w = World::new();
-    w.shogen(&w.root())
-        .args(["project", "create", "alpha"])
-        .assert()
-        .success();
-    let path = w.root().join("plan.md");
-    std::fs::write(&path, PLAN).unwrap();
-    ok(&w, &["plan", "import", path.to_str().unwrap(), "--apply"]);
-    let (code, v) = json_run(&w, None, &["approve", "PLAN-1"]);
-    assert_eq!(code, 4, "{v}");
-    assert_eq!(v["error"]["code"], "invalid_transition");
-    assert_eq!(v["error"]["details"]["allowed"], json!(["activate"]));
 }
 
 // ------------------------------------------------------------------- reopen

@@ -4,8 +4,8 @@
 //! which the context slice prints as is (5.5):
 //! - the state is `open`;
 //! - triage is `ready`;
-//! - the item has no plan, or its plan is `active`;
-//! - the item is still in its plan's latest version (not orphaned);
+//! - the item's plan exists (if it belongs to one) and the item is still in
+//!   its plan's latest version (not orphaned);
 //! - each upstream in `depends` is accepted, or waived for this item
 //!   (`waive --dep`, T-10).
 //!
@@ -19,7 +19,7 @@ use serde::Serialize;
 
 use super::Snapshot;
 use super::checks::{CheckOutcome, Outcome, dep_waiver, is_accepted};
-use crate::model::{Item, ItemId, Named, PlanStatus, State, Triage};
+use crate::model::{Item, ItemId, Named, State, Triage};
 
 /// Why a failing precondition fails, which decides the item's column.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,10 +28,10 @@ pub enum Problem {
     None,
     /// An upstream is not accepted yet. Waiting is normal (Upcoming).
     Waiting,
-    /// Something is wrong and won't fix itself: a cancelled upstream, or one
-    /// missing from the store (Blocked).
+    /// Something is wrong and won't fix itself: a cancelled or missing
+    /// upstream, a missing plan, or an item orphaned by a re-import (Blocked).
     Wrong,
-    /// Anything else: not open, not triaged ready, plan not active.
+    /// Anything else: not open, not triaged ready.
     Other,
 }
 
@@ -94,23 +94,15 @@ pub fn readiness(
         )
     });
 
-    pre.push(match snapshot.plan_of.get(&item.id) {
-        None => Precondition::ok("no plan".to_string()),
-        Some(slot) => match snapshot.plans.get(&slot.plan) {
-            Some(plan) if plan.status == PlanStatus::Active => {
-                Precondition::ok(format!("plan {} is active", plan.id))
-            }
-            Some(plan) => Precondition::fails(
-                Problem::Other,
-                format!("plan {} is {}, not active", plan.id, plan.status.as_str()),
-            ),
-            None => Precondition::fails(Problem::Other, format!("plan {} not found", slot.plan)),
-        },
-    });
-
-    // Only shown when it fails: an item dropped from its plan by a
-    // re-import is the operator's to cancel or bring back, so it is Blocked.
+    // Only shown when it fails: a dangling plan edge or an item dropped from
+    // its plan by a re-import is the operator's to fix, so it is Blocked.
     if let Some(slot) = snapshot.plan_of.get(&item.id) {
+        if !snapshot.plans.contains_key(&slot.plan) {
+            pre.push(Precondition::fails(
+                Problem::Wrong,
+                format!("plan {} not found", slot.plan),
+            ));
+        }
         if let Some(version) = slot.orphaned {
             pre.push(Precondition::fails(
                 Problem::Wrong,
@@ -254,11 +246,10 @@ mod tests {
             ("passed check releases them", checked().item("T-2", |_| {}).event("T-1", "tests_passed", json!({})), "T-2", true, &[], READY),
             ("failed check holds them", checked().item("T-2", |_| {}).event("T-1", "tests_failed", json!({})), "T-2", false, &["T-1 done, check failed: tests"], UPCOMING),
             ("waived check releases them", checked().item("T-2", |_| {}).event("T-1", "check_waived", json!({"check": "tests", "reason": "r"})), "T-2", true, &[], READY),
-            ("draft plan", Fx::new().plan("PLAN-1", PlanStatus::Draft, &[]).item("T-1", |_| {}).in_plan("T-1", "PLAN-1", 1), "T-1", false, &["plan PLAN-1 is draft, not active"], Placement::Backlog),
-            ("active plan", Fx::new().plan("PLAN-1", PlanStatus::Active, &[]).item("T-1", |_| {}).in_plan("T-1", "PLAN-1", 1), "T-1", true, &[], READY),
-            ("orphaned by a re-import is blocked", Fx::new().plan("PLAN-1", PlanStatus::Active, &[]).item("T-1", |_| {}).in_plan("T-1", "PLAN-1", 1).orphaned("T-1", 3), "T-1", false, &["removed from plan PLAN-1 in v3"], BLOCKED),
+            ("in plan", Fx::new().plan("PLAN-1", &[]).item("T-1", |_| {}).in_plan("T-1", "PLAN-1", 1), "T-1", true, &[], READY),
+            ("missing plan is blocked", Fx::new().item("T-1", |_| {}).in_plan("T-1", "PLAN-1", 1), "T-1", false, &["plan PLAN-1 not found"], BLOCKED),
+            ("orphaned by a re-import is blocked", Fx::new().plan("PLAN-1", &[]).item("T-1", |_| {}).in_plan("T-1", "PLAN-1", 1).orphaned("T-1", 3), "T-1", false, &["removed from plan PLAN-1 in v3"], BLOCKED),
             ("cancelled upstream", chain().state("T-1", Cancelled).item("T-2", |_| {}), "T-2", false, &["T-1 upstream cancelled"], BLOCKED),
-            ("draft plan beats a cancelled upstream", Fx::new().plan("PLAN-1", PlanStatus::Draft, &[]).state("T-1", Cancelled).item("T-2", |_| {}).in_plan("T-2", "PLAN-1", 1).dep("T-2", "T-1"), "T-2", false, &["plan PLAN-1 is draft, not active", "T-1 upstream cancelled"], Placement::Backlog),
             ("missing upstream is blocked", Fx::new().item("T-2", |_| {}).dep("T-2", "T-1"), "T-2", false, &["T-1 upstream not found"], BLOCKED),
             ("cancelled beats waiting", Fx::new().state("T-1", Cancelled).item("T-3", |_| {}).item("T-4", |_| {}).dep("T-4", "T-1").dep("T-4", "T-3"), "T-4", false, &["T-1 upstream cancelled", "T-3 not done (open)"], BLOCKED),
             ("backlog item", Fx::new().item("T-1", |i| i.triage = Triage::Backlog), "T-1", false, &["triage is backlog, not ready"], Placement::Backlog),
@@ -353,7 +344,6 @@ mod tests {
             [
                 (true, "state is open"),
                 (true, "triaged ready"),
-                (true, "no plan"),
                 (true, "T-1 accepted"),
                 (true, "T-1 check lint waived: lint is broken upstream"),
                 (true, "T-2 waived: replanned without it"),
@@ -388,7 +378,7 @@ mod tests {
             .readiness
             .preconditions
             .iter()
-            .skip(3)
+            .skip(2)
             .map(|p| (p.ok, p.text.clone()))
             .collect();
         assert_eq!(
@@ -406,7 +396,7 @@ mod tests {
     #[test]
     fn every_precondition_is_listed_in_order() {
         let snap = Fx::new()
-            .plan("PLAN-1", PlanStatus::Active, &[])
+            .plan("PLAN-1", &[])
             .state("T-1", State::Done)
             .item("T-2", |_| {})
             .in_plan("T-2", "PLAN-1", 1)
@@ -424,12 +414,11 @@ mod tests {
             [
                 (true, "state is open"),
                 (true, "triaged ready"),
-                (true, "plan PLAN-1 is active"),
                 (true, "T-1 accepted"),
             ]
         );
         assert_eq!(
-            serde_json::to_value(r).unwrap()["preconditions"][3],
+            serde_json::to_value(r).unwrap()["preconditions"][2],
             json!({"ok": true, "text": "T-1 accepted"})
         );
     }

@@ -277,7 +277,7 @@ mod tests {
     use crate::derive::evaluate;
     use crate::derive::fixture::{Fx, id, ids, test_registry};
     use crate::derive::order::next;
-    use crate::model::{PlanStatus, State};
+    use crate::model::State;
     use serde_json::json;
 
     fn now() -> Timestamp {
@@ -351,7 +351,7 @@ mod tests {
     #[test]
     fn status_counts_needs_you_and_ages() {
         let snap = Fx::new()
-            .plan("PLAN-1", PlanStatus::Active, &["signoff"])
+            .plan("PLAN-1", &["signoff"])
             .state("T-1", State::Done)
             .in_plan("T-1", "PLAN-1", 1)
             .item("T-2", |i| {

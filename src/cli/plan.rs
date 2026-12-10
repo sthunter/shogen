@@ -1,5 +1,5 @@
-//! `plan import`, `plan activate`, `plan list`, `plan show`, `plan export`,
-//! `plan report` and `plan format`: clap definitions and text rendering over `shogen::plan`.
+//! `plan import`, `plan list`, `plan show`, `plan export`, `plan report` and
+//! `plan format`: clap definitions and text rendering over `shogen::plan`.
 
 use std::path::PathBuf;
 
@@ -15,8 +15,8 @@ use shogen::plan::format::{self as plan_format, FormatReference};
 use shogen::plan::reimport::{Change, PlanDiff};
 use shogen::plan::report::{self, OverrideKind, PlanReport};
 use shogen::plan::{
-    self, Activated, ImportReport, ImportRequest, ItemSpec, NewId, PlanDetail, PlanHeader,
-    PlanSummary, Preflight, Problem, Wave,
+    self, ImportReport, ImportRequest, ItemSpec, NewId, PlanDetail, PlanHeader, PlanSummary,
+    Preflight, Problem, Wave,
 };
 use shogen::store::Store;
 
@@ -27,8 +27,6 @@ use super::{Ctx, emit};
 pub enum PlanCommand {
     /// Check a plan file and show what importing it would write; --apply writes it.
     Import(ImportArgs),
-    /// Show the preflight, then make a draft plan active.
-    Activate(ActivateArgs),
     /// List the project's plans with their progress.
     List,
     /// Show a plan's header, version, progress and items.
@@ -48,14 +46,6 @@ pub struct ImportArgs {
     /// Write the plan (without it, nothing is written).
     #[arg(long)]
     pub apply: bool,
-    #[command(flatten)]
-    pub actor: ActorArg,
-}
-
-#[derive(Debug, Args)]
-pub struct ActivateArgs {
-    /// Plan ID, such as PLAN-1.
-    pub id: String,
     #[command(flatten)]
     pub actor: ActorArg,
 }
@@ -86,12 +76,6 @@ pub fn run(store: &mut Store, ctx: &Ctx<'_>, command: &PlanCommand) -> Result<St
             };
             let report = plan::import(store, &project, &req, &registry)?;
             emit(&Import(report), ctx.json)
-        }
-        PlanCommand::Activate(args) => {
-            let id = ItemId::parse_plan(&args.id)?;
-            let actor = ctx.actor(args.actor.actor.as_deref());
-            let activated = plan::activate(store, &project, &id, &actor, ctx.now()?)?;
-            emit(&Activate(activated), ctx.json)
         }
         PlanCommand::List => {
             let plans = plan::list(store, &project, &registry, ctx.now()?)?;
@@ -401,9 +385,7 @@ impl Render for Import {
                 r.latest_version.unwrap_or_default()
             ),
             (true, Some(v)) if reimport => format!("Re-imported as version {v}."),
-            (true, Some(v)) => format!(
-                "Imported as version {v}, status draft. Activate it with: shogen plan activate {id}"
-            ),
+            (true, Some(v)) => format!("Imported as version {v}."),
             _ if !r.errors.is_empty() => {
                 "Dry run: nothing written. Fix the errors below before --apply.".to_string()
             }
@@ -437,22 +419,6 @@ impl Render for Import {
         if !r.warnings.is_empty() {
             render_problems("Warnings", &r.warnings, &mut out);
         }
-        out.join("\n")
-    }
-}
-
-// ------------------------------------------------------------------ activate
-
-#[derive(Debug, Serialize)]
-#[serde(transparent)]
-pub struct Activate(pub Activated);
-
-impl Render for Activate {
-    fn render_text(&self) -> String {
-        let mut out = Vec::new();
-        render_preflight(&self.0.preflight, &mut out);
-        out.push(String::new());
-        out.push(format!("Activated {}.", self.0.id));
         out.join("\n")
     }
 }

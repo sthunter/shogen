@@ -102,7 +102,7 @@ mod tests {
     use super::*;
     use crate::derive::evaluate;
     use crate::derive::fixture::{Fx, id, ids, test_registry};
-    use crate::model::{PlanStatus, State};
+    use crate::model::State;
 
     fn eval(fx: Fx) -> (Snapshot, Evaluation) {
         let snap = fx.build();
@@ -118,8 +118,8 @@ mod tests {
     /// placed out of ID order, standalone tasks, and an operator item.
     fn fixture() -> Fx {
         Fx::new()
-            .plan("PLAN-10", PlanStatus::Active, &[])
-            .plan("PLAN-2", PlanStatus::Active, &[])
+            .plan("PLAN-10", &[])
+            .plan("PLAN-2", &[])
             .item("T-9", |_| {})
             .in_plan("T-9", "PLAN-2", 1)
             .item("T-4", |_| {})

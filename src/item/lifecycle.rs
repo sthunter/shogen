@@ -543,7 +543,7 @@ pub fn cancel(
         for id in &unique {
             let item = find_item_or_err(tx, project.id, id)?;
             let active_plan = if needs_active_plan {
-                items::active_plan_of_item(tx, project.id, id)?
+                items::plan_of_item(tx, project.id, id)?
             } else {
                 None
             };

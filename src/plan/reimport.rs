@@ -808,14 +808,12 @@ pub fn stale_base(
 mod tests {
     use super::*;
     use crate::derive::fixture::{Fx, test_registry};
-    use crate::model::PlanStatus;
     use crate::plan::{parse, validate};
 
     fn record() -> PlanRecord {
         PlanRecord {
             id: ItemId::parse("PLAN-1").unwrap(),
             title: "P".into(),
-            status: PlanStatus::Active,
             checks: Vec::new(),
             item_checks: Vec::new(),
             merge_target: None,
@@ -833,7 +831,7 @@ mod tests {
     /// the plan, also depends on T-1.
     fn snapshot() -> Snapshot {
         Fx::new()
-            .plan("PLAN-1", PlanStatus::Active, &[])
+            .plan("PLAN-1", &[])
             .item("T-1", |i| i.state = State::Done)
             .item("T-2", |_| {})
             .item("T-3", |_| {})
@@ -917,7 +915,7 @@ mod tests {
     #[test]
     fn reorders_and_started_dependents() {
         let snap = Fx::new()
-            .plan("PLAN-1", PlanStatus::Active, &[])
+            .plan("PLAN-1", &[])
             .item("T-1", |i| i.checks = vec!["tests".into(), "lint".into()])
             .item("T-2", |i| i.state = State::InProgress)
             .in_plan("T-1", "PLAN-1", 1)

@@ -34,10 +34,9 @@ fn run_json(w: &World, args: &[&str]) -> (i32, Value) {
 /// operator item. Inserted with SQL, since no command sets state, triage or
 /// plans yet.
 ///
-/// - PLAN-1 (active, plan check `operator`): T-1 and T-2, both done, so it
-///   awaits approval (no `operator` kind is registered yet, so the check is pending).
-/// - PLAN-2 (active): T-3 in progress; T-4 waits on it; T-5 ready; OP-1 ready.
-/// - PLAN-3 (draft): T-11, listed with the backlog.
+/// - PLAN-1 (plan check `operator`): T-1 and T-2, both done, so it
+///   awaits approval.
+/// - PLAN-2: T-3 in progress; T-4 waits on it; T-5 ready; OP-1 ready.
 /// - Standalone: T-6 ready; T-7 backlog; T-8 cancelled; T-9 blocked on T-8;
 ///   T-10 done with a pending check; T-12 ready, depending on T-1.
 fn fixture() -> World {
@@ -48,10 +47,9 @@ fn fixture() -> World {
         .success();
     let t = "2026-11-01T00:00:00.000Z";
     w.sql(&format!(
-        "INSERT INTO plans (project_id, id, title, status, checks, created_at, updated_at) VALUES
-           (1, 'PLAN-1', 'Groundwork', 'active', '[\"operator\"]', '{t}', '{t}'),
-           (1, 'PLAN-2', 'Agent loop', 'active', '[]', '{t}', '{t}'),
-           (1, 'PLAN-3', 'Later', 'draft', '[]', '{t}', '{t}');
+        "INSERT INTO plans (project_id, id, title, checks, created_at, updated_at) VALUES
+           (1, 'PLAN-1', 'Groundwork', '[\"operator\"]', '{t}', '{t}'),
+           (1, 'PLAN-2', 'Agent loop', '[]', '{t}', '{t}');
          INSERT INTO items (project_id, id, kind, title, summary, state, triage, checks,
                             owner, claimed_at, created_at, updated_at) VALUES
            (1, 'T-1', 'task', 'Store', NULL, 'done', 'ready', '[]', NULL, NULL, '{t}', '{t}'),
@@ -66,7 +64,6 @@ fn fixture() -> World {
            (1, 'T-8', 'task', 'Dropped', NULL, 'cancelled', 'ready', '[]', NULL, NULL, '{t}', '{t}'),
            (1, 'T-9', 'task', 'Needs dropped', NULL, 'open', 'ready', '[]', NULL, NULL, '{t}', '{t}'),
            (1, 'T-10', 'task', 'Merged later', NULL, 'done', 'ready', '[\"code-review\"]', NULL, NULL, '{t}', '{t}'),
-           (1, 'T-11', 'task', 'Drafted', NULL, 'open', 'ready', '[]', NULL, NULL, '{t}', '{t}'),
            (1, 'T-12', 'task', 'Follow-up', NULL, 'open', 'ready', '[]', NULL, NULL, '{t}', '{t}');
          INSERT INTO edges (project_id, from_id, to_id, type, attrs, created_at) VALUES
            (1, 'T-1', 'PLAN-1', 'plan', '{{\"ord\":1}}', '{t}'),
@@ -75,7 +72,6 @@ fn fixture() -> World {
            (1, 'T-4', 'PLAN-2', 'plan', '{{\"ord\":2}}', '{t}'),
            (1, 'T-5', 'PLAN-2', 'plan', '{{\"ord\":3}}', '{t}'),
            (1, 'OP-1', 'PLAN-2', 'plan', '{{\"ord\":4}}', '{t}'),
-           (1, 'T-11', 'PLAN-3', 'plan', '{{\"ord\":1}}', '{t}'),
            (1, 'T-4', 'T-3', 'depends', '{{}}', '{t}'),
            (1, 'T-9', 'T-8', 'depends', '{{}}', '{t}'),
            (1, 'T-12', 'T-1', 'depends', '{{}}', '{t}');
@@ -145,7 +141,7 @@ fn ready_lists_in_next_order_with_operator_marker() {
 
     let (_, value) = run_json(&w, &["--project", "alpha", "ready", "--plan", "PLAN-2"]);
     assert_eq!(ids(&value["items"]), ["T-5", "OP-1"]);
-    let (_, value) = run_json(&w, &["--project", "alpha", "ready", "--plan", "PLAN-3"]);
+    let (_, value) = run_json(&w, &["--project", "alpha", "ready", "--plan", "PLAN-1"]);
     assert_eq!(value["items"], json!([]));
 }
 

@@ -545,19 +545,16 @@ fn triage_accepts_multiple_ids_is_atomic_and_only_from_open() {
 #[test]
 fn cancel_reason_rules_and_atomicity() {
     let w = world();
-    // Create plans: PLAN-1 (draft) and PLAN-2 (active).
     w.sql(
-        "INSERT INTO plans (project_id, id, title, status, created_at, updated_at) VALUES
-           (1, 'PLAN-1', 'Draft', 'draft', 't', 't'),
-           (1, 'PLAN-2', 'Active', 'active', 't', 't');",
+        "INSERT INTO plans (project_id, id, title, created_at, updated_at) VALUES
+           (1, 'PLAN-2', 'Active', 't', 't');",
     );
     for i in 1..=7 {
         run_json(&w, None, None, &["add", &format!("item {i}")]);
     }
     // T-1: standalone open backlog
     // T-2: standalone open ready
-    // T-3: open in draft plan
-    // T-4: open in active plan
+    // T-4: open in plan
     // T-5: in_progress standalone
     // T-6: done standalone
     // T-7: standalone open backlog (to test atomicity)
@@ -567,17 +564,16 @@ fn cancel_reason_rules_and_atomicity() {
     run_json(&w, None, None, &["done", "T-6"]);
     w.sql(
         "INSERT INTO edges (project_id, from_id, to_id, type, attrs, created_at) VALUES
-           (1, 'T-3', 'PLAN-1', 'plan', '{\"ord\":1}', 't'),
            (1, 'T-4', 'PLAN-2', 'plan', '{\"ord\":1}', 't');",
     );
 
-    // Optional reason: standalone backlog, standalone ready, open in draft plan.
-    let (code, v) = run_json(&w, Some("agent-1"), None, &["cancel", "T-1", "T-2", "T-3"]);
+    // Optional reason: standalone backlog, standalone ready.
+    let (code, v) = run_json(&w, Some("agent-1"), None, &["cancel", "T-1", "T-2"]);
     assert_eq!(code, 0, "{v}");
     assert_eq!(v["reason"], Value::Null);
-    assert_eq!(v["items"].as_array().unwrap().len(), 3);
+    assert_eq!(v["items"].as_array().unwrap().len(), 2);
 
-    // Required reason: open in active plan, in_progress, done.
+    // Required reason: open in plan, in_progress, done.
     for id in ["T-4", "T-5", "T-6"] {
         let before = events(&w);
         // Include T-7 first to prove atomicity: failure on `id` rolls back T-7 too.

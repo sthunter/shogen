@@ -287,8 +287,8 @@ fn merged_follows_the_plans_merge_target() {
     let f = Fixture::new(r#"["merged"]"#);
     git(&f.repo, &["branch", "hub"]);
     f.w.sql(
-        "INSERT INTO plans (project_id, id, title, status, merge_target, created_at, updated_at)
-         VALUES (1, 'PLAN-1', 'P', 'active', 'hub', 't', 't');
+        "INSERT INTO plans (project_id, id, title, merge_target, created_at, updated_at)
+         VALUES (1, 'PLAN-1', 'P', 'hub', 't', 't');
          INSERT INTO edges (project_id, from_id, to_id, type, attrs, created_at)
          VALUES (1, 'T-1', 'PLAN-1', 'plan', '{\"ord\":1}', 't');",
     );
@@ -457,8 +457,8 @@ fn approve_accepts_a_plan_whose_items_are_merged() {
     let f = merged_upstream();
     f.w.sql(
         "UPDATE items SET state = 'cancelled' WHERE id = 'T-2';
-         INSERT INTO plans (project_id, id, title, status, created_at, updated_at)
-         VALUES (1, 'PLAN-1', 'P', 'active', 't', 't');
+         INSERT INTO plans (project_id, id, title, created_at, updated_at)
+         VALUES (1, 'PLAN-1', 'P', 't', 't');
          INSERT INTO edges (project_id, from_id, to_id, type, attrs, created_at)
          VALUES (1, 'T-1', 'PLAN-1', 'plan', '{\"ord\":1}', 't'),
                 (1, 'T-2', 'PLAN-1', 'plan', '{\"ord\":2}', 't');",

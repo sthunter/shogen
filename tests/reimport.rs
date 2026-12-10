@@ -233,7 +233,6 @@ fn started_world() -> World {
     let w = world();
     let v1 = write_plan(&w, "v1.md", V1);
     assert_eq!(run(&w, &["plan", "import", &v1, "--apply"]).0, 0);
-    assert_eq!(run(&w, &["plan", "activate", "PLAN-1"]).0, 0);
     assert_eq!(run_as(&w, Some("agent-1"), &["claim", "T-1"]).0, 0);
     w
 }

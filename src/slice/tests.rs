@@ -3,7 +3,7 @@
 use super::*;
 use crate::derive::evaluate;
 use crate::derive::fixture::{Fx, id, test_registry};
-use crate::model::{PlanRecord, PlanStatus, PlanVersion};
+use crate::model::{PlanRecord, PlanVersion};
 
 const NOW: &str = "2026-11-28T12:00:00Z";
 
@@ -27,7 +27,6 @@ fn plan_record(goal: &str) -> PlanRecord {
     PlanRecord {
         id: id("PLAN-1"),
         title: "Title of PLAN-1".to_string(),
-        status: PlanStatus::Active,
         checks: Vec::new(),
         item_checks: Vec::new(),
         merge_target: None,
@@ -78,7 +77,7 @@ fn keys(slice: &Slice) -> Vec<String> {
 /// T-3; T-6 is a sibling that is also downstream.
 fn busy() -> Loaded {
     let fx = Fx::new()
-        .plan("PLAN-1", PlanStatus::Active, &[])
+        .plan("PLAN-1", &[])
         .state("T-1", State::Done)
         .state("T-2", State::Done)
         .item("T-3", |i| {
@@ -200,7 +199,7 @@ fn long_header_parts_are_cut_at_a_line_with_a_pointer() {
     let line = "x".repeat(99);
     let goal = vec![line; 30].join("\n"); // 3,000 characters
     let fx = Fx::new()
-        .plan("PLAN-1", PlanStatus::Active, &[])
+        .plan("PLAN-1", &[])
         .item("T-1", |_| {})
         .in_plan("T-1", "PLAN-1", 1);
     let l = loaded(fx, Vec::new(), Some(plan_record(&goal)));

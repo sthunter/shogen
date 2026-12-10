@@ -589,8 +589,8 @@ fn operator_items_are_for_the_operator() {
 fn list_filters_compose() {
     let w = world_with(&["alpha"]);
     w.sql(
-        "INSERT INTO plans (project_id, id, title, status, created_at, updated_at)
-         VALUES ((SELECT id FROM projects WHERE name = 'alpha'), 'PLAN-1', 'p', 'draft', 't', 't');",
+        "INSERT INTO plans (project_id, id, title, created_at, updated_at)
+         VALUES ((SELECT id FROM projects WHERE name = 'alpha'), 'PLAN-1', 'p', 't', 't');",
     );
     run(
         &w,
@@ -682,8 +682,8 @@ fn list_text_is_a_compact_table() {
 fn show_raw_json_snapshot() {
     let w = world_with(&["alpha"]);
     w.sql(
-        "INSERT INTO plans (project_id, id, title, status, created_at, updated_at)
-         VALUES ((SELECT id FROM projects WHERE name = 'alpha'), 'PLAN-1', 'p', 'draft', 't', 't');",
+        "INSERT INTO plans (project_id, id, title, created_at, updated_at)
+         VALUES ((SELECT id FROM projects WHERE name = 'alpha'), 'PLAN-1', 'p', 't', 't');",
     );
     run(&w, "alpha", &["add", "upstream"]); // T-1
     run(

@@ -47,4 +47,4 @@ Run `shogen status` first. If it reports no Shogen project for this directory, s
 
 Run `shogen plan import <file>` (a dry run: it writes nothing) and fix every error it reports. Repeat until it reports none. Read its preflight too: the waves, the operator items and the high-risk items should match what you meant.
 
-Never run `shogen plan import --apply` or `shogen plan activate`. Importing and activating are the operator's decisions.
+Never run `shogen plan import --apply`. Importing is the operator's decision.

@@ -1,5 +1,6 @@
 ---
 source: tests/slice.rs
+assertion_line: 140
 expression: show
 ---
 # T-4: Risky
@@ -35,7 +36,6 @@ Exercise the context slice: one fresh item, one with history, one high-risk item
 
 - [x] state is open
 - [x] triaged ready
-- [x] plan PLAN-1 is active
 - [x] T-2 accepted
 
 ## Upstream

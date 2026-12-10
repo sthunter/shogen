@@ -69,9 +69,7 @@ impl Column {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Placement {
     Column(Column),
-    /// Listed separately, not on the board: open items triaged `backlog`, and
-    /// open items whose plan is still a draft (the draft gates them until
-    /// the plan is activated).
+    /// Listed separately, not on the board: open items triaged `backlog`.
     Backlog,
     /// Cancelled items, hidden by default.
     Hidden,
@@ -105,12 +103,7 @@ pub fn placement(item: &Item, readiness: &Readiness, checks: &[CheckOutcome]) ->
                 .filter(|p| !p.ok)
                 .map(|p| p.problem)
                 .collect();
-            if failing.contains(&Problem::Other) {
-                // Open and triaged ready, but not on the board yet: its plan
-                // is a draft (or missing). Listed with the backlog, whatever
-                // its upstreams look like, until the plan is activated.
-                Placement::Backlog
-            } else if failing.contains(&Problem::Wrong) {
+            if failing.contains(&Problem::Wrong) {
                 Placement::Column(Column::Blocked)
             } else {
                 // Every failing precondition is an upstream not yet accepted.

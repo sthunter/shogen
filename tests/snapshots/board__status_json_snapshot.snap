@@ -1,5 +1,6 @@
 ---
 source: tests/board.rs
+assertion_line: 98
 expression: value
 ---
 {
@@ -8,7 +9,7 @@ expression: value
     "accepted": 2,
     "awaiting_checks": 1,
     "awaiting_upstream": 1,
-    "backlog": 2,
+    "backlog": 1,
     "blocked": 1,
     "cancelled": 1,
     "check_failed": 0,

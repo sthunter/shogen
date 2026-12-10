@@ -117,14 +117,13 @@ fn run_json(w: &World, project: &str, args: &[&str]) -> (i32, Value) {
     (code, value)
 }
 
-/// A world with project `alpha` and PLAN-1 imported and activated.
+/// A world with project `alpha` and PLAN-1 imported.
 fn source() -> World {
     let w = world("alpha");
     let path = w.root().join("plan.md");
     std::fs::write(&path, PLAN).unwrap();
     let path = path.to_str().unwrap();
     assert_eq!(run(&w, "alpha", &["plan", "import", path, "--apply"]).0, 0);
-    assert_eq!(run(&w, "alpha", &["plan", "activate", "PLAN-1"]).0, 0);
     w
 }
 
