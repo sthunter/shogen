@@ -6,6 +6,7 @@ rust-version = "1.85"
 description = "Local-first planning and plan-execution assistant for AI coding agents"
 license = "MIT"
 publish = false
+exclude = ["/plugins/"]
 
 [dependencies]
 clap = { version = "4", features = ["derive"] }

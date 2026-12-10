@@ -1,0 +1,35 @@
+---
+name: shogen-merge
+description: Merge a reviewed Shogen task branch onto its plan merge target with --no-ff, delete the branch, mark done if needed, and report the next ready task. Triggered by "shogen merge", "sgn merge", or "land T-<n>".
+---
+
+# Merge a Shogen Task (`shogen-merge` / `sgn merge`)
+
+Merge a reviewed task branch onto its target branch and finish cleanup. Run only when the operator explicitly asks to merge/land the task (workers never touch the merge target on their own). **Stop at the first failure** without trying to fix code; abort any conflicted merge with `git merge --abort`. Never run `git push`.
+
+## Steps
+
+1. **Resolve the task, branch, and target:**
+   - **Task ID:** Use the ID from the operator's message if given; otherwise infer `<ID>` from `git branch --show-current` (`task/<ID>-<slug>`). If neither matches, list `git branch --list 'task/*'` and stop.
+   - **Branch:** Find the matching branch `git branch --list 'task/<ID>-*'`. Stop if none or multiple match.
+   - **Item metadata:** Run `shogen show <ID> --raw --json` to read `title`, `state`, and `checks`, and `shogen show <ID> --json` for its plan.
+   - **Target branch:** Use `target=<branch>` if given; otherwise `shogen plan show <plan> --json | jq -r '.plan.merge_target // "main"'` (default `main` if standalone).
+2. **Preflight checks (stop on first failure):**
+   - Clean tree: `git status --porcelain` shows no tracked changes.
+   - Target exists: `git rev-parse --verify refs/heads/<target>`.
+   - Up to date: `git merge-base --is-ancestor <target> <branch>` succeeds. If not, report how many commits `<target>` is ahead (`git rev-list --count <branch>..<target>`) and stop.
+   - Item state matches its checks:
+     - If `checks` includes `merged`: item should already be `done` (if still `in_progress`, warn and stop so the worker/operator can run `shogen done` first, or ask before proceeding).
+     - If `checks` does **not** include `merged`: item must be `in_progress` (if already `done`, stop and say so).
+3. **Merge onto target:**
+   - `git switch <target>`
+   - `git merge --no-ff <branch> -m "Merge <ID>: <title>"`
+   - On any merge conflict, run `git merge --abort`, list the conflicted files, and stop.
+4. **Delete the task branch:**
+   - `git branch -d <branch>` (lowercase `-d`, refusing if unmerged).
+5. **Finalize Shogen state:**
+   - If `checks` includes `merged`: skip `shogen done` (Shogen derives `merged = pass` automatically on read).
+   - Otherwise (no `merged` check, item still `in_progress`): pipe the last commit's handoff into `shogen done <ID> --handoff -` (`git log -1 --grep='^## Summary$' --format=%b HEAD^1..HEAD^2 | shogen done <ID> --handoff -`).
+6. **Report:**
+   - Print the target branch, merge commit SHA, deleted branch, and `shogen status` (confirming `<ID>` is accepted) plus `shogen next`.
+   - Never push.
