@@ -392,7 +392,7 @@ depends: [T-1]
 #[test]
 fn operator_item_shows_its_waiting_items_and_needs_the_operator() {
     let w = world();
-    run(&w, &["add", "Standalone"]);
+    run(&w, &["backlog", "add", "Standalone"]);
     let path = write_plan(&w, "gated.md", GATED);
     let path = path.to_str().unwrap();
 
@@ -415,7 +415,7 @@ fn operator_item_shows_its_waiting_items_and_needs_the_operator() {
 fn apply_is_immediately_ready() {
     let w = world();
     // T-1: a standalone backlog task, so T-14 waits on something not accepted.
-    run(&w, &["add", "Standalone"]);
+    run(&w, &["backlog", "add", "Standalone"]);
     let path = write_plan(&w, "gated.md", GATED);
     let path_text = path.to_str().unwrap();
 
@@ -480,7 +480,7 @@ fn apply_is_immediately_ready() {
     assert_eq!(w.event_kinds("alpha", "T-13"), ["created", "edge_added"]);
 
     // Counters moved past the literal IDs; plan items are owned by the plan.
-    let (_, added) = run_json(&w, &["add", "Next one"]);
+    let (_, added) = run_json(&w, &["backlog", "add", "Next one"]);
     assert_eq!(added["item"]["id"], "T-15");
     let (code, err) = run_json(&w, &["edit", "T-10", "--title", "x"]);
     assert_eq!(

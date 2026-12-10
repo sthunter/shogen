@@ -18,7 +18,8 @@ expression: show_json
       "spec": "Build on the groundwork.",
       "state": "open",
       "summary": "Released once, with a finding on record",
-      "title": "With history"
+      "title": "With history",
+      "type": null
     },
     {
       "constraints": {

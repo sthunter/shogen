@@ -8,7 +8,7 @@ use crate::error::Error;
 use crate::model::{Item, ItemId, ItemKind, ModelClass, Named, NewItem, Prefix, Risk, State};
 
 const ITEM_COLS: &str = "id, kind, title, summary, spec, criteria, state, checks, \
-    risk, risk_reason, track, model_class, owner, claimed_at, source_plan_version, \
+    risk, risk_reason, track, item_type, model_class, owner, claimed_at, source_plan_version, \
     created_at, updated_at, verify";
 
 /// An `items` row exactly as SQLite returns it. Turning the text columns into
@@ -26,6 +26,7 @@ struct RawItem {
     risk: Option<String>,
     risk_reason: Option<String>,
     track: Option<String>,
+    item_type: Option<String>,
     model_class: Option<String>,
     owner: Option<String>,
     claimed_at: Option<String>,
@@ -48,13 +49,14 @@ fn raw_item(row: &Row<'_>) -> rusqlite::Result<RawItem> {
         risk: row.get(8)?,
         risk_reason: row.get(9)?,
         track: row.get(10)?,
-        model_class: row.get(11)?,
-        owner: row.get(12)?,
-        claimed_at: row.get(13)?,
-        source_plan_version: row.get(14)?,
-        created_at: row.get(15)?,
-        updated_at: row.get(16)?,
-        verify: row.get(17)?,
+        item_type: row.get(11)?,
+        model_class: row.get(12)?,
+        owner: row.get(13)?,
+        claimed_at: row.get(14)?,
+        source_plan_version: row.get(15)?,
+        created_at: row.get(16)?,
+        updated_at: row.get(17)?,
+        verify: row.get(18)?,
     })
 }
 
@@ -100,6 +102,7 @@ impl RawItem {
             risk,
             risk_reason: self.risk_reason,
             track: self.track,
+            item_type: self.item_type,
             model_class,
             owner: self.owner,
             claimed_at: self.claimed_at,
@@ -201,10 +204,10 @@ pub fn insert_item(
     let verify = serde_json::to_string(&new.verify)?;
     conn.execute(
         "INSERT INTO items (project_id, id, kind, title, summary, spec, criteria, state,
-            checks, track, model_class, risk, risk_reason, source_plan_version,
+            checks, track, item_type, model_class, risk, risk_reason, source_plan_version,
             created_at, updated_at, verify)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'open', ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?14,
-            ?15)",
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'open', ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?15,
+            ?16)",
         params![
             project_id,
             id.to_string(),
@@ -215,6 +218,7 @@ pub fn insert_item(
             new.criteria,
             checks,
             new.track,
+            new.item_type,
             new.model_class.map(ModelClass::as_str),
             new.risk.map(Risk::as_str),
             new.risk_reason,
@@ -238,7 +242,7 @@ pub fn update_item(
 ) -> Result<(), Error> {
     conn.execute(
         "UPDATE items SET title = ?3, summary = ?4, spec = ?5, criteria = ?6, track = ?7,
-            model_class = ?8, updated_at = ?9
+            item_type = ?8, model_class = ?9, updated_at = ?10
          WHERE project_id = ?1 AND id = ?2",
         params![
             project_id,
@@ -248,6 +252,7 @@ pub fn update_item(
             item.spec,
             item.criteria,
             item.track,
+            item.item_type,
             item.model_class.map(ModelClass::as_str),
             now,
         ],
@@ -524,6 +529,7 @@ mod tests {
         new.spec = "spec text".into();
         new.criteria = "- one".into();
         new.track = Some("core".into());
+        new.item_type = Some("fix".into());
         new.summary = Some("one line".into());
         new.checks = vec!["tests".into()];
         new.model_class = Some(ModelClass::Advanced);
@@ -536,6 +542,7 @@ mod tests {
         assert_eq!(found.summary.as_deref(), Some("one line"));
         assert_eq!(found.checks, ["tests"]);
         assert_eq!(found.risk, None);
+        assert_eq!(found.item_type.as_deref(), Some("fix"));
         assert_eq!(found.model_class, Some(ModelClass::Advanced));
         assert_eq!(found.created_at, "2026-11-24T00:00:00.000Z");
         // Other projects don't see it.

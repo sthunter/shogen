@@ -1,5 +1,6 @@
 ---
 source: tests/items.rs
+assertion_line: 986
 expression: v
 ---
 {
@@ -9,7 +10,8 @@ expression: v
       "id": "T-1",
       "needs": [],
       "summary": null,
-      "title": "Plain title"
+      "title": "Plain title",
+      "type": null
     },
     {
       "from": "T-1",
@@ -18,7 +20,8 @@ expression: v
         "T-1"
       ],
       "summary": "Shogen runs each declared command and records the result",
-      "title": "Verify check"
+      "title": "Verify check",
+      "type": null
     },
     {
       "from": null,
@@ -28,7 +31,8 @@ expression: v
         "T-2"
       ],
       "summary": null,
-      "title": "Third"
+      "title": "Third",
+      "type": null
     }
   ]
 }

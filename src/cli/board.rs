@@ -1,7 +1,7 @@
 //! `ready`, `next` and `status`: clap definitions, result types and text
 //! rendering over the library's derived state.
 
-use clap::Args;
+use clap::{Args, Subcommand};
 use serde::Serialize;
 use shogen::Error;
 use shogen::derive::backlog::{BacklogRow, backlog};
@@ -148,15 +148,38 @@ impl Render for NextResult {
 
 // ------------------------------------------------------------------- backlog
 
-pub fn backlog_cmd(store: &Store, ctx: &Ctx<'_>) -> Result<String, Error> {
+#[derive(Debug, Args)]
+pub struct BacklogArgs {
+    /// Only items with this type.
+    #[arg(long = "type", value_name = "TEXT")]
+    pub item_type: Option<String>,
+
+    #[command(subcommand)]
+    pub command: Option<BacklogCommand>,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum BacklogCommand {
+    /// Add a standalone task (or operator item) to the backlog.
+    Add(super::item::AddArgs),
+}
+
+pub fn backlog_cmd(store: &mut Store, ctx: &Ctx<'_>, args: &BacklogArgs) -> Result<String, Error> {
+    if let Some(BacklogCommand::Add(add_args)) = &args.command {
+        if args.item_type.is_some() {
+            return Err(Error::Usage {
+                message: "--type goes after `backlog add`, not before it".to_string(),
+            });
+        }
+        return super::item::add(store, ctx, add_args);
+    }
     let project = ctx.resolve(store)?.project;
     let (snapshot, eval) = derive(store, ctx, &project)?;
-    emit(
-        &BacklogResult {
-            items: backlog(&snapshot, &eval),
-        },
-        ctx.json,
-    )
+    let mut items = backlog(&snapshot, &eval);
+    if let Some(want) = &args.item_type {
+        items.retain(|r| r.item_type.as_deref() == Some(want.as_str()));
+    }
+    emit(&BacklogResult { items }, ctx.json)
 }
 
 #[derive(Debug, Serialize)]
@@ -174,13 +197,21 @@ impl Render for BacklogResult {
 }
 
 impl BacklogResult {
-    /// `T-25  summary   needs T-21   from T-11`. The text is cut with one `…`
-    /// so the `needs` and `from` columns stay on the line and line up.
+    /// `T-25  fix  summary   needs T-21   from T-11`. The `type`, `needs` and
+    /// `from` columns are omitted when empty, and the text is cut with one `…`
+    /// so every column stays on the line and lines up.
     fn render_lines(&self, width: usize) -> String {
         let len = |s: &str| s.chars().count();
         let sep = "   ";
         let id_w = self.items.iter().map(|r| len(&r.id.to_string())).max();
         let id_w = id_w.unwrap_or(0);
+        let type_w = self
+            .items
+            .iter()
+            .map(|r| r.item_type.as_deref().map_or(0, len))
+            .max()
+            .unwrap_or(0);
+        let type_prefix_w = if type_w > 0 { type_w + 2 } else { 0 };
         let needs_of = |r: &BacklogRow| {
             let ids: Vec<String> = r.needs.iter().map(ToString::to_string).collect();
             if ids.is_empty() {
@@ -202,7 +233,9 @@ impl BacklogResult {
             .filter(|w| **w > 0)
             .map(|w| sep.len() + w)
             .sum::<usize>();
-        let room = width.saturating_sub(id_w + 2 + tail_w).max(MIN_TEXT);
+        let room = width
+            .saturating_sub(id_w + 2 + type_prefix_w + tail_w)
+            .max(MIN_TEXT);
         let text_w = self
             .items
             .iter()
@@ -215,6 +248,12 @@ impl BacklogResult {
             .iter()
             .map(|r| {
                 let mut out = format!("{:<id_w$}  ", r.id.to_string());
+                if type_w > 0 {
+                    out.push_str(&format!(
+                        "{:<type_w$}  ",
+                        r.item_type.as_deref().unwrap_or("")
+                    ));
+                }
                 let text = truncate(r.text(), room);
                 if tail_w == 0 {
                     out.push_str(&text);

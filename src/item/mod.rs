@@ -29,6 +29,7 @@ pub struct AddRequest {
     /// The item this one came from.
     pub from: Option<ItemId>,
     pub track: Option<String>,
+    pub item_type: Option<String>,
     pub model: Option<ModelClass>,
 }
 
@@ -81,7 +82,8 @@ pub fn add(
     if req.kind == ItemKind::Task {
         new.checks = default_checks(store.conn(), project)?;
     }
-    new.track = clean_track(req.track);
+    new.track = clean_opt(req.track);
+    new.item_type = clean_opt(req.item_type);
     new.model_class = req.model;
 
     store.write(|tx| {
@@ -193,6 +195,8 @@ pub struct EditRequest {
     pub criteria: Option<String>,
     /// An empty string clears the track.
     pub track: Option<String>,
+    /// An empty string clears the item type.
+    pub item_type: Option<String>,
     pub model: Option<ModelClass>,
     pub add_depends: Vec<ItemId>,
     pub remove_depends: Vec<ItemId>,
@@ -206,6 +210,7 @@ impl EditRequest {
             && self.spec.is_none()
             && self.criteria.is_none()
             && self.track.is_none()
+            && self.item_type.is_none()
             && self.model.is_none()
             && self.add_depends.is_empty()
             && self.remove_depends.is_empty()
@@ -220,6 +225,7 @@ impl EditRequest {
             || self.spec.is_some()
             || self.criteria.is_some()
             || self.track.is_some()
+            || self.item_type.is_some()
             || self.model.is_some()
             || !self.add_depends.is_empty()
             || !self.remove_depends.is_empty()
@@ -289,7 +295,10 @@ pub fn edit(
             item.summary = clean_summary(req.summary.as_deref())?;
         }
         if req.track.is_some() {
-            item.track = clean_track(req.track.clone());
+            item.track = clean_opt(req.track.clone());
+        }
+        if req.item_type.is_some() {
+            item.item_type = clean_opt(req.item_type.clone());
         }
         if let Some(model) = req.model {
             item.model_class = Some(model);
@@ -314,6 +323,10 @@ pub fn edit(
         if item.track != before.track {
             fields.push("track");
             changed_values.insert("track".into(), json!(item.track));
+        }
+        if item.item_type != before.item_type {
+            fields.push("type");
+            changed_values.insert("type".into(), json!(item.item_type));
         }
         if item.model_class != before.model_class {
             fields.push("model");
@@ -412,6 +425,7 @@ pub struct ListFilter {
     pub state: Option<State>,
     pub plan: Option<ItemId>,
     pub track: Option<String>,
+    pub item_type: Option<String>,
     pub model: Option<ModelClass>,
 }
 
@@ -441,6 +455,10 @@ pub fn filter_items(
                     .track
                     .as_ref()
                     .is_none_or(|t| item.track.as_ref() == Some(t))
+                && filter
+                    .item_type
+                    .as_ref()
+                    .is_none_or(|t| item.item_type.as_ref() == Some(t))
                 && filter
                     .plan
                     .as_ref()
@@ -505,9 +523,9 @@ fn clean_summary(summary: Option<&str>) -> Result<Option<String>, Error> {
 
 const MAX_SUMMARY_CHARS: usize = 120;
 
-/// A blank track means "no track".
-fn clean_track(track: Option<String>) -> Option<String> {
-    track
+/// Trim whitespace; a blank value means "none" (used for `track` and `type`).
+fn clean_opt(value: Option<String>) -> Option<String> {
+    value
         .map(|t| t.trim().to_string())
         .filter(|t| !t.is_empty())
 }
@@ -530,6 +548,7 @@ mod tests {
             risk: None,
             risk_reason: None,
             track: None,
+            item_type: None,
             model_class: None,
             owner: None,
             claimed_at: None,
@@ -551,6 +570,7 @@ mod tests {
             item("T-1", |i| {
                 i.state = State::Open;
                 i.track = Some("core".into());
+                i.item_type = Some("fix".into());
                 i.model_class = Some(ModelClass::Standard);
             }),
             item("T-2", |i| {
@@ -647,7 +667,16 @@ mod tests {
                     state: Some(State::Open),
                     plan: plan("PLAN-1"),
                     track: Some("core".into()),
+                    item_type: Some("fix".into()),
                     model: Some(ModelClass::Standard),
+                },
+                want: &["T-1"],
+            },
+            Case {
+                name: "type",
+                filter: ListFilter {
+                    item_type: Some("fix".into()),
+                    ..Default::default()
                 },
                 want: &["T-1"],
             },

@@ -132,6 +132,8 @@ pub struct Item {
     pub risk: Option<Risk>,
     pub risk_reason: Option<String>,
     pub track: Option<String>,
+    #[serde(rename = "type")]
+    pub item_type: Option<String>,
     #[serde(rename = "model")]
     pub model_class: Option<ModelClass>,
     pub owner: Option<String>,
@@ -154,6 +156,7 @@ pub struct NewItem {
     /// Declared verify commands; set only by plan import.
     pub verify: Vec<String>,
     pub track: Option<String>,
+    pub item_type: Option<String>,
     pub model_class: Option<ModelClass>,
     /// Set only by plan import.
     pub risk: Option<Risk>,
@@ -174,6 +177,7 @@ impl NewItem {
             checks: Vec::new(),
             verify: Vec::new(),
             track: None,
+            item_type: None,
             model_class: None,
             risk: None,
             risk_reason: None,

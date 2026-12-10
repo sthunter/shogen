@@ -51,8 +51,6 @@ pub enum Command {
     /// Manage projects, repos and directories.
     #[command(subcommand)]
     Project(project::ProjectCommand),
-    /// Add a task (or an operator item).
-    Add(item::AddArgs),
     /// Change an item.
     Edit(item::EditArgs),
     /// List items, optionally filtered.
@@ -65,8 +63,8 @@ pub enum Command {
     Ready(board::ReadyArgs),
     /// Pick the next ready task, and say why.
     Next,
-    /// List the open backlog, one line per item: what it is, what it waits on, where it came from.
-    Backlog,
+    /// List the open standalone backlog, or add a standalone item (`backlog add`).
+    Backlog(board::BacklogArgs),
     /// The project at a glance: columns, what needs you, work in progress, what's next.
     Status,
     /// Claim a ready item to start work on it.
@@ -162,14 +160,13 @@ pub fn dispatch(cli: &Cli, command: &Command, home: &Path) -> Result<String, Err
     match command {
         Command::Init { name } => project::init(&mut store, &ctx, name.as_deref()),
         Command::Project(sub) => project::run(&mut store, &ctx, sub),
-        Command::Add(args) => item::add(&mut store, &ctx, args),
         Command::Edit(args) => item::edit(&mut store, &ctx, args),
         Command::List(args) => item::list(&store, &ctx, args),
         Command::Show(args) => item::show(&store, &ctx, args),
         Command::Prompt(args) => prompt::prompt(&store, &ctx, args),
         Command::Ready(args) => board::ready(&store, &ctx, args),
         Command::Next => board::next(&store, &ctx),
-        Command::Backlog => board::backlog_cmd(&store, &ctx),
+        Command::Backlog(args) => board::backlog_cmd(&mut store, &ctx, args),
         Command::Status => board::status_cmd(&store, &ctx),
         Command::Claim(args) => lifecycle::claim(&mut store, &ctx, args),
         Command::Release(args) => lifecycle::release(&mut store, &ctx, args),

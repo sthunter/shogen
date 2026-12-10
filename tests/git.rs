@@ -31,7 +31,7 @@ impl Fixture {
         git(&repo, &["branch", "-M", "main"]);
         w.shogen(&repo).args(["init", "alpha"]).assert().success();
         let f = Fixture { w, repo };
-        f.ok(&["add", "Work"]);
+        f.ok(&["backlog", "add", "Work"]);
         f.w.sql(&format!(
             "UPDATE items SET checks = '{checks}' WHERE id = 'T-1'"
         ));
@@ -116,7 +116,10 @@ fn new_items_in_a_repo_project_default_to_the_commit_check() {
     let w = World::new();
     let repo = make_repo(&w.root(), "repo");
     w.shogen(&repo).args(["init", "alpha"]).assert().success();
-    w.shogen(&repo).args(["add", "Work"]).assert().success();
+    w.shogen(&repo)
+        .args(["backlog", "add", "Work"])
+        .assert()
+        .success();
     let stored: String = rusqlite::Connection::open(w.home.path().join("store.db"))
         .unwrap()
         .query_row("SELECT checks FROM items WHERE id = 'T-1'", [], |r| {
@@ -342,7 +345,7 @@ fn a_project_with_no_repo_makes_no_git_calls() {
         .args(["project", "create", "alpha"])
         .assert()
         .success();
-    run(&["add", "Work"], None);
+    run(&["backlog", "add", "Work"], None);
     run(&["claim", "T-1"], None);
     run(&["done", "T-1", "--handoff", "-"], Some(handoff()));
     run(&["show", "T-1"], None);
@@ -369,7 +372,7 @@ fn a_project_with_no_repo_makes_no_git_calls() {
 #[test]
 fn an_operator_item_can_be_done_with_a_dirty_tree() {
     let f = Fixture::new(r#"["commit"]"#);
-    f.ok(&["add", "Review", "--kind", "operator"]);
+    f.ok(&["backlog", "add", "Review", "--kind", "operator"]);
     f.ok(&["claim", "OP-1"]);
     std::fs::write(f.repo.join("wip.txt"), "wip").unwrap();
     let mut cmd = f.w.shogen(&f.repo);
@@ -403,7 +406,7 @@ fn a_claim_before_the_first_commit_still_passes_commit_after_one() {
     git(&repo, &["init", "-q", "-b", "main"]);
     w.shogen(&repo).args(["init", "alpha"]).assert().success();
     let f = Fixture { w, repo };
-    f.ok(&["add", "Work"]);
+    f.ok(&["backlog", "add", "Work"]);
     f.w.sql(r#"UPDATE items SET checks = '["commit"]' WHERE id = 'T-1'"#);
     f.ok(&["claim", "T-1"]);
     f.commit("first.txt");
@@ -416,7 +419,7 @@ fn a_claim_before_the_first_commit_still_passes_commit_after_one() {
 /// branch, committed and done there.
 fn merged_upstream() -> Fixture {
     let f = Fixture::new(r#"["merged"]"#);
-    f.ok(&["add", "Second"]);
+    f.ok(&["backlog", "add", "Second"]);
     f.w.sql(
         r#"UPDATE items SET checks = '["merged"]' WHERE id = 'T-2';
            INSERT INTO edges (project_id, from_id, to_id, type, attrs, created_at)

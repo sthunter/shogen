@@ -57,7 +57,7 @@ fn ids(list: &Value) -> Vec<String> {
 #[test]
 fn add_creates_open_items_with_no_checks() {
     let w = world_with(&["alpha"]);
-    let (code, task) = run(&w, "alpha", &["add", "A task"]);
+    let (code, task) = run(&w, "alpha", &["backlog", "add", "A task"]);
     assert_eq!(code, 0);
     assert_eq!(task["item"]["id"], "T-1");
     assert_eq!(task["item"]["kind"], "task");
@@ -66,7 +66,11 @@ fn add_creates_open_items_with_no_checks() {
     assert_eq!(task["item"]["summary"], Value::Null);
     assert_eq!(task["item"]["risk"], Value::Null);
 
-    let (_, op) = run(&w, "alpha", &["add", "Cutover", "--kind", "operator"]);
+    let (_, op) = run(
+        &w,
+        "alpha",
+        &["backlog", "add", "Cutover", "--kind", "operator"],
+    );
     assert_eq!(op["item"]["id"], "OP-1");
     assert_eq!(op["item"]["kind"], "operator");
     assert_eq!(op["item"]["checks"], json!([]));
@@ -87,7 +91,7 @@ fn add_creates_open_items_with_no_checks() {
         );
     }
 
-    let (code, v) = run(&w, "alpha", &["add", "   "]);
+    let (code, v) = run(&w, "alpha", &["backlog", "add", "   "]);
     assert_eq!(code, 5);
     assert_eq!(v["error"]["code"], "invalid_value");
 }
@@ -97,12 +101,12 @@ fn ids_allocate_per_project_and_prefix() {
     let w = world_with(&["alpha", "beta"]);
     let mut got = Vec::new();
     for (project, args) in [
-        ("alpha", vec!["add", "a"]),
-        ("alpha", vec!["add", "b"]),
-        ("alpha", vec!["add", "c", "--kind", "operator"]),
-        ("beta", vec!["add", "d"]),
-        ("beta", vec!["add", "e", "--kind", "operator"]),
-        ("alpha", vec!["add", "f", "--kind", "operator"]),
+        ("alpha", vec!["backlog", "add", "a"]),
+        ("alpha", vec!["backlog", "add", "b"]),
+        ("alpha", vec!["backlog", "add", "c", "--kind", "operator"]),
+        ("beta", vec!["backlog", "add", "d"]),
+        ("beta", vec!["backlog", "add", "e", "--kind", "operator"]),
+        ("alpha", vec!["backlog", "add", "f", "--kind", "operator"]),
     ] {
         let (_, v) = run(&w, project, &args);
         got.push(v["item"]["id"].as_str().unwrap().to_string());
@@ -122,16 +126,24 @@ fn literal_id_bumps_the_counter_past_it() {
          INSERT INTO id_counters (project_id, prefix, next)
          VALUES ((SELECT id FROM projects WHERE name = 'alpha'), 'T', 41);",
     );
-    let (_, v) = run(&w, "alpha", &["add", "next"]);
+    let (_, v) = run(&w, "alpha", &["backlog", "add", "next"]);
     assert_eq!(v["item"]["id"], "T-41");
 }
 
 #[test]
 fn cycle_is_rejected_with_full_path() {
     let w = world_with(&["alpha"]);
-    run(&w, "alpha", &["add", "first"]); // T-1
-    run(&w, "alpha", &["add", "second", "--depends", "T-1"]); // T-2
-    run(&w, "alpha", &["add", "third", "--depends", "T-2"]); // T-3
+    run(&w, "alpha", &["backlog", "add", "first"]); // T-1
+    run(
+        &w,
+        "alpha",
+        &["backlog", "add", "second", "--depends", "T-1"],
+    ); // T-2
+    run(
+        &w,
+        "alpha",
+        &["backlog", "add", "third", "--depends", "T-2"],
+    ); // T-3
     let before = events(&w);
 
     let (code, v) = run(&w, "alpha", &["edit", "T-1", "--add-depends", "T-3"]);
@@ -156,10 +168,10 @@ fn cycle_is_rejected_with_full_path() {
 #[test]
 fn unknown_targets_are_rejected_and_nothing_is_written() {
     let w = world_with(&["alpha"]);
-    run(&w, "alpha", &["add", "first"]);
+    run(&w, "alpha", &["backlog", "add", "first"]);
     let before = (events(&w), w.scalar("SELECT COUNT(*) FROM items"));
 
-    let (code, v) = run(&w, "alpha", &["add", "x", "--depends", "T-99"]);
+    let (code, v) = run(&w, "alpha", &["backlog", "add", "x", "--depends", "T-99"]);
     assert_eq!(
         (code, v["error"]["code"].as_str()),
         (5, Some("unknown_target"))
@@ -174,20 +186,20 @@ fn unknown_targets_are_rejected_and_nothing_is_written() {
 
     // The failed `add` rolled back its item, event and counter bump together.
     assert_eq!((events(&w), w.scalar("SELECT COUNT(*) FROM items")), before);
-    let (_, v) = run(&w, "alpha", &["add", "next"]);
+    let (_, v) = run(&w, "alpha", &["backlog", "add", "next"]);
     assert_eq!(v["item"]["id"], "T-2");
 }
 
 #[test]
 fn edges_do_not_cross_projects() {
     let w = world_with(&["alpha", "beta"]);
-    run(&w, "alpha", &["add", "in alpha"]); // T-1
-    run(&w, "beta", &["add", "in beta one"]); // T-1
-    run(&w, "beta", &["add", "in beta two"]); // T-2
-    run(&w, "beta", &["add", "in beta three"]); // T-3
+    run(&w, "alpha", &["backlog", "add", "in alpha"]); // T-1
+    run(&w, "beta", &["backlog", "add", "in beta one"]); // T-1
+    run(&w, "beta", &["backlog", "add", "in beta two"]); // T-2
+    run(&w, "beta", &["backlog", "add", "in beta three"]); // T-3
 
     // T-3 exists only in beta.
-    let (code, v) = run(&w, "alpha", &["add", "x", "--depends", "T-3"]);
+    let (code, v) = run(&w, "alpha", &["backlog", "add", "x", "--depends", "T-3"]);
     assert_eq!(code, 5);
     assert_eq!(v["error"]["code"], "unknown_target");
     let (code, v) = run(&w, "alpha", &["edit", "T-1", "--add-depends", "T-3"]);
@@ -204,11 +216,11 @@ fn events_written_per_command() {
     let w = world_with(&["alpha"]);
     // (what we do, events it should write)
     let steps: Vec<(Vec<&str>, i64)> = vec![
-        (vec!["add", "one"], 1),                                       // created
-        (vec!["add", "two", "--depends", "T-1,T-1"], 2), // created + one edge (repeat is a no-op)
-        (vec!["add", "three", "--depends", "T-1,T-2"], 3), // created + 2 depends
-        (vec!["edit", "T-3", "--title", "Three"], 1),    // edited
-        (vec!["edit", "T-3", "--title", "Three"], 0),    // unchanged
+        (vec!["backlog", "add", "one"], 1), // created
+        (vec!["backlog", "add", "two", "--depends", "T-1,T-1"], 2), // created + one edge (repeat is a no-op)
+        (vec!["backlog", "add", "three", "--depends", "T-1,T-2"], 3), // created + 2 depends
+        (vec!["edit", "T-3", "--title", "Three"], 1),               // edited
+        (vec!["edit", "T-3", "--title", "Three"], 0),               // unchanged
         (vec!["edit", "T-3", "--summary", "x", "--track", "core"], 1), // one edited event for all fields
     ];
     for (args, want) in &steps {
@@ -264,7 +276,7 @@ fn events_written_per_command() {
 #[test]
 fn edit_changing_nothing_writes_nothing() {
     let w = world_with(&["alpha"]);
-    run(&w, "alpha", &["add", "same", "--summary", "a"]);
+    run(&w, "alpha", &["backlog", "add", "same", "--summary", "a"]);
     let updated = w.scalar("SELECT COUNT(*) FROM items WHERE updated_at = created_at");
     let before = events(&w);
     let (code, v) = run(
@@ -291,12 +303,20 @@ fn edit_changing_nothing_writes_nothing() {
 #[test]
 fn edit_updates_fields_and_dependencies() {
     let w = world_with(&["alpha"]);
-    run(&w, "alpha", &["add", "dep"]); // T-1
-    run(&w, "alpha", &["add", "dep2"]); // T-2
+    run(&w, "alpha", &["backlog", "add", "dep"]); // T-1
+    run(&w, "alpha", &["backlog", "add", "dep2"]); // T-2
     run(
         &w,
         "alpha",
-        &["add", "main", "--summary", "old", "--track", "core"],
+        &[
+            "backlog",
+            "add",
+            "main",
+            "--summary",
+            "old",
+            "--track",
+            "core",
+        ],
     ); // T-3
 
     let (code, v) = run(
@@ -358,8 +378,8 @@ fn edit_updates_fields_and_dependencies() {
 #[test]
 fn edit_refuses_items_that_came_from_a_plan() {
     let w = world_with(&["alpha"]);
-    run(&w, "alpha", &["add", "from a plan"]); // T-1
-    run(&w, "alpha", &["add", "by hand"]); // T-2
+    run(&w, "alpha", &["backlog", "add", "from a plan"]); // T-1
+    run(&w, "alpha", &["backlog", "add", "by hand"]); // T-2
     // Plan import (T-6) will set source_plan_version; do it by hand here.
     w.sql("UPDATE items SET source_plan_version = 1 WHERE id = 'T-1'");
     let events_before = events(&w);
@@ -395,10 +415,10 @@ fn edit_refuses_items_that_came_from_a_plan() {
 #[test]
 fn dependency_refs_are_bare_ids() {
     let w = world_with(&["alpha"]);
-    run(&w, "alpha", &["add", "upstream"]); // T-1
+    run(&w, "alpha", &["backlog", "add", "upstream"]); // T-1
 
     for text in ["T-1@accepted", "T-1@done", "T-1@", "WP-1"] {
-        let (code, v) = run(&w, "alpha", &["add", "x", "--depends", text]);
+        let (code, v) = run(&w, "alpha", &["backlog", "add", "x", "--depends", text]);
         assert_eq!(
             (code, v["error"]["code"].as_str()),
             (2, Some("bad_ref")),
@@ -417,7 +437,7 @@ fn dependency_refs_are_bare_ids() {
         "a rejected add left an item"
     );
 
-    let (code, v) = run(&w, "alpha", &["add", "x", "--depends", "T-1"]);
+    let (code, v) = run(&w, "alpha", &["backlog", "add", "x", "--depends", "T-1"]);
     assert_eq!(code, 0, "{v}");
     assert_eq!(v["depends"], json!(["T-1"]));
     let (_, raw) = run(&w, "alpha", &["show", "T-2", "--raw"]);
@@ -438,13 +458,13 @@ fn dependency_refs_are_bare_ids() {
 #[test]
 fn removed_flags_are_usage_errors() {
     let w = world_with(&["alpha"]);
-    run(&w, "alpha", &["add", "one"]); // T-1
+    run(&w, "alpha", &["backlog", "add", "one"]); // T-1
     for args in [
-        vec!["add", "x", "--kind", "wp"],
-        vec!["add", "x", "--kind", "todo"],
-        vec!["add", "x", "--plan", "PLAN-1"],
-        vec!["add", "x", "--priority", "1"],
-        vec!["add", "x", "--tag", "x"],
+        vec!["backlog", "add", "x", "--kind", "wp"],
+        vec!["backlog", "add", "x", "--kind", "todo"],
+        vec!["backlog", "add", "x", "--plan", "PLAN-1"],
+        vec!["backlog", "add", "x", "--priority", "1"],
+        vec!["backlog", "add", "x", "--tag", "x"],
         vec!["edit", "T-1", "--priority", "1"],
         vec!["edit", "T-1", "--tag", "x"],
         vec!["edit", "T-1", "--untag", "x"],
@@ -465,7 +485,11 @@ fn removed_flags_are_usage_errors() {
 #[test]
 fn summaries_are_stored_shown_and_checked() {
     let w = world_with(&["alpha"]);
-    let (code, v) = run(&w, "alpha", &["add", "x", "--summary", "one line"]);
+    let (code, v) = run(
+        &w,
+        "alpha",
+        &["backlog", "add", "x", "--summary", "one line"],
+    );
     assert_eq!(code, 0, "{v}");
     assert_eq!(v["item"]["summary"], "one line");
     let (_, raw) = run(&w, "alpha", &["show", "T-1", "--raw"]);
@@ -483,11 +507,15 @@ fn summaries_are_stored_shown_and_checked() {
 
     // 120 characters is fine, 121 and newlines are `usage` errors that write nothing.
     let events_before = events(&w);
-    let (code, _) = run(&w, "alpha", &["add", "y", "--summary", &"é".repeat(120)]);
+    let (code, _) = run(
+        &w,
+        "alpha",
+        &["backlog", "add", "y", "--summary", &"é".repeat(120)],
+    );
     assert_eq!(code, 0);
     let events_before = events_before + 1;
     for text in ["x".repeat(121).as_str(), "two\nlines"] {
-        let (code, v) = run(&w, "alpha", &["add", "z", "--summary", text]);
+        let (code, v) = run(&w, "alpha", &["backlog", "add", "z", "--summary", text]);
         assert_eq!((code, v["error"]["code"].as_str()), (2, Some("usage")));
         let (code, v) = run(&w, "alpha", &["edit", "T-1", "--summary", text]);
         assert_eq!((code, v["error"]["code"].as_str()), (2, Some("usage")));
@@ -503,13 +531,14 @@ fn list_text_fits_summaries_to_the_terminal_width() {
         &w,
         "alpha",
         &[
+            "backlog",
             "add",
             "title",
             "--summary",
             "a summary that is far too long to fit on a narrow terminal line",
         ],
     );
-    run(&w, "alpha", &["add", "no summary here"]);
+    run(&w, "alpha", &["backlog", "add", "no summary here"]);
     let text = |columns: &str| {
         let out = w
             .shogen(&w.root())
@@ -533,14 +562,26 @@ fn list_text_fits_summaries_to_the_terminal_width() {
 #[test]
 fn operator_items_are_for_the_operator() {
     let w = world_with(&["alpha"]);
-    let (code, v) = run(&w, "alpha", &["add", "Cutover", "--kind", "operator"]);
+    let (code, v) = run(
+        &w,
+        "alpha",
+        &["backlog", "add", "Cutover", "--kind", "operator"],
+    );
     assert_eq!(code, 0, "{v}");
     assert_eq!(v["item"]["kind"], "operator");
     assert_eq!(v["item"]["id"], "OP-1");
     assert_eq!(w.event_kinds("alpha", "OP-1"), ["created"]);
 
     let run_as = |session: &str, extra: &[&str]| {
-        let mut args = vec!["--project", "alpha", "add", "Gate", "--kind", "operator"];
+        let mut args = vec![
+            "--project",
+            "alpha",
+            "backlog",
+            "add",
+            "Gate",
+            "--kind",
+            "operator",
+        ];
         args.extend_from_slice(extra);
         let out = w
             .shogen(&w.root())
@@ -579,7 +620,7 @@ fn operator_items_are_for_the_operator() {
     let out = w
         .shogen(&w.root())
         .env("SHOGEN_SESSION", "agent-7")
-        .args(["--project", "alpha", "add", "task"])
+        .args(["--project", "alpha", "backlog", "add", "task"])
         .output()
         .unwrap();
     assert!(out.status.success());
@@ -595,19 +636,25 @@ fn list_filters_compose() {
     run(
         &w,
         "alpha",
-        &["add", "one", "--track", "core", "--model", "standard"],
+        &[
+            "backlog", "add", "one", "--track", "core", "--model", "standard",
+        ],
     ); // T-1
     run(
         &w,
         "alpha",
-        &["add", "two", "--track", "core", "--model", "advanced"],
+        &[
+            "backlog", "add", "two", "--track", "core", "--model", "advanced",
+        ],
     ); // T-2
     run(
         &w,
         "alpha",
-        &["add", "three", "--kind", "operator", "--track", "site"],
+        &[
+            "backlog", "add", "three", "--kind", "operator", "--track", "site",
+        ],
     ); // OP-1
-    run(&w, "alpha", &["add", "four"]); // T-3
+    run(&w, "alpha", &["backlog", "add", "four"]); // T-3
     w.sql(
         "UPDATE items SET state = 'done' WHERE id = 'T-2';
          INSERT INTO edges (project_id, from_id, to_id, type, attrs, created_at)
@@ -649,13 +696,19 @@ fn list_filters_compose() {
 #[test]
 fn list_text_is_a_compact_table() {
     let w = world_with(&["alpha"]);
-    run(&w, "alpha", &["add", "short", "--track", "core"]);
+    run(&w, "alpha", &["backlog", "add", "short", "--track", "core"]);
     run(
         &w,
         "alpha",
-        &["add", "a much longer title", "--kind", "operator"],
+        &[
+            "backlog",
+            "add",
+            "a much longer title",
+            "--kind",
+            "operator",
+        ],
     );
-    run(&w, "alpha", &["add", "third"]);
+    run(&w, "alpha", &["backlog", "add", "third"]);
     let out = w
         .shogen(&w.root())
         .args(["--project", "alpha", "list"])
@@ -679,11 +732,12 @@ fn show_raw_json_snapshot() {
         "INSERT INTO plans (project_id, id, title, created_at, updated_at)
          VALUES ((SELECT id FROM projects WHERE name = 'alpha'), 'PLAN-1', 'p', 't', 't');",
     );
-    run(&w, "alpha", &["add", "upstream"]); // T-1
+    run(&w, "alpha", &["backlog", "add", "upstream"]); // T-1
     run(
         &w,
         "alpha",
         &[
+            "backlog",
             "add",
             "The task",
             "--spec",
@@ -704,7 +758,11 @@ fn show_raw_json_snapshot() {
         "INSERT INTO edges (project_id, from_id, to_id, type, attrs, created_at)
          VALUES ((SELECT id FROM projects WHERE name = 'alpha'), 'T-2', 'PLAN-1', 'plan', '{\"ord\":1}', 't');",
     );
-    run(&w, "alpha", &["add", "downstream", "--depends", "T-2"]); // T-3
+    run(
+        &w,
+        "alpha",
+        &["backlog", "add", "downstream", "--depends", "T-2"],
+    ); // T-3
 
     let (code, mut v) = run(&w, "alpha", &["show", "T-2", "--raw"]);
     assert_eq!(code, 0);
@@ -726,7 +784,7 @@ fn show_raw_json_snapshot() {
 #[test]
 fn show_and_edit_report_bad_input_with_the_right_codes() {
     let w = world_with(&["alpha"]);
-    run(&w, "alpha", &["add", "one"]);
+    run(&w, "alpha", &["backlog", "add", "one"]);
 
     let (code, v) = run(&w, "alpha", &["show", "T-9", "--raw"]);
     assert_eq!(
@@ -763,6 +821,7 @@ fn spec_and_criteria_can_come_from_stdin() {
             "--json",
             "--project",
             "alpha",
+            "backlog",
             "add",
             "from stdin",
             "--spec",
@@ -798,6 +857,7 @@ fn spec_and_criteria_can_come_from_stdin() {
             "--json",
             "--project",
             "alpha",
+            "backlog",
             "add",
             "both",
             "--spec",
@@ -828,22 +888,30 @@ fn actor_comes_from_as_then_session_then_operator() {
         )
         .unwrap()
     };
-    run(&w, "alpha", &["add", "default actor"]);
+    run(&w, "alpha", &["backlog", "add", "default actor"]);
     assert_eq!(actor(&w, "T-1"), "operator");
 
-    run(&w, "alpha", &["add", "named", "--as", "agent-7"]);
+    run(&w, "alpha", &["backlog", "add", "named", "--as", "agent-7"]);
     assert_eq!(actor(&w, "T-2"), "agent-7");
 
     w.shogen(&w.root())
         .env("SHOGEN_SESSION", "session-3")
-        .args(["--project", "alpha", "add", "from session"])
+        .args(["--project", "alpha", "backlog", "add", "from session"])
         .assert()
         .success();
     assert_eq!(actor(&w, "T-3"), "session-3");
 
     w.shogen(&w.root())
         .env("SHOGEN_SESSION", "session-3")
-        .args(["--project", "alpha", "add", "flag wins", "--as", "flag"])
+        .args([
+            "--project",
+            "alpha",
+            "backlog",
+            "add",
+            "flag wins",
+            "--as",
+            "flag",
+        ])
         .assert()
         .success();
     assert_eq!(actor(&w, "T-4"), "flag");
@@ -864,12 +932,20 @@ fn text_at(w: &World, project: &str, columns: &str, args: &[&str]) -> String {
 #[test]
 fn from_attaches_an_item_and_show_lists_both_ends() {
     let w = world_with(&["alpha"]);
-    run(&w, "alpha", &["add", "origin"]);
-    let (code, v) = run(&w, "alpha", &["add", "idea one", "--from", "T-1"]);
+    run(&w, "alpha", &["backlog", "add", "origin"]);
+    let (code, v) = run(
+        &w,
+        "alpha",
+        &["backlog", "add", "idea one", "--from", "T-1"],
+    );
     assert_eq!(code, 0, "{v}");
     assert_eq!(v["from"], "T-1");
-    run(&w, "alpha", &["add", "idea two", "--from", "T-1"]);
-    run(&w, "alpha", &["add", "loose"]);
+    run(
+        &w,
+        "alpha",
+        &["backlog", "add", "idea two", "--from", "T-1"],
+    );
+    run(&w, "alpha", &["backlog", "add", "loose"]);
 
     let origin = text_at(&w, "alpha", "80", &["show", "T-1"]);
     assert!(origin.contains("Spawned: T-2, T-3"), "{origin}");
@@ -888,7 +964,7 @@ fn from_attaches_an_item_and_show_lists_both_ends() {
 
     // Unknown and self targets are refused, and write nothing.
     let before = events(&w);
-    let (code, v) = run(&w, "alpha", &["add", "bad", "--from", "T-99"]);
+    let (code, v) = run(&w, "alpha", &["backlog", "add", "bad", "--from", "T-99"]);
     assert_eq!(
         (code, v["error"]["code"].as_str()),
         (5, Some("unknown_target"))
@@ -902,7 +978,7 @@ fn from_attaches_an_item_and_show_lists_both_ends() {
 fn edit_from_replaces_clears_and_never_affects_readiness() {
     let w = world_with(&["alpha"]);
     for title in ["a", "b", "c"] {
-        run(&w, "alpha", &["add", title]);
+        run(&w, "alpha", &["backlog", "add", title]);
     }
     let (code, v) = run(&w, "alpha", &["edit", "T-3", "--from", "T-1"]);
     assert_eq!(code, 0, "{v}");
@@ -940,8 +1016,8 @@ fn edit_from_replaces_clears_and_never_affects_readiness() {
 #[test]
 fn edit_from_works_on_plan_items_but_nothing_else_does() {
     let w = world_with(&["alpha"]);
-    run(&w, "alpha", &["add", "origin"]);
-    run(&w, "alpha", &["add", "from a plan"]);
+    run(&w, "alpha", &["backlog", "add", "origin"]);
+    run(&w, "alpha", &["backlog", "add", "from a plan"]);
     w.sql("UPDATE items SET source_plan_version = 1 WHERE id = 'T-2'");
     let (code, v) = run(&w, "alpha", &["edit", "T-2", "--from", "T-1"]);
     assert_eq!(code, 0, "{v}");
@@ -957,11 +1033,12 @@ fn edit_from_works_on_plan_items_but_nothing_else_does() {
 #[test]
 fn backlog_lists_one_line_per_item_with_needs_and_origin() {
     let w = world_with(&["alpha"]);
-    run(&w, "alpha", &["add", "Plain title"]);
+    run(&w, "alpha", &["backlog", "add", "Plain title"]);
     run(
         &w,
         "alpha",
         &[
+            "backlog",
             "add",
             "Verify check",
             "--summary",
@@ -972,7 +1049,11 @@ fn backlog_lists_one_line_per_item_with_needs_and_origin() {
             "T-1",
         ],
     );
-    run(&w, "alpha", &["add", "Third", "--depends", "T-1,T-2"]);
+    run(
+        &w,
+        "alpha",
+        &["backlog", "add", "Third", "--depends", "T-1,T-2"],
+    );
 
     let text = text_at(&w, "alpha", "80", &["backlog"]);
     insta::assert_snapshot!("backlog_text", text);
@@ -995,4 +1076,51 @@ fn backlog_lists_one_line_per_item_with_needs_and_origin() {
         text_at(&w, "alpha", "80", &["backlog"]).trim(),
         "The backlog is empty."
     );
+}
+
+#[test]
+fn item_type_round_trips_through_add_edit_list_and_show_raw() {
+    let w = world_with(&["alpha"]);
+    let (code, added) = run(
+        &w,
+        "alpha",
+        &["backlog", "add", "Fix leak", "--type", "  fix  "],
+    );
+    assert_eq!(code, 0, "{added}");
+    assert_eq!(added["item"]["type"], "fix");
+
+    let (code, blank) = run(
+        &w,
+        "alpha",
+        &["backlog", "add", "Blank type", "--type", "   "],
+    );
+    assert_eq!(code, 0, "{blank}");
+    assert_eq!(blank["item"]["type"], Value::Null);
+
+    // `list --type` filters by exact match and `list --json` includes `"type"`.
+    let (_, all) = run(&w, "alpha", &["list"]);
+    assert_eq!(all["items"][0]["type"], "fix");
+    assert_eq!(all["items"][1]["type"], Value::Null);
+
+    let (_, filtered) = run(&w, "alpha", &["list", "--type", "fix"]);
+    assert_eq!(ids(&filtered), ["T-1"]);
+
+    // `edit --type` updates and records `"type"` in changed fields; empty clears it.
+    let (code, edited) = run(&w, "alpha", &["edit", "T-1", "--type", "chore"]);
+    assert_eq!(code, 0, "{edited}");
+    assert_eq!(edited["changed"], true);
+    assert_eq!(edited["fields"], json!(["type"]));
+
+    let (_, raw) = run(&w, "alpha", &["show", "T-1", "--raw"]);
+    assert_eq!(raw["item"]["type"], "chore");
+    let raw_text = text_at(&w, "alpha", "80", &["show", "T-1", "--raw"]);
+    assert!(raw_text.contains("type: chore"), "{raw_text}");
+
+    let (code, cleared) = run(&w, "alpha", &["edit", "T-1", "--type", ""]);
+    assert_eq!(code, 0, "{cleared}");
+    assert_eq!(cleared["changed"], true);
+    assert_eq!(cleared["fields"], json!(["type"]));
+
+    let (_, raw_after) = run(&w, "alpha", &["show", "T-1", "--raw"]);
+    assert_eq!(raw_after["item"]["type"], Value::Null);
 }

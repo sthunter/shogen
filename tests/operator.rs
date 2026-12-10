@@ -349,6 +349,7 @@ fn close_waives_the_checks_that_have_not_passed() {
             depends: vec![],
             from: None,
             track: None,
+            item_type: None,
             model: None,
         },
         "operator",
