@@ -1,5 +1,6 @@
 ---
 source: tests/slice.rs
+assertion_line: 141
 expression: prompt
 ---
 You are picking up T-1 in project alpha. Shogen is the source of truth for this work: this prompt is your context, and the commands below are how you report back.
@@ -39,7 +40,6 @@ Exercise the context slice: one fresh item, one with history, one high-risk item
 
 - [x] state is open
 - [x] triaged ready
-- [x] plan PLAN-1 is active
 
 ## Related items
 

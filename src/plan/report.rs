@@ -13,7 +13,7 @@ use crate::derive::evaluate;
 use crate::derive::plans::PlanProgress;
 use crate::error::Error;
 use crate::model::note::handoff_section;
-use crate::model::{HandoffSubkind, ItemId, Note, NoteKind, PlanStatus, Project, Risk, State};
+use crate::model::{HandoffSubkind, ItemId, Note, NoteKind, Project, Risk, State};
 use crate::store::snapshot::load_snapshot;
 use crate::store::{Store, notes, plans};
 
@@ -39,7 +39,6 @@ pub struct PlanReport {
 pub struct ReportHeader {
     pub id: ItemId,
     pub title: String,
-    pub status: PlanStatus,
     pub progress: PlanProgress,
     pub version: Option<u32>,
     pub items: usize,
@@ -256,7 +255,6 @@ pub fn report(
         plan: ReportHeader {
             id: record.id.clone(),
             title: record.title.clone(),
-            status: record.status,
             progress: view.progress,
             version: plans::latest_version(conn, project.id, id)?.map(|v| v.version),
             items: view.items,

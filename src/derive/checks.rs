@@ -892,7 +892,7 @@ mod tests {
     /// An active plan with `operator`, and T-1 and T-2 done.
     fn finished_plan() -> Fx {
         Fx::new()
-            .plan("PLAN-1", crate::model::PlanStatus::Active, &["operator"])
+            .plan("PLAN-1", &["operator"])
             .item("T-1", |i| i.state = State::Done)
             .item("T-2", |i| i.state = State::Done)
             .in_plan("T-1", "PLAN-1", 1)
@@ -967,7 +967,7 @@ mod tests {
             (
                 "an empty plan only needs the approval",
                 Fx::new()
-                    .plan("PLAN-1", crate::model::PlanStatus::Active, &["operator"])
+                    .plan("PLAN-1", &["operator"])
                     .event("PLAN-1", APPROVED_EVENT, json!({})),
                 Passed,
             ),

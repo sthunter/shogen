@@ -24,6 +24,10 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
         version: 2,
         sql: include_str!("../../migrations/0002_verify.sql"),
     },
+    Migration {
+        version: 3,
+        sql: include_str!("../../migrations/0003_drop_plan_status.sql"),
+    },
 ];
 
 /// The schema version this build expects.
@@ -237,5 +241,76 @@ mod tests {
         for (i, m) in MIGRATIONS.iter().enumerate() {
             assert_eq!(m.version as usize, i + 1);
         }
+    }
+
+    #[test]
+    fn v2_store_with_draft_plan_upgrades_to_v3_as_active() {
+        use crate::derive::checks::Registry;
+        use crate::derive::evaluate;
+        use crate::derive::plans::PlanProgress;
+        use crate::model::{ItemId, Project};
+        use crate::store::plans::find_plan;
+        use crate::store::snapshot::load_snapshot;
+
+        let (_dir, mut conn, backups) = setup();
+        migrate(&mut conn, &MIGRATIONS[..2], &backups).unwrap();
+        assert_eq!(user_version(&conn).unwrap(), 2);
+
+        conn.execute_batch(
+            "INSERT INTO projects (name, created_at) VALUES ('p', '2026-11-23T00:00:00.000Z');
+             INSERT INTO plans (project_id, id, title, status, checks, created_at, updated_at)
+             VALUES (1, 'PLAN-1', 'Draft plan', 'draft', '[]', '2026-11-23T00:00:00.000Z', '2026-11-23T00:00:00.000Z');
+             INSERT INTO items (project_id, id, kind, title, state, triage, created_at, updated_at)
+             VALUES (1, 'T-1', 'task', 'First task', 'open', 'ready', '2026-11-23T00:00:00.000Z', '2026-11-23T00:00:00.000Z');
+             INSERT INTO edges (project_id, from_id, to_id, type, attrs, created_at)
+             VALUES (1, 'T-1', 'PLAN-1', 'plan', '{\"ord\":1}', '2026-11-23T00:00:00.000Z');",
+        )
+        .unwrap();
+
+        migrate(&mut conn, MIGRATIONS, &backups).unwrap();
+        assert_eq!(user_version(&conn).unwrap(), latest_version(MIGRATIONS));
+
+        // Backup written before migrating from v2.
+        let files = backup_files(&backups);
+        assert_eq!(files.len(), 1, "expected one backup, got {files:?}");
+        let name = files[0].file_name().unwrap().to_string_lossy().into_owned();
+        assert!(
+            name.starts_with("store-v2-") && name.ends_with(".db"),
+            "{name}"
+        );
+
+        // `plans.status` is gone.
+        let has_status: i64 = conn
+            .query_row(
+                "SELECT count(*) FROM pragma_table_info('plans') WHERE name = 'status'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(has_status, 0);
+
+        // The formerly draft plan loads cleanly and is treated as active with T-1 ready.
+        let plan_id = ItemId::parse("PLAN-1").unwrap();
+        let record = find_plan(&conn, 1, &plan_id).unwrap().unwrap();
+        assert_eq!(record.title, "Draft plan");
+
+        let project = Project {
+            id: 1,
+            name: "p".to_string(),
+            created_at: "2026-11-23T00:00:00.000Z".to_string(),
+        };
+        let snap = load_snapshot(&conn, &project).unwrap();
+        let eval = evaluate(
+            &snap,
+            &Registry::builtin(),
+            "2026-11-28T12:00:00Z".parse().unwrap(),
+        );
+        assert_eq!(eval.plans[&plan_id].progress, PlanProgress::Active);
+        assert!(
+            eval.item(&ItemId::parse("T-1").unwrap())
+                .unwrap()
+                .readiness
+                .ready
+        );
     }
 }

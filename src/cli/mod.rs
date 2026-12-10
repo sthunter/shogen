@@ -93,7 +93,7 @@ pub enum Command {
     Waive(lifecycle::WaiveArgs),
     /// Write an item or a plan to a Markdown file, as a snapshot (a plan export re-imports).
     Export(export::ExportArgs),
-    /// Import, activate, list, show and export plans, and print the plan format.
+    /// Import, list, show, export and report on plans, and print the plan format.
     #[command(subcommand)]
     Plan(plan::PlanCommand),
     /// Copy the store to backups/, keeping the newest backup_retention copies.

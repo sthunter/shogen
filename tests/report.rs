@@ -52,7 +52,6 @@ fn world() -> World {
         .args(["--project", "alpha", "plan", "import", path, "--apply"])
         .assert()
         .success();
-    run(&w, None, None, &["plan", "activate", "PLAN-1"]);
 
     let agent = Some("agent-1");
     run(&w, agent, None, &["claim", "T-2"]);

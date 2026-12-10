@@ -6,7 +6,7 @@ use serde_json::Value;
 
 use super::checks::{CheckCtx, CheckKind, CheckResult, CheckScope, CheckStatus, Registry, Target};
 use super::{Event, PlanSlot, Snapshot};
-use crate::model::{Item, ItemId, ItemKind, Plan, PlanStatus, Project, State, Triage};
+use crate::model::{Item, ItemId, ItemKind, Plan, Project, State, Triage};
 
 pub fn id(s: &str) -> ItemId {
     ItemId::parse(s).unwrap()
@@ -92,11 +92,10 @@ impl Fx {
         self
     }
 
-    pub fn plan(mut self, plan_id: &str, status: PlanStatus, checks: &[&str]) -> Fx {
+    pub fn plan(mut self, plan_id: &str, checks: &[&str]) -> Fx {
         let plan = Plan {
             id: id(plan_id),
             title: format!("Title of {plan_id}"),
-            status,
             checks: checks.iter().map(ToString::to_string).collect(),
             merge_target: None,
         };

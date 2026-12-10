@@ -114,7 +114,7 @@ mod tests {
             (
                 "not pending once orphaned",
                 base()
-                    .plan("PLAN-1", crate::model::PlanStatus::Active, &[])
+                    .plan("PLAN-1", &[])
                     .in_plan("T-1", "PLAN-1", 1)
                     .orphaned("T-1", 3)
                     .event("T-1", "revision_pending", revised(2)),

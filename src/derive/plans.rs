@@ -1,6 +1,6 @@
-//! Plan progress, computed on read. The stored status is only `draft` or
-//! `active`; `awaiting approval` and `complete` are derived, so reopening an
-//! item returns a complete plan to active progress without any write.
+//! Plan progress, computed on read. Every stored plan is active; `awaiting
+//! approval` and `complete` are derived, so reopening an item returns a
+//! complete plan to active progress without any write.
 
 use std::collections::BTreeMap;
 
@@ -8,14 +8,12 @@ use serde::Serialize;
 
 use super::ItemView;
 use super::checks::{CheckCtx, CheckOutcome, evaluate_plan};
-use crate::model::{ItemId, Plan, PlanStatus, State};
+use crate::model::{ItemId, Plan, State};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PlanProgress {
-    /// Stored `draft`: its items are not on the board yet.
-    Draft,
-    /// Stored `active`, with items still to finish.
+    /// Items still to finish.
     Active,
     /// Every item is accepted or cancelled, and a plan check hasn't passed.
     AwaitingApproval,
@@ -26,7 +24,6 @@ pub enum PlanProgress {
 impl PlanProgress {
     pub fn label(self) -> &'static str {
         match self {
-            PlanProgress::Draft => "draft",
             PlanProgress::Active => "active",
             PlanProgress::AwaitingApproval => "awaiting approval",
             PlanProgress::Complete => "complete",
@@ -72,12 +69,13 @@ pub fn plan_view(ctx: &CheckCtx<'_>, plan: &Plan, items: &BTreeMap<ItemId, ItemV
 
     let checks = evaluate_plan(ctx, plan);
     let finished = accepted + cancelled == members.len();
-    let progress = match plan.status {
-        PlanStatus::Draft => PlanProgress::Draft,
-        PlanStatus::Active if !finished => PlanProgress::Active,
+    let progress = if !finished {
+        PlanProgress::Active
+    } else if checks.iter().all(|c| c.outcome.is_pass()) {
         // A failed plan check is still awaiting approval, never complete.
-        PlanStatus::Active if checks.iter().all(|c| c.outcome.is_pass()) => PlanProgress::Complete,
-        PlanStatus::Active => PlanProgress::AwaitingApproval,
+        PlanProgress::Complete
+    } else {
+        PlanProgress::AwaitingApproval
     };
 
     PlanView {
@@ -108,10 +106,10 @@ mod tests {
         eval.plans.get(&id("PLAN-1")).unwrap().progress
     }
 
-    /// An active plan with T-1 and T-2.
+    /// A plan with T-1 and T-2.
     fn plan(checks: &[&str]) -> Fx {
         Fx::new()
-            .plan("PLAN-1", PlanStatus::Active, checks)
+            .plan("PLAN-1", checks)
             .item("T-1", |_| {})
             .item("T-2", |_| {})
             .in_plan("T-1", "PLAN-1", 1)
@@ -133,8 +131,7 @@ mod tests {
             ("a cancelled item doesn't hold up completion", plan(&[]).state("T-1", State::Done).state("T-2", State::Cancelled), Complete),
             ("an item awaiting its check holds the plan", plan(&[]).state("T-1", State::Done).item("T-2", |i| { i.state = State::Done; i.checks = vec!["tests".into()]; }), Active),
             ("reopened item: back to active", plan(&[]).state("T-1", State::Done).state("T-2", State::Open), Active),
-            ("draft stays draft", Fx::new().plan("PLAN-1", PlanStatus::Draft, &[]).state("T-1", State::Done).in_plan("T-1", "PLAN-1", 1), Draft),
-            ("empty active plan with no checks", Fx::new().plan("PLAN-1", PlanStatus::Active, &[]), Complete),
+            ("empty plan with no checks", Fx::new().plan("PLAN-1", &[]), Complete),
         ];
         for (name, fx, want) in cases {
             assert_eq!(progress(fx), want, "{name}");

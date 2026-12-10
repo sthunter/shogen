@@ -1,5 +1,6 @@
 ---
 source: tests/report.rs
+assertion_line: 104
 expression: v
 ---
 {
@@ -99,7 +100,6 @@ expression: v
     "id": "PLAN-1",
     "items": 5,
     "progress": "active",
-    "status": "active",
     "success_criteria": "- An agent starts from `shogen prompt` alone.",
     "title": "Slice fixture",
     "version": 1

@@ -3,16 +3,15 @@
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use crate::error::Error;
-use crate::model::{ItemId, Named, PlanRecord, PlanStatus, PlanVersion};
+use crate::model::{ItemId, PlanRecord, PlanVersion};
 
-const PLAN_COLS: &str = "id, title, status, checks, item_checks, merge_target, goal, constraints, \
+const PLAN_COLS: &str = "id, title, checks, item_checks, merge_target, goal, constraints, \
     non_goals, success_criteria, track, created_at, updated_at";
 
 /// A `plans` row as SQLite returns it; `into_record` parses it (see `RawItem`).
 struct RawPlan {
     id: String,
     title: String,
-    status: String,
     checks: String,
     item_checks: String,
     merge_target: Option<String>,
@@ -29,17 +28,16 @@ fn raw_plan(row: &Row<'_>) -> rusqlite::Result<RawPlan> {
     Ok(RawPlan {
         id: row.get(0)?,
         title: row.get(1)?,
-        status: row.get(2)?,
-        checks: row.get(3)?,
-        item_checks: row.get(4)?,
-        merge_target: row.get(5)?,
-        goal: row.get(6)?,
-        constraints: row.get(7)?,
-        non_goals: row.get(8)?,
-        success_criteria: row.get(9)?,
-        track: row.get(10)?,
-        created_at: row.get(11)?,
-        updated_at: row.get(12)?,
+        checks: row.get(2)?,
+        item_checks: row.get(3)?,
+        merge_target: row.get(4)?,
+        goal: row.get(5)?,
+        constraints: row.get(6)?,
+        non_goals: row.get(7)?,
+        success_criteria: row.get(8)?,
+        track: row.get(9)?,
+        created_at: row.get(10)?,
+        updated_at: row.get(11)?,
     })
 }
 
@@ -55,7 +53,6 @@ impl RawPlan {
     fn into_record(self) -> Result<PlanRecord, Error> {
         let id = ItemId::parse(&self.id).map_err(|e| corrupt(e.to_string()))?;
         Ok(PlanRecord {
-            status: PlanStatus::parse(&self.status).map_err(|e| corrupt(e.to_string()))?,
             checks: json_list(&self.checks, &format!("checks of {id}"))?,
             item_checks: json_list(&self.item_checks, &format!("item_checks of {id}"))?,
             id,
@@ -75,14 +72,13 @@ impl RawPlan {
 /// Insert a plan row. The caller checks the ID is free (first import).
 pub fn insert_plan(conn: &Connection, project_id: i64, plan: &PlanRecord) -> Result<(), Error> {
     conn.execute(
-        "INSERT INTO plans (project_id, id, title, status, checks, item_checks, merge_target,
+        "INSERT INTO plans (project_id, id, title, checks, item_checks, merge_target,
             goal, constraints, non_goals, success_criteria, track, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
         params![
             project_id,
             plan.id.to_string(),
             plan.title,
-            plan.status.as_str(),
             serde_json::to_string(&plan.checks)?,
             serde_json::to_string(&plan.item_checks)?,
             plan.merge_target,
@@ -98,8 +94,8 @@ pub fn insert_plan(conn: &Connection, project_id: i64, plan: &PlanRecord) -> Res
     Ok(())
 }
 
-/// Write a re-imported plan's header fields over the stored ones. Status and
-/// `created_at` stay as they are.
+/// Write a re-imported plan's header fields over the stored ones. `created_at`
+/// stays as it is.
 pub fn update_header(conn: &Connection, project_id: i64, plan: &PlanRecord) -> Result<(), Error> {
     conn.execute(
         "UPDATE plans SET title = ?3, checks = ?4, item_checks = ?5, merge_target = ?6,
@@ -204,22 +200,4 @@ pub fn latest_version(
             },
         )
         .optional()?)
-}
-
-/// Change a plan's status from `from` to `to`. `false` if the plan wasn't
-/// in `from` (the caller decides what that means).
-pub fn set_status(
-    conn: &Connection,
-    project_id: i64,
-    id: &ItemId,
-    from: PlanStatus,
-    to: PlanStatus,
-    now: &str,
-) -> Result<bool, Error> {
-    let changed = conn.execute(
-        "UPDATE plans SET status = ?4, updated_at = ?5
-         WHERE project_id = ?1 AND id = ?2 AND status = ?3",
-        params![project_id, id.to_string(), from.as_str(), to.as_str(), now],
-    )?;
-    Ok(changed == 1)
 }

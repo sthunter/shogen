@@ -438,8 +438,8 @@ pub fn cancel_item(
     Ok(changed == 1)
 }
 
-/// If `id` belongs to an `active` plan, return that plan's ID.
-pub fn active_plan_of_item(
+/// If `id` belongs to a plan, return that plan's ID.
+pub fn plan_of_item(
     conn: &Connection,
     project_id: i64,
     id: &ItemId,
@@ -449,7 +449,7 @@ pub fn active_plan_of_item(
             "SELECT p.id
              FROM edges e
              JOIN plans p ON p.project_id = e.project_id AND p.id = e.to_id
-             WHERE e.project_id = ?1 AND e.from_id = ?2 AND e.type = 'plan' AND p.status = 'active'",
+             WHERE e.project_id = ?1 AND e.from_id = ?2 AND e.type = 'plan'",
             params![project_id, id.to_string()],
             |r| r.get(0),
         )

@@ -1,5 +1,6 @@
 ---
 source: tests/slice.rs
+assertion_line: 148
 expression: show_json
 ---
 {
@@ -55,10 +56,6 @@ expression: show_json
         },
         {
           "ok": true,
-          "text": "plan PLAN-1 is active"
-        },
-        {
-          "ok": true,
           "text": "T-2 accepted"
         }
       ],
@@ -107,7 +104,7 @@ expression: show_json
       "upstream_transitive": []
     }
   ],
-  "sha256": "afb1af6d3cf51887dc816936951f49c8668c7ad0c7d6ce873461841d09e22121",
-  "size_chars": 1000,
-  "text": "# T-4: Risky\n\nSummary: A change that touches stored data\nKind: task. State: open. Triage: ready. Model: advanced.\nChecks: none\nRisk: high (migrates real data)\n\n## Spec\n\nMigrate the rows.\n\n## Acceptance criteria\n\n- No row is lost.\n\n## Plan: PLAN-1 v1: Slice fixture\n\n### Goal\n\nExercise the context slice: one fresh item, one with history, one high-risk item.\n\n### Constraints\n\n- No network.\n\n### Success criteria\n\n- An agent starts from `shogen prompt` alone.\n\n## Readiness: ready\n\n- [x] state is open\n- [x] triaged ready\n- [x] plan PLAN-1 is active\n- [x] T-2 accepted\n\n## Upstream\n\n### T-2: Upstream (done, accepted)\n\nLatest handoff (done, by agent-1, 3h ago):\n\n> ## Summary\n> Laid the groundwork.\n>\n> ## What changed\n> None\n>\n> ## Verification\n> None\n>\n> ## Deviations from spec\n> None\n>\n> ## Not done\n> None\n>\n> ## Follow-ups created\n> None\n>\n> ## Gotchas\n> None\n\n## Related items\n\nDownstream (these depend on this item):\n- OP-1: Sign off\n\nOthers in the plan:\n- T-1: Fresh item\n- T-3: With history\n"
+  "sha256": "90fee6dd575411c81431669a6586b2ba9e80028f52803a22559e17846ec2745b",
+  "size_chars": 972,
+  "text": "# T-4: Risky\n\nSummary: A change that touches stored data\nKind: task. State: open. Triage: ready. Model: advanced.\nChecks: none\nRisk: high (migrates real data)\n\n## Spec\n\nMigrate the rows.\n\n## Acceptance criteria\n\n- No row is lost.\n\n## Plan: PLAN-1 v1: Slice fixture\n\n### Goal\n\nExercise the context slice: one fresh item, one with history, one high-risk item.\n\n### Constraints\n\n- No network.\n\n### Success criteria\n\n- An agent starts from `shogen prompt` alone.\n\n## Readiness: ready\n\n- [x] state is open\n- [x] triaged ready\n- [x] T-2 accepted\n\n## Upstream\n\n### T-2: Upstream (done, accepted)\n\nLatest handoff (done, by agent-1, 3h ago):\n\n> ## Summary\n> Laid the groundwork.\n>\n> ## What changed\n> None\n>\n> ## Verification\n> None\n>\n> ## Deviations from spec\n> None\n>\n> ## Not done\n> None\n>\n> ## Follow-ups created\n> None\n>\n> ## Gotchas\n> None\n\n## Related items\n\nDownstream (these depend on this item):\n- OP-1: Sign off\n\nOthers in the plan:\n- T-1: Fresh item\n- T-3: With history\n"
 }

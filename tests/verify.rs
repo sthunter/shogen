@@ -29,7 +29,6 @@ impl Fixture {
         let path = f.w.root().join("plan.md");
         std::fs::write(&path, plan(verify)).unwrap();
         f.ok(&["plan", "import", path.to_str().unwrap(), "--apply"]);
-        f.ok(&["plan", "activate", "PLAN-1"]);
         f
     }
 

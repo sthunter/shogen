@@ -82,7 +82,6 @@ fn world() -> World {
         None,
         &["plan", "import", path, "--apply"],
     );
-    ok(&w, EARLIER, None, None, &["plan", "activate", "PLAN-1"]);
     w
 }
 

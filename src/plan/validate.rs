@@ -1168,9 +1168,8 @@ mod tests {
     /// stored outside any plan. `t51` sets T-51's state.
     fn reimport_snapshot(t51: State) -> Snapshot {
         use crate::derive::fixture::Fx;
-        use crate::model::PlanStatus;
         Fx::new()
-            .plan("PLAN-1", PlanStatus::Active, &[])
+            .plan("PLAN-1", &[])
             .item("T-50", |_| {})
             .item("T-51", |i| i.state = t51)
             .item("T-52", |_| {})
@@ -1203,10 +1202,9 @@ mod tests {
     #[rustfmt::skip]
     fn started_items_cycle_check_ignores_heading_order() {
         use crate::derive::fixture::Fx;
-        use crate::model::PlanStatus;
         // Started T-50 (no depends); open T-51 depends on it.
         let snap = Fx::new()
-            .plan("PLAN-1", PlanStatus::Active, &[])
+            .plan("PLAN-1", &[])
             .item("T-50", |i| i.state = State::InProgress)
             .item("T-51", |_| {})
             .in_plan("T-50", "PLAN-1", 1)
@@ -1246,7 +1244,6 @@ mod tests {
             crate::model::Plan {
                 id: ItemId::parse("PLAN-1").unwrap(),
                 title: "P".into(),
-                status: crate::model::PlanStatus::Active,
                 checks: Vec::new(),
                 merge_target: None,
             },

@@ -1,4 +1,4 @@
-//! CLI integration tests for `plan import`, `plan activate`, `plan list` and `plan show`.
+//! CLI integration tests for `plan import`, `plan list` and `plan show`.
 
 mod common;
 
@@ -377,28 +377,26 @@ fn operator_item_shows_its_waiting_items_and_needs_the_operator() {
 }
 
 #[test]
-fn apply_activate_then_ready() {
+fn apply_is_immediately_ready() {
     let w = world();
     // T-1: a standalone backlog task, so T-14 waits on something not accepted.
     run(&w, &["add", "Standalone"]);
     let path = write_plan(&w, "gated.md", GATED);
     let path_text = path.to_str().unwrap();
 
-    let (code, report) = run_json(&w, &["plan", "import", path_text, "--apply"]);
+    // Dry run writes nothing.
+    let before = counts(&w);
+    let (code, dry) = run_json(&w, &["plan", "import", path_text]);
     assert_eq!(code, 0);
-    assert_eq!(
-        (report["applied"].clone(), report["version"].clone()),
-        (json!(true), json!(1))
-    );
+    assert_eq!(dry["applied"], false);
+    assert_eq!(counts(&w), before);
 
-    // Draft: nothing from the plan is ready yet.
-    let (_, ready) = run_json(&w, &["ready"]);
-    assert_eq!(ready["items"], json!([]));
-
-    let (code, activated) = run_json(&w, &["plan", "activate", "PLAN-2"]);
-    assert_eq!(code, 0);
-    assert_eq!(activated["status"], "active");
-    assert_eq!(ids(&activated["preflight"]["operator_items"]), ["OP-5"]);
+    // Apply writes the plan directly as active; wave-0 items are immediately ready.
+    let (code, text) = run(&w, &["plan", "import", path_text, "--apply"]);
+    assert_eq!(code, 0, "{text}");
+    assert!(text.contains("Imported as version 1."), "{text}");
+    assert!(!text.contains("draft"), "{text}");
+    assert!(!text.contains("plan activate"), "{text}");
 
     // Exactly the ready-triaged items with no unmet dependency.
     let (_, ready) = run_json(&w, &["ready"]);
@@ -433,10 +431,7 @@ fn apply_activate_then_ready() {
         w.scalar("SELECT COUNT(*) FROM items WHERE kind = 'operator' AND id = 'OP-5'"),
         1
     );
-    assert_eq!(
-        w.scalar("SELECT COUNT(*) FROM plans WHERE status = 'active'"),
-        1
-    );
+    assert_eq!(w.scalar("SELECT COUNT(*) FROM plans"), 1);
     let stored_text: String = rusqlite::Connection::open(w.home.path().join("store.db"))
         .unwrap()
         .query_row(
@@ -446,7 +441,7 @@ fn apply_activate_then_ready() {
         )
         .unwrap();
     assert_eq!(stored_text, GATED);
-    assert_eq!(w.event_kinds("alpha", "PLAN-2"), ["imported", "activated"]);
+    assert_eq!(w.event_kinds("alpha", "PLAN-2"), ["imported"]);
     assert_eq!(
         w.event_kinds("alpha", "T-14"),
         ["created", "edge_added", "edge_added"]
@@ -462,17 +457,9 @@ fn apply_activate_then_ready() {
         (4, json!("plan_owned"))
     );
 
-    // Activating again is refused.
+    // `plan activate` is removed: clap rejects it as an unknown subcommand.
     let (code, err) = run_json(&w, &["plan", "activate", "PLAN-2"]);
-    assert_eq!(
-        (code, err["error"]["code"].clone()),
-        (4, json!("invalid_transition"))
-    );
-    let (code, err) = run_json(&w, &["plan", "activate", "PLAN-9"]);
-    assert_eq!(
-        (code, err["error"]["code"].clone()),
-        (3, json!("plan_not_found"))
-    );
+    assert_eq!((code, err["error"]["code"].clone()), (2, json!("usage")));
 
     // list and show.
     let (_, list) = run(&w, &["plan", "list"]);

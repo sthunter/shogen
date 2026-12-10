@@ -1,5 +1,5 @@
-//! Plans: import and re-import (dry run and `--apply`), activation, export,
-//! and the `plan list` and `plan show` views.
+//! Plans: import and re-import (dry run and `--apply`), export, and the
+//! `plan list` and `plan show` views.
 //!
 //! `parse` turns Markdown into a `ParsedPlan`, `validate` turns that into a
 //! `PlanSpec` plus every problem, and this module builds the preflight and
@@ -31,8 +31,8 @@ use crate::derive::{Snapshot, evaluate};
 use crate::error::Error;
 use crate::model::edges::EdgeType;
 use crate::model::{
-    Item, ItemId, ItemKind, ModelClass, Named, NewItem, OPERATOR, PlanRecord, PlanStatus,
-    PlanVersion, Project, Risk, State, Triage, plan_transition, plan_verbs_from, time,
+    Item, ItemId, ItemKind, ModelClass, Named, NewItem, OPERATOR, PlanRecord, PlanVersion, Project,
+    Risk, State, Triage, time,
 };
 use crate::store::snapshot::{load_snapshot, load_snapshot_in_tx, probe_git};
 use crate::store::{Store, edges, events, items, plans};
@@ -118,7 +118,7 @@ pub struct NewId {
 
 // ----------------------------------------------------------------- preflight
 
-/// What the operator should see before a plan is imported or activated.
+/// What the operator should see before a plan is imported.
 #[derive(Debug, Clone, Serialize)]
 pub struct Preflight {
     pub plan_checks: Vec<String>,
@@ -654,7 +654,6 @@ fn write_plan(
         &PlanRecord {
             id: plan_id.clone(),
             title: header.title.clone(),
-            status: PlanStatus::Draft,
             checks: header.checks.clone(),
             item_checks: header.item_checks.clone(),
             merge_target: header.merge_target.clone(),
@@ -778,7 +777,7 @@ fn add_edge(
     Ok(())
 }
 
-// ------------------------------------------------------------------ activate
+// ------------------------------------------------------------------ stored
 
 /// The plan's members in plan order, orphaned ones included when asked.
 fn members<'a>(snapshot: &'a Snapshot, plan: &ItemId, orphaned: bool) -> Vec<&'a Item> {
@@ -841,67 +840,6 @@ fn stored_header(record: &PlanRecord, version: Option<&PlanVersion>) -> PlanHead
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
-pub struct Activated {
-    pub id: ItemId,
-    pub status: PlanStatus,
-    pub preflight: Preflight,
-}
-
-/// `plan activate <id>`: the same preflight as the dry run, then `draft` to
-/// `active`. No confirmation. An active plan can't be activated again.
-pub fn activate(
-    store: &mut Store,
-    project: &Project,
-    id: &ItemId,
-    actor: &str,
-    now: Timestamp,
-) -> Result<Activated, Error> {
-    let git = probe_git(store.conn(), project)?;
-    store.write(|tx| {
-        let record = plans::find_plan(tx, project.id, id)?
-            .ok_or_else(|| Error::PlanNotFound { id: id.to_string() })?;
-        let verb = "activate";
-        let refused = |state: PlanStatus| Error::InvalidTransition {
-            id: id.to_string(),
-            verb,
-            state: state.as_str(),
-            allowed: plan_verbs_from(state),
-        };
-        let to = plan_transition(verb, record.status).ok_or_else(|| refused(record.status))?;
-        let version = plans::latest_version(tx, project.id, id)?;
-        let snapshot = load_snapshot_in_tx(tx, project, &git)?;
-        let spec = PlanSpec {
-            header: stored_header(&record, version.as_ref()),
-            items: stored_items(&snapshot, id),
-            new_ids: Vec::new(),
-        };
-        let now = time::format(now);
-        // Compare-and-set on the status just read. Inside `BEGIN IMMEDIATE`
-        // nothing else can change it in between, but if the row didn't match,
-        // write nothing rather than an `activated` event for a plan that
-        // isn't active.
-        if !plans::set_status(tx, project.id, id, record.status, to, &now)? {
-            return Err(refused(record.status));
-        }
-        events::insert(
-            tx,
-            project.id,
-            Some(&id.to_string()),
-            "activated",
-            actor,
-            &json!({}),
-            &now,
-        )?;
-        let waves = spec_waves(&spec, &snapshot);
-        Ok(Activated {
-            id: id.clone(),
-            status: to,
-            preflight: preflight(&spec, &waves),
-        })
-    })
-}
-
 // ------------------------------------------------------------------ approve
 
 #[derive(Debug, Clone, Serialize)]
@@ -935,17 +873,8 @@ pub fn approve(
     // Taken before the write lock: a done, merged item must read as accepted.
     let git = probe_git(store.conn(), project)?;
     store.write(|tx| {
-        let record = plans::find_plan(tx, project.id, id)?
+        let _record = plans::find_plan(tx, project.id, id)?
             .ok_or_else(|| Error::PlanNotFound { id: id.to_string() })?;
-        let verb = "approve";
-        if plan_transition(verb, record.status).is_none() {
-            return Err(Error::InvalidTransition {
-                id: id.to_string(),
-                verb,
-                state: record.status.as_str(),
-                allowed: plan_verbs_from(record.status),
-            });
-        }
         let snapshot = load_snapshot_in_tx(tx, project, &git)?;
         let eval = evaluate(&snapshot, registry, now);
         let unfinished: Vec<String> = snapshot
@@ -996,7 +925,6 @@ pub fn approve(
 pub struct PlanSummary {
     pub id: ItemId,
     pub title: String,
-    pub status: PlanStatus,
     pub progress: PlanProgress,
     pub version: Option<u32>,
     pub items: usize,
@@ -1057,8 +985,7 @@ fn summarize(
     Ok(PlanSummary {
         id: record.id.clone(),
         title: record.title.clone(),
-        status: record.status,
-        progress: view.map_or(PlanProgress::Draft, |v| v.progress),
+        progress: view.map_or(PlanProgress::Active, |v| v.progress),
         version: plans::latest_version(conn, project.id, &record.id)?.map(|v| v.version),
         items: view.map_or(0, |v| v.items),
         accepted: view.map_or(0, |v| v.accepted),
