@@ -92,6 +92,7 @@ fn concurrent_claims_pick_one_winner_and_give_loser_already_claimed() {
                 depends: vec![],
                 from: None,
                 track: None,
+                item_type: None,
                 model: None,
             },
             "operator",
@@ -166,8 +167,13 @@ fn concurrent_claims_pick_one_winner_and_give_loser_already_claimed() {
 #[test]
 fn claim_checks_already_claimed_before_readiness() {
     let w = world();
-    run_json(&w, None, None, &["add", "upstream"]); // T-1
-    run_json(&w, None, None, &["add", "child", "--depends", "T-1"]); // T-2
+    run_json(&w, None, None, &["backlog", "add", "upstream"]); // T-1
+    run_json(
+        &w,
+        None,
+        None,
+        &["backlog", "add", "child", "--depends", "T-1"],
+    ); // T-2
     // Put T-2 in_progress with an open upstream so readiness would fail if
     // checked before state.
     w.sql(
@@ -191,8 +197,13 @@ fn claim_checks_already_claimed_before_readiness() {
 #[test]
 fn claim_refuses_not_ready_and_invalid_states() {
     let w = world();
-    run_json(&w, None, None, &["add", "first"]); // T-1 (standalone, unblocked)
-    run_json(&w, None, None, &["add", "second", "--depends", "T-1"]); // T-2
+    run_json(&w, None, None, &["backlog", "add", "first"]); // T-1 (standalone, unblocked)
+    run_json(
+        &w,
+        None,
+        None,
+        &["backlog", "add", "second", "--depends", "T-1"],
+    ); // T-2
 
     let before = events(&w);
     // Standalone item with open upstream -> not_ready with upstream line.
@@ -236,7 +247,12 @@ fn claim_refuses_not_ready_and_invalid_states() {
 #[test]
 fn operator_item_enforces_operator_only_on_claim_release_and_done() {
     let w = world();
-    run_json(&w, None, None, &["add", "Cutover", "--kind", "operator"]); // OP-1
+    run_json(
+        &w,
+        None,
+        None,
+        &["backlog", "add", "Cutover", "--kind", "operator"],
+    ); // OP-1
 
     // Agent session cannot claim OP-1.
     let before = events(&w);
@@ -294,8 +310,8 @@ fn operator_item_enforces_operator_only_on_claim_release_and_done() {
 #[test]
 fn done_and_release_handoff_rules_and_missing_heading_warning() {
     let w = world();
-    run_json(&w, None, None, &["add", "Work"]); // T-1
-    run_json(&w, None, None, &["add", "Work two"]); // T-2
+    run_json(&w, None, None, &["backlog", "add", "Work"]); // T-1
+    run_json(&w, None, None, &["backlog", "add", "Work two"]); // T-2
     run_json(&w, Some("agent-1"), None, &["claim", "T-1"]);
 
     // Agent session without handoff fails with handoff_required (exit 5).
@@ -402,7 +418,7 @@ fn done_and_release_handoff_rules_and_missing_heading_warning() {
 #[test]
 fn note_records_all_user_kinds_and_supports_stdin() {
     let w = world();
-    run_json(&w, None, None, &["add", "Task"]); // T-1
+    run_json(&w, None, None, &["backlog", "add", "Task"]); // T-1
 
     // Default kind is progress.
     let (code, v) = run_json(&w, Some("agent-1"), None, &["note", "T-1", "halfway"]);
@@ -472,7 +488,7 @@ fn note_records_all_user_kinds_and_supports_stdin() {
 #[test]
 fn triage_subcommand_is_removed() {
     let w = world();
-    run_json(&w, None, None, &["add", "one"]); // T-1
+    run_json(&w, None, None, &["backlog", "add", "one"]); // T-1
     let (code, v) = run_json(&w, None, None, &["triage", "T-1", "ready"]);
     assert_eq!(code, 2);
     assert_eq!(v["error"]["code"], "usage");
@@ -486,7 +502,7 @@ fn cancel_reason_rules_and_atomicity() {
            (1, 'PLAN-2', 'Active', 't', 't');",
     );
     for i in 1..=7 {
-        run_json(&w, None, None, &["add", &format!("item {i}")]);
+        run_json(&w, None, None, &["backlog", "add", &format!("item {i}")]);
     }
     // T-1, T-2: standalone open
     // T-4: open in plan
@@ -562,7 +578,7 @@ fn cancel_reason_rules_and_atomicity() {
 #[test]
 fn done_with_pending_check_is_not_yet_accepted() {
     let w = world();
-    run_json(&w, None, None, &["add", "Checked task"]); // T-1
+    run_json(&w, None, None, &["backlog", "add", "Checked task"]); // T-1
     // Attach an unimplemented check (`code-review`), which evaluates as pending.
     w.sql("UPDATE items SET checks = '[\"code-review\"]' WHERE id = 'T-1'");
     run_json(&w, Some("agent-1"), None, &["claim", "T-1"]);
@@ -584,7 +600,7 @@ fn done_with_pending_check_is_not_yet_accepted() {
 #[test]
 fn edge_cases_bad_inputs_flag_positions_and_shared_clock() {
     let w = world();
-    run_json(&w, None, None, &["add", "Task"]); // T-1
+    run_json(&w, None, None, &["backlog", "add", "Task"]); // T-1
 
     // Missing items return item_not_found (exit 3); bad refs return bad_ref (exit 2).
     for args in [
@@ -699,8 +715,8 @@ fn edge_cases_bad_inputs_flag_positions_and_shared_clock() {
 #[test]
 fn lifecycle_text_snapshot() {
     let w = world();
-    run_json(&w, None, None, &["add", "Ship lifecycle"]); // T-1
-    run_json(&w, None, None, &["add", "Extra"]); // T-2
+    run_json(&w, None, None, &["backlog", "add", "Ship lifecycle"]); // T-1
+    run_json(&w, None, None, &["backlog", "add", "Extra"]); // T-2
 
     let (_, claim_text) = run_text(&w, Some("agent-1"), None, &["claim", "T-1"]);
     let (_, note_text) = run_text(
@@ -733,8 +749,8 @@ fn lifecycle_text_snapshot() {
 #[test]
 fn lifecycle_json_snapshot() {
     let w = world();
-    run_json(&w, None, None, &["add", "Ship lifecycle"]); // T-1
-    run_json(&w, None, None, &["add", "Extra"]); // T-2
+    run_json(&w, None, None, &["backlog", "add", "Ship lifecycle"]); // T-1
+    run_json(&w, None, None, &["backlog", "add", "Extra"]); // T-2
 
     let (_, claim) = run_json(&w, Some("agent-1"), None, &["claim", "T-1"]);
     let (_, note) = run_json(

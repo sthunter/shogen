@@ -789,6 +789,7 @@ mod tests {
             risk: None,
             risk_reason: None,
             track: None,
+            item_type: None,
             model_class: None,
             owner: None,
             claimed_at: None,

@@ -202,7 +202,15 @@ fn protocol_names_only_real_commands() {
         all.extend(named_commands(&ok(&w, NOW, None, None, &["prompt", id])));
     }
     let paths: BTreeSet<String> = all.iter().map(|n| n.path.join(" ")).collect();
-    for expected in ["claim", "show", "note", "done", "release", "plan show"] {
+    for expected in [
+        "claim",
+        "show",
+        "note",
+        "backlog add",
+        "done",
+        "release",
+        "plan show",
+    ] {
         assert!(
             paths.contains(expected),
             "the prompt names `shogen {expected}`: {paths:?}"
@@ -370,4 +378,34 @@ fn show_and_prompt_report_unknown_items() {
         let (code, _) = run_at(&w, NOW, None, None, &[cmd, "PLAN-1"]);
         assert_eq!(code, 2, "{cmd} PLAN-1 is a bad ref");
     }
+}
+
+#[test]
+fn show_includes_item_type_in_text_and_json() {
+    let w = world();
+    ok(
+        &w,
+        NOW,
+        None,
+        None,
+        &[
+            "backlog",
+            "add",
+            "Fix bug",
+            "--type",
+            "fix",
+            "--summary",
+            "Repro crash",
+        ],
+    );
+    let show_text = ok(&w, NOW, None, None, &["show", "T-5"]);
+    assert!(show_text.contains("\nType: fix\n"), "{show_text}");
+    let show_json = json(&w, &["show", "T-5"]);
+    assert_eq!(show_json["sections"][0]["type"], "fix");
+
+    // Untyped items omit the `Type:` line in text and emit `"type": null` in JSON.
+    let plain_text = ok(&w, NOW, None, None, &["show", "T-1"]);
+    assert!(!plain_text.contains("\nType:"), "{plain_text}");
+    let plain_json = json(&w, &["show", "T-1"]);
+    assert_eq!(plain_json["sections"][0]["type"], Value::Null);
 }

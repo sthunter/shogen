@@ -23,8 +23,8 @@ fn open_creates_private_home_and_migrates_to_the_latest_version() {
 
     assert!(home.join("store.db").is_file());
     assert!(home.join("backups").is_dir());
-    assert_eq!(store.schema_version().unwrap(), 4);
-    assert_eq!(Store::latest_schema_version(), 4);
+    assert_eq!(store.schema_version().unwrap(), 5);
+    assert_eq!(Store::latest_schema_version(), 5);
     #[cfg(unix)]
     {
         assert_eq!(mode(&home), 0o700, "home mode");
@@ -64,7 +64,7 @@ fn reopening_is_a_no_op() {
     let tmp = TempDir::new().unwrap();
     drop(Store::open(tmp.path()).unwrap());
     let store = Store::open(tmp.path()).unwrap();
-    assert_eq!(store.schema_version().unwrap(), 4);
+    assert_eq!(store.schema_version().unwrap(), 5);
     assert_eq!(
         std::fs::read_dir(tmp.path().join("backups"))
             .unwrap()
@@ -350,7 +350,7 @@ fn columns(store: &Store, table: &str) -> Vec<String> {
 fn schema_has_the_revision_7_columns_and_none_of_the_removed_ones() {
     let tmp = TempDir::new().unwrap();
     let store = Store::open(tmp.path()).unwrap();
-    assert_eq!(store.schema_version().unwrap(), 4);
+    assert_eq!(store.schema_version().unwrap(), 5);
 
     let items = columns(&store, "items");
     for want in [
@@ -362,6 +362,7 @@ fn schema_has_the_revision_7_columns_and_none_of_the_removed_ones() {
         "claimed_at",
         "source_plan_version",
         "verify",
+        "item_type",
     ] {
         assert!(items.iter().any(|c| c == want), "items lacks {want}");
     }

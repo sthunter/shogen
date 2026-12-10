@@ -244,7 +244,11 @@ fn standalone_items_and_operator_items_stay_in_backlog_while_claim_checks_deps()
         .assert()
         .success();
     assert_eq!(
-        run(&w, &["--project", "alpha", "add", "Standalone root"]).0,
+        run(
+            &w,
+            &["--project", "alpha", "backlog", "add", "Standalone root"]
+        )
+        .0,
         0
     ); // T-1
     assert_eq!(
@@ -253,6 +257,7 @@ fn standalone_items_and_operator_items_stay_in_backlog_while_claim_checks_deps()
             &[
                 "--project",
                 "alpha",
+                "backlog",
                 "add",
                 "Standalone dependent",
                 "--depends",
@@ -268,6 +273,7 @@ fn standalone_items_and_operator_items_stay_in_backlog_while_claim_checks_deps()
             &[
                 "--project",
                 "alpha",
+                "backlog",
                 "add",
                 "Publish crate",
                 "--kind",
@@ -325,7 +331,7 @@ fn next_with_nothing_ready_is_null() {
         .success();
     // A backlog item is never ready.
     w.shogen(&w.root())
-        .args(["--project", "empty", "add", "Idea"])
+        .args(["--project", "empty", "backlog", "add", "Idea"])
         .assert()
         .success();
     let (code, value) = run_json(&w, &["--project", "empty", "next"]);
@@ -349,4 +355,117 @@ fn bad_shogen_now_is_a_usage_error() {
     assert_eq!(out.status.code(), Some(2));
     let value: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(value["error"]["code"], "usage");
+}
+
+#[test]
+fn top_level_add_is_removed_and_backlog_supports_type_column_and_filter() {
+    let w = World::new();
+    w.shogen(&w.root())
+        .args(["project", "create", "alpha"])
+        .assert()
+        .success();
+
+    // Top-level `shogen add` is removed.
+    let (code, err) = run_json(&w, &["--project", "alpha", "add", "Nope"]);
+    assert_eq!(code, 2);
+    assert_eq!(err["error"]["code"], "usage");
+
+    // Passing --type before `backlog add` is rejected as usage.
+    let (code, err) = run_json(
+        &w,
+        &[
+            "--project",
+            "alpha",
+            "backlog",
+            "--type",
+            "fix",
+            "add",
+            "Bad",
+        ],
+    );
+    assert_eq!(code, 2);
+    assert_eq!(err["error"]["code"], "usage");
+
+    // Untyped backlog items omit the type column.
+    assert_eq!(
+        run(&w, &["--project", "alpha", "backlog", "add", "Plain one"]).0,
+        0
+    ); // T-1
+    let (_, plain_text) = run(&w, &["--project", "alpha", "backlog"]);
+    assert_eq!(plain_text, "T-1  Plain one\n");
+
+    // Adding typed items displays an aligned type column right after ID and
+    // preserves blank space for untyped rows.
+    assert_eq!(
+        run(
+            &w,
+            &[
+                "--project",
+                "alpha",
+                "backlog",
+                "add",
+                "Fix crash",
+                "--type",
+                "  fix  ",
+                "--depends",
+                "T-1",
+            ]
+        )
+        .0,
+        0
+    ); // T-2
+    assert_eq!(
+        run(
+            &w,
+            &[
+                "--project",
+                "alpha",
+                "backlog",
+                "add",
+                "Explore TUI",
+                "--type",
+                "spike",
+                "--from",
+                "T-1",
+            ]
+        )
+        .0,
+        0
+    ); // T-3
+
+    let (_, typed_text) = run(&w, &["--project", "alpha", "backlog"]);
+    assert_eq!(
+        typed_text,
+        concat!(
+            "T-1         Plain one\n",
+            "T-2  fix    Fix crash     needs T-1\n",
+            "T-3  spike  Explore TUI               from T-1\n",
+        )
+    );
+
+    // Narrow COLUMNS accounts for the type column width when truncating summary.
+    let narrow_out = w
+        .shogen(&w.root())
+        .env("COLUMNS", "40")
+        .args(["--project", "alpha", "backlog"])
+        .output()
+        .unwrap();
+    assert_eq!(narrow_out.status.code(), Some(0));
+    let narrow = String::from_utf8(narrow_out.stdout).unwrap();
+    assert!(narrow.contains("T-2  fix  "), "{narrow}");
+
+    // `backlog --json` includes `"type"` on every row.
+    let (_, all_json) = run_json(&w, &["--project", "alpha", "backlog"]);
+    assert_eq!(all_json["items"][0]["type"], Value::Null);
+    assert_eq!(all_json["items"][1]["type"], "fix");
+    assert_eq!(all_json["items"][2]["type"], "spike");
+
+    // `backlog --type <t>` filters by exact match.
+    let (_, fix_json) = run_json(&w, &["--project", "alpha", "backlog", "--type", "fix"]);
+    assert_eq!(ids(&fix_json["items"]), ["T-2"]);
+    let (_, fix_text) = run(&w, &["--project", "alpha", "backlog", "--type", "fix"]);
+    assert_eq!(fix_text, "T-2  fix  Fix crash   needs T-1\n");
+
+    let (_, missing_text) = run(&w, &["--project", "alpha", "backlog", "--type", "chore"]);
+    assert_eq!(missing_text, "The backlog is empty.\n");
 }

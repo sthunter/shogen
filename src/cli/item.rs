@@ -53,6 +53,9 @@ pub struct AddArgs {
     pub from: Option<String>,
     #[arg(long)]
     pub track: Option<String>,
+    /// Free-text classification (e.g. fix, chore, idea, spike).
+    #[arg(long = "type", value_name = "TEXT")]
+    pub item_type: Option<String>,
     /// The recommended implementer class.
     #[arg(long, value_parser = names::<ModelClass>())]
     pub model: Option<String>,
@@ -77,6 +80,9 @@ pub struct EditArgs {
     /// New track; an empty value clears it.
     #[arg(long)]
     pub track: Option<String>,
+    /// New free-text type; an empty value clears it.
+    #[arg(long = "type", value_name = "TEXT")]
+    pub item_type: Option<String>,
     #[arg(long, value_parser = names::<ModelClass>())]
     pub model: Option<String>,
     /// Add dependencies by item ID. Comma-separated or repeated.
@@ -100,6 +106,9 @@ pub struct ListArgs {
     pub plan: Option<String>,
     #[arg(long)]
     pub track: Option<String>,
+    /// Only items with this type.
+    #[arg(long = "type", value_name = "TEXT")]
+    pub item_type: Option<String>,
     #[arg(long, value_parser = names::<ModelClass>())]
     pub model: Option<String>,
 }
@@ -182,6 +191,7 @@ pub fn add(store: &mut Store, ctx: &Ctx<'_>, args: &AddArgs) -> Result<String, E
             depends,
             from,
             track: args.track.clone(),
+            item_type: args.item_type.clone(),
             model,
         },
         &ctx.actor(args.actor.actor.as_deref()),
@@ -222,6 +232,7 @@ pub fn edit(store: &mut Store, ctx: &Ctx<'_>, args: &EditArgs) -> Result<String,
             spec,
             criteria,
             track: args.track.clone(),
+            item_type: args.item_type.clone(),
             model,
             add_depends,
             remove_depends,
@@ -249,6 +260,7 @@ pub fn list(store: &Store, ctx: &Ctx<'_>, args: &ListArgs) -> Result<String, Err
         state: parse_opt::<State>(&args.state)?,
         plan: args.plan.as_deref().map(ItemId::parse_plan).transpose()?,
         track: args.track.clone(),
+        item_type: args.item_type.clone(),
         model: parse_opt::<ModelClass>(&args.model)?,
     };
     let items = item::list(store, &project, &filter)?;
@@ -396,6 +408,8 @@ pub struct ListRow {
     pub title: String,
     pub summary: Option<String>,
     pub track: Option<String>,
+    #[serde(rename = "type")]
+    pub item_type: Option<String>,
     pub model: Option<ModelClass>,
 }
 
@@ -408,6 +422,7 @@ impl ListRow {
             title: item.title,
             summary: item.summary,
             track: item.track,
+            item_type: item.item_type,
             model: item.model_class,
         }
     }
@@ -487,9 +502,10 @@ impl Render for ShowRaw {
                 item.state.as_str()
             ),
             format!(
-                "model: {}  track: {}  checks: {}",
+                "model: {}  track: {}  type: {}  checks: {}",
                 item.model_class.map_or("-", |m| m.as_str()),
                 dash(&item.track),
+                dash(&item.item_type),
                 if item.checks.is_empty() {
                     "-".to_string()
                 } else {

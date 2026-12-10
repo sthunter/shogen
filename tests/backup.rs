@@ -66,7 +66,7 @@ fn backup_keeps_only_the_newest_copies_and_each_opens() {
         let version: u32 = conn
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(version, 4);
+        assert_eq!(version, 5);
         let projects: i64 = conn
             .query_row("SELECT count(*) FROM projects", [], |r| r.get(0))
             .unwrap();
@@ -86,7 +86,7 @@ fn backup_writes_a_copy_named_like_the_migration_backups() {
         .to_string_lossy()
         .into_owned();
     assert!(
-        name.starts_with("store-v4-") && name.ends_with(".db"),
+        name.starts_with("store-v5-") && name.ends_with(".db"),
         "{name}"
     );
     assert_eq!(value["removed"].as_array().unwrap().len(), 0);

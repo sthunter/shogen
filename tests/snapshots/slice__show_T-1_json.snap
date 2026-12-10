@@ -18,7 +18,8 @@ expression: show_json
       "spec": "Write the thing.",
       "state": "open",
       "summary": "An item nothing has happened to yet",
-      "title": "Fresh item"
+      "title": "Fresh item",
+      "type": null
     },
     {
       "constraints": {

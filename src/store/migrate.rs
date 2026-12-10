@@ -32,6 +32,10 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
         version: 4,
         sql: include_str!("../../migrations/0004_drop_triage.sql"),
     },
+    Migration {
+        version: 5,
+        sql: include_str!("../../migrations/0005_item_type.sql"),
+    },
 ];
 
 /// The schema version this build expects.
@@ -390,5 +394,60 @@ mod tests {
             assert!(view.readiness.ready, "{id} ready");
             assert_eq!(view.placement, Placement::Backlog, "{id}");
         }
+    }
+
+    #[test]
+    fn v4_store_upgrades_to_v5_with_null_item_type() {
+        use crate::model::{ItemId, Project};
+        use crate::store::items::find_item;
+        use crate::store::snapshot::load_snapshot;
+
+        let (_dir, mut conn, backups) = setup();
+        migrate(&mut conn, &MIGRATIONS[..4], &backups).unwrap();
+        assert_eq!(user_version(&conn).unwrap(), 4);
+
+        conn.execute_batch(
+            "INSERT INTO projects (name, created_at) VALUES ('p', '2026-11-23T00:00:00.000Z');
+             INSERT INTO items (project_id, id, kind, title, state, created_at, updated_at)
+             VALUES (1, 'T-1', 'task', 'Existing item', 'open', '2026-11-23T00:00:00.000Z', '2026-11-23T00:00:00.000Z');",
+        )
+        .unwrap();
+
+        migrate(&mut conn, MIGRATIONS, &backups).unwrap();
+        assert_eq!(user_version(&conn).unwrap(), latest_version(MIGRATIONS));
+
+        // Backup written before migrating from v4.
+        let files = backup_files(&backups);
+        assert_eq!(files.len(), 1, "expected one backup, got {files:?}");
+        let name = files[0].file_name().unwrap().to_string_lossy().into_owned();
+        assert!(
+            name.starts_with("store-v4-") && name.ends_with(".db"),
+            "{name}"
+        );
+
+        let has_col: i64 = conn
+            .query_row(
+                "SELECT count(*) FROM pragma_table_info('items') WHERE name = 'item_type'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(has_col, 1);
+
+        let item = find_item(&conn, 1, &ItemId::parse("T-1").unwrap())
+            .unwrap()
+            .unwrap();
+        assert_eq!(item.item_type, None);
+
+        let project = Project {
+            id: 1,
+            name: "p".to_string(),
+            created_at: "2026-11-23T00:00:00.000Z".to_string(),
+        };
+        let snap = load_snapshot(&conn, &project).unwrap();
+        assert_eq!(
+            snap.item(&ItemId::parse("T-1").unwrap()).unwrap().item_type,
+            None
+        );
     }
 }

@@ -10,6 +10,8 @@ use crate::model::ItemId;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct BacklogRow {
     pub id: ItemId,
+    #[serde(rename = "type")]
+    pub item_type: Option<String>,
     pub title: String,
     pub summary: Option<String>,
     /// Dependencies that are not accepted yet, in ID order.
@@ -41,6 +43,7 @@ pub fn backlog(snapshot: &Snapshot, eval: &Evaluation) -> Vec<BacklogRow> {
             needs.sort();
             BacklogRow {
                 id: item.id.clone(),
+                item_type: item.item_type.clone(),
                 title: item.title.clone(),
                 summary: item.summary.clone(),
                 needs,

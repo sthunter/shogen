@@ -350,6 +350,7 @@ mod tests {
             risk: None,
             risk_reason: None,
             track: None,
+            item_type: None,
             model_class: None,
             owner: (state == State::InProgress).then(|| "agent-1".to_string()),
             claimed_at: (state == State::InProgress)

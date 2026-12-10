@@ -131,6 +131,9 @@ fn item_section(item: &ItemSection) -> String {
         item.state.as_str(),
         or_none(item.model.map(|m| m.as_str())),
     ));
+    if let Some(item_type) = &item.item_type {
+        lines.push(format!("Type: {item_type}"));
+    }
     lines.push(checks_line(&item.checks));
     if let Some(origin) = &item.from {
         lines.push(format!("From: {origin}"));
@@ -524,7 +527,7 @@ fn protocol(slice: &Slice) -> String {
         "   - `gap`: something missing that stops the work.".to_string(),
         format!(
             "   An idea you capture while working this item, for later, goes in with \
-             `shogen add \"<title>\" --from {id}`; don't act on it."
+             `shogen backlog add \"<title>\" --from {id}` (optional `--type <type>`); don't act on it."
         ),
         if declares_verify(slice) {
             format!(
@@ -541,10 +544,11 @@ fn protocol(slice: &Slice) -> String {
         ),
         String::new(),
         format!(
-            "**Keep going.** When you hit a question you can't settle, record it and the \
-             assumption you're proceeding on with `shogen note {id} --kind assumption`, then \
-             continue. Don't stop to wait for the operator, and don't add gates. If something \
-             missing truly stops the work, record a `gap` note and release with a handoff."
+            "**Keep going.** Decide within your item and record an `assumption` note \
+             (`shogen note {id} --kind assumption`) rather than stopping. Ask the operator only \
+             when a choice is hard to undo, visible outside the project, or changes scope or \
+             intent, and state your recommendation. If something missing truly stops the work, \
+             record a `gap` note and release with a handoff."
         ),
         String::new(),
         "**Verification.** Under the handoff's Verification heading, report what you actually \

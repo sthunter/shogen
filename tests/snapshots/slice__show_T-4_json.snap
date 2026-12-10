@@ -18,7 +18,8 @@ expression: show_json
       "spec": "Migrate the rows.",
       "state": "open",
       "summary": "A change that touches stored data",
-      "title": "Risky"
+      "title": "Risky",
+      "type": null
     },
     {
       "constraints": {

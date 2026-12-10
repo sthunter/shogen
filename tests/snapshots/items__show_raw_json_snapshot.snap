@@ -48,6 +48,7 @@ expression: v
     "summary": "One line about it",
     "title": "The task",
     "track": "core",
+    "type": null,
     "updated_at": "[time]"
   }
 }

@@ -97,6 +97,8 @@ pub struct ItemSection {
     pub risk: Option<Risk>,
     pub risk_reason: Option<String>,
     pub model: Option<ModelClass>,
+    #[serde(rename = "type")]
+    pub item_type: Option<String>,
     pub spec: String,
     pub criteria: String,
     /// The item this one was attached to. Left out of JSON when standalone.
@@ -269,6 +271,7 @@ pub fn build(loaded: &Loaded, id: &ItemId) -> Result<Slice, Error> {
         risk: item.risk,
         risk_reason: item.risk_reason.clone(),
         model: item.model_class,
+        item_type: item.item_type.clone(),
         spec: item.spec.clone(),
         criteria: item.criteria.clone(),
         from: snapshot.from_of.get(id).cloned(),

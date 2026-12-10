@@ -87,11 +87,11 @@ Others in the plan:
    - `finding`: something you learned that the next session should know;
    - `assumption`: a question you couldn't settle, and the assumption you went ahead on;
    - `gap`: something missing that stops the work.
-   An idea you capture while working this item, for later, goes in with `shogen add "<title>" --from T-4`; don't act on it.
+   An idea you capture while working this item, for later, goes in with `shogen backlog add "<title>" --from T-4` (optional `--type <type>`); don't act on it.
 4. Commit your work.
 5. Finish with `shogen done T-4 --handoff -`, with the handoff on stdin. If you have to stop before you're done, use `shogen release T-4 --handoff -` instead.
 
-**Keep going.** When you hit a question you can't settle, record it and the assumption you're proceeding on with `shogen note T-4 --kind assumption`, then continue. Don't stop to wait for the operator, and don't add gates. If something missing truly stops the work, record a `gap` note and release with a handoff.
+**Keep going.** Decide within your item and record an `assumption` note (`shogen note T-4 --kind assumption`) rather than stopping. Ask the operator only when a choice is hard to undo, visible outside the project, or changes scope or intent, and state your recommendation. If something missing truly stops the work, record a `gap` note and release with a handoff.
 
 **Verification.** Under the handoff's Verification heading, report what you actually ran, one line per acceptance criterion: the command or check, its result, or `skipped` with the reason. Report what you ran, not what should pass.
 
