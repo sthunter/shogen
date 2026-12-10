@@ -35,7 +35,6 @@ impl Fixture {
         f.w.sql(&format!(
             "UPDATE items SET checks = '{checks}' WHERE id = 'T-1'"
         ));
-        f.ok(&["triage", "T-1", "ready"]);
         f
     }
 
@@ -344,7 +343,6 @@ fn a_project_with_no_repo_makes_no_git_calls() {
         .assert()
         .success();
     run(&["add", "Work"], None);
-    run(&["triage", "T-1", "ready"], None);
     run(&["claim", "T-1"], None);
     run(&["done", "T-1", "--handoff", "-"], Some(handoff()));
     run(&["show", "T-1"], None);
@@ -372,7 +370,6 @@ fn a_project_with_no_repo_makes_no_git_calls() {
 fn an_operator_item_can_be_done_with_a_dirty_tree() {
     let f = Fixture::new(r#"["commit"]"#);
     f.ok(&["add", "Review", "--kind", "operator"]);
-    f.ok(&["triage", "OP-1", "ready"]);
     f.ok(&["claim", "OP-1"]);
     std::fs::write(f.repo.join("wip.txt"), "wip").unwrap();
     let mut cmd = f.w.shogen(&f.repo);
@@ -408,7 +405,6 @@ fn a_claim_before_the_first_commit_still_passes_commit_after_one() {
     let f = Fixture { w, repo };
     f.ok(&["add", "Work"]);
     f.w.sql(r#"UPDATE items SET checks = '["commit"]' WHERE id = 'T-1'"#);
-    f.ok(&["triage", "T-1", "ready"]);
     f.ok(&["claim", "T-1"]);
     f.commit("first.txt");
     let done = f.ok_done(&[]);
@@ -426,7 +422,6 @@ fn merged_upstream() -> Fixture {
            INSERT INTO edges (project_id, from_id, to_id, type, attrs, created_at)
            VALUES (1, 'T-2', 'T-1', 'depends', '{}', 't');"#,
     );
-    f.ok(&["triage", "T-2", "ready"]);
     git(&f.repo, &["checkout", "-q", "-b", "task/T-1-work"]);
     f.ok(&["claim", "T-1"]);
     f.commit("a.txt");

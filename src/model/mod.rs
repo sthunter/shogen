@@ -11,7 +11,7 @@ pub mod time;
 pub mod transitions;
 
 pub use id::{ItemId, Prefix};
-pub use item::{Edge, Item, ItemKind, ModelClass, Named, NewItem, Risk, State, Triage};
+pub use item::{Edge, Item, ItemKind, ModelClass, Named, NewItem, Risk, State};
 pub use note::{HANDOFF_HEADINGS, HandoffSubkind, Note, NoteKind};
 pub use plan::{Plan, PlanRecord, PlanVersion};
 pub use project::{Dir, Project, ProjectName, Repo, slugify};

@@ -13,7 +13,7 @@ use super::{ItemSpec, stored_items};
 use crate::derive::checks::VERIFY_CHECK;
 use crate::derive::revisions::{PendingRevision, pending_revision};
 use crate::error::Error;
-use crate::model::{ItemId, Named, PlanRecord, Project, Triage};
+use crate::model::{ItemId, Named, PlanRecord, Project};
 use crate::store::snapshot::load_snapshot;
 use crate::store::{Store, plans};
 
@@ -157,9 +157,6 @@ fn render_item(item: &ItemSpec, plan_item_checks: &[String], out: &mut Vec<Strin
     }
     if let Some(track) = &item.track {
         meta.push(format!("track: {}", quoted(track)));
-    }
-    if item.triage != Triage::Ready {
-        meta.push(format!("triage: {}", item.triage.as_str()));
     }
     if let Some(model) = item.model {
         meta.push(format!("model: {}", model.as_str()));

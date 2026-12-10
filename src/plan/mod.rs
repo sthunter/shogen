@@ -32,7 +32,7 @@ use crate::error::Error;
 use crate::model::edges::EdgeType;
 use crate::model::{
     Item, ItemId, ItemKind, ModelClass, Named, NewItem, OPERATOR, PlanRecord, PlanVersion, Project,
-    Risk, State, Triage, time,
+    Risk, State, time,
 };
 use crate::store::snapshot::{load_snapshot, load_snapshot_in_tx, probe_git};
 use crate::store::{Store, edges, events, items, plans};
@@ -86,7 +86,6 @@ pub struct ItemSpec {
     pub spec: String,
     #[serde(skip)]
     pub criteria: String,
-    pub triage: Triage,
     pub checks: Vec<String>,
     /// Declared verify commands, as written (T-25).
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -520,12 +519,13 @@ fn report(prepared: Prepared, source: Source, snapshot: &Snapshot) -> ImportRepo
         unchanged,
     } = prepared;
     let diff = match &existing {
-        Some(e) if !unchanged => {
-            let (diff, triage) =
-                reimport::diff(&spec, &e.record, snapshot, e.latest.version, e.base);
-            warnings.extend(triage);
-            Some(diff)
-        }
+        Some(e) if !unchanged => Some(reimport::diff(
+            &spec,
+            &e.record,
+            snapshot,
+            e.latest.version,
+            e.base,
+        )),
         _ => None,
     };
     warnings.sort_by_key(|p| p.line);
@@ -703,7 +703,6 @@ fn write_plan(
         new.summary = item.summary.clone();
         new.spec = item.spec.clone();
         new.criteria = item.criteria.clone();
-        new.triage = item.triage;
         new.checks = item.checks.clone();
         new.verify = item.verify.clone();
         new.track = item.track.clone();
@@ -812,7 +811,6 @@ fn stored_spec(snapshot: &Snapshot, item: &Item) -> ItemSpec {
         summary: item.summary.clone(),
         spec: item.spec.clone(),
         criteria: item.criteria.clone(),
-        triage: item.triage,
         checks: item.checks.clone(),
         verify: item.verify.clone(),
         depends: snapshot.upstreams(&item.id).into_iter().cloned().collect(),
@@ -940,7 +938,6 @@ pub struct PlanItemRow {
     pub title: String,
     pub summary: Option<String>,
     pub state: State,
-    pub triage: Triage,
     pub wave: u32,
     /// The column's JSON name, or `backlog` or `cancelled`.
     pub column: &'static str,
@@ -1031,7 +1028,6 @@ pub fn show(
                 title: item.title.clone(),
                 summary: item.summary.clone(),
                 state: item.state,
-                triage: item.triage,
                 wave: all_waves.get(&item.id).copied().unwrap_or(0),
                 column,
                 label,

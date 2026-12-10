@@ -288,13 +288,18 @@ mod tests {
         ids(lines.iter().map(|l| &l.id))
     }
 
-    /// OP-1 depends on T-1 and T-2; T-3 depends on OP-1.
+    /// OP-1 depends on T-1 and T-2; T-3 depends on OP-1 (all in PLAN-1).
     fn operator_fixture() -> Fx {
         Fx::new()
+            .plan("PLAN-1", &[])
             .item("T-1", |_| {})
             .item("T-2", |_| {})
             .item("OP-1", |_| {})
             .item("T-3", |_| {})
+            .in_plan("T-1", "PLAN-1", 1)
+            .in_plan("T-2", "PLAN-1", 2)
+            .in_plan("OP-1", "PLAN-1", 3)
+            .in_plan("T-3", "PLAN-1", 4)
             .dep("OP-1", "T-1")
             .dep("OP-1", "T-2")
             .dep("T-3", "OP-1")
@@ -325,7 +330,7 @@ mod tests {
         let report = status(&e, &snap);
         assert_eq!(line_ids(&report.needs_you.operator_items), ["OP-1"]);
         assert!(report.next.is_empty());
-        assert_eq!(next(&e, &snap, None).unwrap(), None);
+        assert_eq!(next(&e, &snap), None);
         assert_eq!(placement(&snap, "T-3"), upcoming);
 
         // In progress with the operator: T-3 still waits.
@@ -344,14 +349,26 @@ mod tests {
             .build();
         let e = evaluate(&snap, &registry, now());
         assert_eq!(placement(&snap, "T-3"), Placement::Column(Column::Ready));
-        assert_eq!(next(&e, &snap, None).unwrap().unwrap().id, id("T-3"));
+        assert_eq!(next(&e, &snap).unwrap().id, id("T-3"));
         assert!(status(&e, &snap).needs_you.operator_items.is_empty());
+    }
+
+    #[test]
+    fn standalone_operator_items_stay_in_backlog_and_out_of_needs_you() {
+        let snap = Fx::new().item("OP-4", |_| {}).build();
+        let e = evaluate(&snap, &test_registry(), now());
+        let report = status(&e, &snap);
+        assert_eq!(report.columns.backlog, 1);
+        assert_eq!(report.columns.ready, 0);
+        assert!(report.needs_you.operator_items.is_empty());
+        assert!(report.next.is_empty());
     }
 
     #[test]
     fn status_counts_needs_you_and_ages() {
         let snap = Fx::new()
             .plan("PLAN-1", &["signoff"])
+            .plan("PLAN-2", &[])
             .state("T-1", State::Done)
             .in_plan("T-1", "PLAN-1", 1)
             .item("T-2", |i| {
@@ -367,7 +384,11 @@ mod tests {
             .item("T-5", |_| {})
             .item("T-6", |_| {})
             .item("T-7", |_| {})
-            .item("T-8", |i| i.triage = crate::model::Triage::Backlog)
+            .in_plan("T-4", "PLAN-2", 1)
+            .in_plan("T-5", "PLAN-2", 2)
+            .in_plan("T-6", "PLAN-2", 3)
+            .in_plan("T-7", "PLAN-2", 4)
+            .item("T-8", |_| {})
             .state("T-9", State::Cancelled)
             .event("T-2", "claimed", json!({}))
             .event("T-3", "tests_failed", json!({}))

@@ -55,18 +55,20 @@ mod tests {
     use super::*;
     use crate::derive::evaluate;
     use crate::derive::fixture::{Fx, id, ids, test_registry};
-    use crate::model::{State, Triage};
+    use crate::model::State;
 
     #[test]
     fn lists_backlog_items_with_unaccepted_needs_and_origin() {
         let snap = Fx::new()
+            .plan("PLAN-1", &[])
             .item("T-1", |i| i.state = State::Done)
             .item("T-2", |_| {})
+            .in_plan("T-1", "PLAN-1", 1)
+            .in_plan("T-2", "PLAN-1", 2)
             .item("T-3", |i| {
-                i.triage = Triage::Backlog;
                 i.summary = Some("Three".into());
             })
-            .item("T-4", |i| i.triage = Triage::Backlog)
+            .item("T-4", |_| {})
             .dep("T-3", "T-1")
             .dep("T-3", "T-2")
             .from("T-4", "T-3")

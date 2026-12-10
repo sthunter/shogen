@@ -1,6 +1,6 @@
 ---
 source: tests/board.rs
-assertion_line: 98
+assertion_line: 99
 expression: value
 ---
 {
@@ -9,12 +9,12 @@ expression: value
     "accepted": 2,
     "awaiting_checks": 1,
     "awaiting_upstream": 1,
-    "backlog": 1,
+    "backlog": 3,
     "blocked": 1,
     "cancelled": 1,
     "check_failed": 0,
     "in_progress": 1,
-    "ready": 4
+    "ready": 2
   },
   "in_progress": [
     {
@@ -64,18 +64,6 @@ expression: value
       "kind": "task",
       "summary": "create-only import",
       "title": "Plan import"
-    },
-    {
-      "id": "T-6",
-      "kind": "task",
-      "summary": null,
-      "title": "Backup"
-    },
-    {
-      "id": "T-12",
-      "kind": "task",
-      "summary": null,
-      "title": "Follow-up"
     }
   ],
   "project": "alpha"

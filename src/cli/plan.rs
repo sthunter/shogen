@@ -256,7 +256,6 @@ fn render_item(item: &ItemSpec, width: usize, out: &mut Vec<String>) {
     ));
     let mut facts = vec![
         item.kind.as_str().to_string(),
-        item.triage.as_str().to_string(),
         format!("checks: {}", list_or_none(&item.checks)),
         format!("depends: {}", ids_or_none(&item.depends)),
     ];

@@ -208,7 +208,7 @@ fn reopen_is_operator_only_and_needs_a_reason() {
     assert_eq!(v["error"]["code"], "invalid_transition");
     assert_eq!(
         v["error"]["details"]["allowed"],
-        json!(["claim", "triage", "cancel", "close", "waive"])
+        json!(["claim", "cancel", "close", "waive"])
     );
 }
 

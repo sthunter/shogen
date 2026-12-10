@@ -6,7 +6,7 @@ expression: show
 # T-3: With history
 
 Summary: Released once, with a finding on record
-Kind: task. State: open. Triage: ready. Model: advanced.
+Kind: task. State: open. Model: advanced.
 Checks: none
 
 ## Spec
@@ -34,7 +34,6 @@ Exercise the context slice: one fresh item, one with history, one high-risk item
 ## Readiness: ready
 
 - [x] state is open
-- [x] triaged ready
 - [x] T-2 accepted
 
 ## Upstream

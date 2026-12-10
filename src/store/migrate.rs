@@ -28,6 +28,10 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
         version: 3,
         sql: include_str!("../../migrations/0003_drop_plan_status.sql"),
     },
+    Migration {
+        version: 4,
+        sql: include_str!("../../migrations/0004_drop_triage.sql"),
+    },
 ];
 
 /// The schema version this build expects.
@@ -312,5 +316,79 @@ mod tests {
                 .readiness
                 .ready
         );
+    }
+
+    #[test]
+    fn v3_store_with_ready_and_backlog_items_upgrades_to_v4() {
+        use crate::derive::checks::Registry;
+        use crate::derive::columns::{Column, Placement};
+        use crate::derive::evaluate;
+        use crate::model::{ItemId, Project};
+        use crate::store::snapshot::load_snapshot;
+
+        let (_dir, mut conn, backups) = setup();
+        migrate(&mut conn, &MIGRATIONS[..3], &backups).unwrap();
+        assert_eq!(user_version(&conn).unwrap(), 3);
+
+        conn.execute_batch(
+            "INSERT INTO projects (name, created_at) VALUES ('p', '2026-11-23T00:00:00.000Z');
+             INSERT INTO plans (project_id, id, title, checks, created_at, updated_at)
+             VALUES (1, 'PLAN-1', 'Plan one', '[]', '2026-11-23T00:00:00.000Z', '2026-11-23T00:00:00.000Z');
+             INSERT INTO items (project_id, id, kind, title, state, triage, created_at, updated_at)
+             VALUES (1, 'T-1', 'task', 'Plan item was backlog', 'open', 'backlog', '2026-11-23T00:00:00.000Z', '2026-11-23T00:00:00.000Z'),
+                    (1, 'T-2', 'task', 'Plan item was ready', 'open', 'ready', '2026-11-23T00:00:00.000Z', '2026-11-23T00:00:00.000Z'),
+                    (1, 'T-3', 'task', 'Standalone was ready', 'open', 'ready', '2026-11-23T00:00:00.000Z', '2026-11-23T00:00:00.000Z'),
+                    (1, 'T-4', 'task', 'Standalone was backlog', 'open', 'backlog', '2026-11-23T00:00:00.000Z', '2026-11-23T00:00:00.000Z');
+             INSERT INTO edges (project_id, from_id, to_id, type, attrs, created_at)
+             VALUES (1, 'T-1', 'PLAN-1', 'plan', '{\"ord\":1}', '2026-11-23T00:00:00.000Z'),
+                    (1, 'T-2', 'PLAN-1', 'plan', '{\"ord\":2}', '2026-11-23T00:00:00.000Z');",
+        )
+        .unwrap();
+
+        migrate(&mut conn, MIGRATIONS, &backups).unwrap();
+        assert_eq!(user_version(&conn).unwrap(), latest_version(MIGRATIONS));
+
+        // Backup written before migrating from v3.
+        let files = backup_files(&backups);
+        assert_eq!(files.len(), 1, "expected one backup, got {files:?}");
+        let name = files[0].file_name().unwrap().to_string_lossy().into_owned();
+        assert!(
+            name.starts_with("store-v3-") && name.ends_with(".db"),
+            "{name}"
+        );
+
+        // `items.triage` is gone.
+        let has_triage: i64 = conn
+            .query_row(
+                "SELECT count(*) FROM pragma_table_info('items') WHERE name = 'triage'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(has_triage, 0);
+
+        let project = Project {
+            id: 1,
+            name: "p".to_string(),
+            created_at: "2026-11-23T00:00:00.000Z".to_string(),
+        };
+        let snap = load_snapshot(&conn, &project).unwrap();
+        let eval = evaluate(
+            &snap,
+            &Registry::builtin(),
+            "2026-11-28T12:00:00Z".parse().unwrap(),
+        );
+        // Plan items are Ready regardless of their old triage value.
+        for id in ["T-1", "T-2"] {
+            let view = eval.item(&ItemId::parse(id).unwrap()).unwrap();
+            assert!(view.readiness.ready, "{id} ready");
+            assert_eq!(view.placement, Placement::Column(Column::Ready), "{id}");
+        }
+        // Standalone items are Backlog (and still claimable/ready) regardless of old triage.
+        for id in ["T-3", "T-4"] {
+            let view = eval.item(&ItemId::parse(id).unwrap()).unwrap();
+            assert!(view.readiness.ready, "{id} ready");
+            assert_eq!(view.placement, Placement::Backlog, "{id}");
+        }
     }
 }

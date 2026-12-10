@@ -160,9 +160,9 @@ id: T-4
 Four.
 ";
 
-/// Revises V1: T-1 (started by then) and T-2 change, T-3 is unchanged but
-/// says backlog, T-4 is gone, and three new items arrive, one depending on
-/// another and one an operator item.
+/// Revises V1: T-1 (started by then) and T-2 change, T-3 is unchanged,
+/// T-4 is gone, and three new items arrive, one depending on another and
+/// one an operator item.
 const V2: &str = "\
 # Demo
 
@@ -222,7 +222,6 @@ depends: [new-2]
 ```yaml
 id: T-3
 depends: [T-2]
-triage: backlog
 ```
 
 Three.
@@ -279,8 +278,7 @@ fn reimport_diff_names_every_case_and_apply_follows_it() {
             {"key": "new-3", "id": "OP-1"},
         ])
     );
-    // T-3's triage stays the store's.
-    assert_eq!(codes(&report["warnings"]), ["triage_kept"]);
+    assert_eq!(report["warnings"], json!([]));
     assert_eq!(counts(&w), before);
     let (_, text) = run(&w, &["plan", "import", &v2]);
     insta::assert_snapshot!("reimport_dry_run_text", text);
@@ -342,14 +340,10 @@ fn reimport_diff_names_every_case_and_apply_follows_it() {
         w.scalar("SELECT COUNT(*) FROM edges WHERE type = 'depends' AND from_id = 'T-2'"),
         2
     );
-    // Unchanged T-3 now comes from v2, still triaged ready.
+    // Unchanged T-3 now comes from v2.
     assert_eq!(
         w.scalar("SELECT source_plan_version FROM items WHERE id = 'T-3'"),
         2
-    );
-    assert_eq!(
-        text_of(&w, "SELECT triage FROM items WHERE id = 'T-3'"),
-        "ready"
     );
 
     // T-4 is kept, orphaned, and blocked.

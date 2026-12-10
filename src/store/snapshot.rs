@@ -236,10 +236,10 @@ mod tests {
             .execute_batch(&format!(
                 "INSERT INTO plans (project_id, id, title, checks, created_at, updated_at)
                  VALUES ({pid}, 'PLAN-2', 'Plan', '[\"operator\"]', 't', 't');
-                 INSERT INTO items (project_id, id, kind, title, state, triage, created_at, updated_at)
-                 VALUES ({pid}, 'T-1', 'task', 'one', 'done', 'ready', 't', 't'),
-                        ({pid}, 'T-2', 'task', 'two', 'open', 'ready', 't', 't'),
-                        ({}, 'T-9', 'task', 'other project', 'open', 'ready', 't', 't');
+                 INSERT INTO items (project_id, id, kind, title, state, created_at, updated_at)
+                 VALUES ({pid}, 'T-1', 'task', 'one', 'done', 't', 't'),
+                        ({pid}, 'T-2', 'task', 'two', 'open', 't', 't'),
+                        ({}, 'T-9', 'task', 'other project', 'open', 't', 't');
                  INSERT INTO edges (project_id, from_id, to_id, type, attrs, created_at)
                  VALUES ({pid}, 'T-2', 'T-1', 'depends', '{{}}', 't'),
                         ({pid}, 'T-2', 'PLAN-2', 'plan', '{{\"ord\":4}}', 't');

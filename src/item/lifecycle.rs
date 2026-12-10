@@ -1,4 +1,4 @@
-//! Lifecycle verbs: claim, release, done, note, triage, cancel, reopen, close
+//! Lifecycle verbs: claim, release, done, note, cancel, reopen, close
 //! and waive.
 //!
 //! Every verb runs its checks, updates and event writes inside one
@@ -17,9 +17,7 @@ use crate::derive::evaluate;
 use crate::derive::githeads::{self, GIT_HEAD_EVENT, MergedKey, Phase};
 use crate::error::Error;
 use crate::model::transitions::{self, Requirement, TransitionCtx, Verb};
-use crate::model::{
-    HandoffSubkind, Item, ItemId, Named, Note, NoteKind, Project, State, Triage, time,
-};
+use crate::model::{HandoffSubkind, Item, ItemId, Named, Note, NoteKind, Project, State, time};
 use crate::project::git::{self, Workspace};
 use crate::slice;
 use crate::store::{Store, events, items, notes, snapshot};
@@ -419,86 +417,6 @@ pub fn add_note(
             &now_str,
         )?;
         Ok(note)
-    })
-}
-
-// -------------------------------------------------------------------- triage
-
-#[derive(Debug, Clone, Serialize)]
-pub struct TriagedItem {
-    pub id: ItemId,
-    pub changed: bool,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct Triaged {
-    pub triage: Triage,
-    pub items: Vec<TriagedItem>,
-}
-
-/// Set `triage` (`ready` or `backlog`) on one or more `open` items in one
-/// atomic transaction. Never changes `state`. An item already at `target`
-/// is left untouched (no event written) and reported with `changed: false`.
-pub fn triage(
-    store: &mut Store,
-    project: &Project,
-    ids: &[ItemId],
-    target: Triage,
-    actor: &str,
-    now: Timestamp,
-) -> Result<Triaged, Error> {
-    let unique = dedup_ids(ids);
-    if unique.is_empty() {
-        return Err(Error::Usage {
-            message: "pass at least one item ID".to_string(),
-        });
-    }
-
-    let now_str = time::format(now);
-    store.write(|tx| {
-        let mut results = Vec::with_capacity(unique.len());
-        for id in &unique {
-            let item = find_item_or_err(tx, project.id, id)?;
-            transitions::validate(
-                Verb::Triage,
-                &TransitionCtx {
-                    item: &item,
-                    actor,
-                    active_plan: None,
-                    handoff: None,
-                    reason: None,
-                },
-            )?;
-            if item.triage == target {
-                results.push(TriagedItem {
-                    id: id.clone(),
-                    changed: false,
-                });
-                continue;
-            }
-            if !items::set_triage(tx, project.id, id, target, &now_str)? {
-                return Err(Error::StoreCorrupt {
-                    message: format!("triage {id} updated no row"),
-                });
-            }
-            events::insert(
-                tx,
-                project.id,
-                Some(&id.to_string()),
-                "triaged",
-                actor,
-                &json!({ "from": item.triage.as_str(), "to": target.as_str() }),
-                &now_str,
-            )?;
-            results.push(TriagedItem {
-                id: id.clone(),
-                changed: true,
-            });
-        }
-        Ok(Triaged {
-            triage: target,
-            items: results,
-        })
     })
 }
 

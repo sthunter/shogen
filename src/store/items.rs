@@ -5,11 +5,9 @@ use std::collections::HashMap;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use crate::error::Error;
-use crate::model::{
-    Item, ItemId, ItemKind, ModelClass, Named, NewItem, Prefix, Risk, State, Triage,
-};
+use crate::model::{Item, ItemId, ItemKind, ModelClass, Named, NewItem, Prefix, Risk, State};
 
-const ITEM_COLS: &str = "id, kind, title, summary, spec, criteria, state, triage, checks, \
+const ITEM_COLS: &str = "id, kind, title, summary, spec, criteria, state, checks, \
     risk, risk_reason, track, model_class, owner, claimed_at, source_plan_version, \
     created_at, updated_at, verify";
 
@@ -24,7 +22,6 @@ struct RawItem {
     spec: String,
     criteria: String,
     state: String,
-    triage: String,
     checks: String,
     risk: Option<String>,
     risk_reason: Option<String>,
@@ -47,18 +44,17 @@ fn raw_item(row: &Row<'_>) -> rusqlite::Result<RawItem> {
         spec: row.get(4)?,
         criteria: row.get(5)?,
         state: row.get(6)?,
-        triage: row.get(7)?,
-        checks: row.get(8)?,
-        risk: row.get(9)?,
-        risk_reason: row.get(10)?,
-        track: row.get(11)?,
-        model_class: row.get(12)?,
-        owner: row.get(13)?,
-        claimed_at: row.get(14)?,
-        source_plan_version: row.get(15)?,
-        created_at: row.get(16)?,
-        updated_at: row.get(17)?,
-        verify: row.get(18)?,
+        checks: row.get(7)?,
+        risk: row.get(8)?,
+        risk_reason: row.get(9)?,
+        track: row.get(10)?,
+        model_class: row.get(11)?,
+        owner: row.get(12)?,
+        claimed_at: row.get(13)?,
+        source_plan_version: row.get(14)?,
+        created_at: row.get(15)?,
+        updated_at: row.get(16)?,
+        verify: row.get(17)?,
     })
 }
 
@@ -99,7 +95,6 @@ impl RawItem {
             spec: self.spec,
             criteria: self.criteria,
             state: stored::<State>(&self.state)?,
-            triage: stored::<Triage>(&self.triage)?,
             checks,
             verify,
             risk,
@@ -206,10 +201,10 @@ pub fn insert_item(
     let verify = serde_json::to_string(&new.verify)?;
     conn.execute(
         "INSERT INTO items (project_id, id, kind, title, summary, spec, criteria, state,
-            triage, checks, track, model_class, risk, risk_reason, source_plan_version,
+            checks, track, model_class, risk, risk_reason, source_plan_version,
             created_at, updated_at, verify)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'open', ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?15,
-            ?16)",
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'open', ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?14,
+            ?15)",
         params![
             project_id,
             id.to_string(),
@@ -218,7 +213,6 @@ pub fn insert_item(
             new.summary,
             new.spec,
             new.criteria,
-            new.triage.as_str(),
             checks,
             new.track,
             new.model_class.map(ModelClass::as_str),
@@ -263,7 +257,7 @@ pub fn update_item(
 
 /// Write back every field a plan owns (re-import of an open item), the plan
 /// version it now comes from, and bump `updated_at`. Never touches state,
-/// triage, owner or claim.
+/// owner or claim.
 pub fn update_from_plan(
     conn: &Connection,
     project_id: i64,
@@ -407,22 +401,6 @@ pub fn close_item(
     Ok(changed == 1)
 }
 
-/// Change an `open` item's `triage`, leaving `state` alone.
-pub fn set_triage(
-    conn: &Connection,
-    project_id: i64,
-    id: &ItemId,
-    triage: Triage,
-    now: &str,
-) -> Result<bool, Error> {
-    let changed = conn.execute(
-        "UPDATE items SET triage = ?3, updated_at = ?4
-         WHERE project_id = ?1 AND id = ?2 AND state = 'open'",
-        params![project_id, id.to_string(), triage.as_str(), now],
-    )?;
-    Ok(changed == 1)
-}
-
 /// Mark a non-cancelled item `cancelled`.
 pub fn cancel_item(
     conn: &Connection,
@@ -555,7 +533,6 @@ mod tests {
         let found = find_item(conn, pids[0], &id("T-1")).unwrap().unwrap();
         assert_eq!(inserted.title, found.title);
         assert_eq!(found.state, State::Open);
-        assert_eq!(found.triage, Triage::Backlog);
         assert_eq!(found.summary.as_deref(), Some("one line"));
         assert_eq!(found.checks, ["tests"]);
         assert_eq!(found.risk, None);

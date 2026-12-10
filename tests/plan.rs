@@ -13,6 +13,16 @@ const NOW: &str = "2026-11-28T12:00:00Z";
 /// A copy of `docs/IMPLEMENTATION_PLAN.md` at revision 8.
 const GOLDEN: &str = include_str!("fixtures/implementation_plan_rev8.md");
 
+/// Revision 8's golden plan with the removed `triage:` YAML lines stripped.
+fn golden() -> String {
+    GOLDEN
+        .lines()
+        .filter(|line| *line != "triage: ready" && *line != "triage: backlog")
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n"
+}
+
 fn world() -> World {
     let w = World::new();
     w.shogen(&w.root())
@@ -121,7 +131,7 @@ const GOLDEN_WAVES: &[(u32, &[&str])] = &[
 #[test]
 fn golden_dry_run_groups_items_into_the_reference_waves() {
     let w = world();
-    let path = write_plan(&w, "plan.md", GOLDEN);
+    let path = write_plan(&w, "plan.md", &golden());
     let (code, report) = run_json(&w, &["plan", "import", path.to_str().unwrap()]);
     assert_eq!(code, 0);
     let got: Vec<(u64, Vec<String>)> = report["waves"]
@@ -170,7 +180,7 @@ fn golden_dry_run_groups_items_into_the_reference_waves() {
 #[test]
 fn golden_plan_dry_run() {
     let w = world();
-    let path = write_plan(&w, "plan.md", GOLDEN);
+    let path = write_plan(&w, "plan.md", &golden());
     let before = counts(&w);
 
     let (code, report) = run_json(&w, &["plan", "import", path.to_str().unwrap()]);
@@ -300,6 +310,32 @@ fn invalid_plan_reports_every_error_and_apply_refuses() {
     assert!(text.contains("Errors (8)"), "{text}");
 }
 
+#[test]
+fn plan_containing_triage_is_rejected_as_unknown_key() {
+    let w = world();
+    let source = "# Old plan\n\n```yaml\nid: PLAN-1\n```\n\n\
+        ### T-1: First\n\n```yaml\nid: T-1\ntriage: backlog\n```\n";
+    let path = write_plan(&w, "triage.md", source);
+    let path = path.to_str().unwrap();
+
+    let (code, report) = run_json(&w, &["plan", "import", path]);
+    assert_eq!(code, 0);
+    assert_eq!(report["warnings"], json!([]));
+    assert_eq!(report["errors"].as_array().unwrap().len(), 1);
+    assert_eq!(report["errors"][0]["code"], "unknown_key");
+    assert!(
+        report["errors"][0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("\"triage\" is not a item key"),
+        "{report}"
+    );
+
+    let (code, err) = run_json(&w, &["plan", "import", path, "--apply"]);
+    assert_eq!(code, 5);
+    assert_eq!(err["error"]["code"], "plan_invalid");
+}
+
 const GATED: &str = "\
 # Gated
 
@@ -337,7 +373,6 @@ depends: [OP-5]
 ```yaml
 id: T-12
 depends: [T-11]
-triage: backlog
 ```
 
 ### T-13: Independent
@@ -398,7 +433,7 @@ fn apply_is_immediately_ready() {
     assert!(!text.contains("draft"), "{text}");
     assert!(!text.contains("plan activate"), "{text}");
 
-    // Exactly the ready-triaged items with no unmet dependency.
+    // Exactly the plan items with no unmet dependency.
     let (_, ready) = run_json(&w, &["ready"]);
     assert_eq!(ids(&ready["items"]), ["T-10", "T-13"]);
 
@@ -422,10 +457,6 @@ fn apply_is_immediately_ready() {
     assert_eq!(
         w.scalar("SELECT COUNT(*) FROM edges WHERE type = 'depends'"),
         4
-    );
-    assert_eq!(
-        w.scalar("SELECT COUNT(*) FROM items WHERE triage = 'backlog' AND id = 'T-12'"),
-        1
     );
     assert_eq!(
         w.scalar("SELECT COUNT(*) FROM items WHERE kind = 'operator' AND id = 'OP-5'"),

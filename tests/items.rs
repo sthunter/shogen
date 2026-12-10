@@ -55,14 +55,13 @@ fn ids(list: &Value) -> Vec<String> {
 }
 
 #[test]
-fn add_creates_open_backlog_items_with_no_checks() {
+fn add_creates_open_items_with_no_checks() {
     let w = world_with(&["alpha"]);
     let (code, task) = run(&w, "alpha", &["add", "A task"]);
     assert_eq!(code, 0);
     assert_eq!(task["item"]["id"], "T-1");
     assert_eq!(task["item"]["kind"], "task");
     assert_eq!(task["item"]["state"], "open");
-    assert_eq!(task["item"]["triage"], "backlog");
     assert_eq!(task["item"]["checks"], json!([]));
     assert_eq!(task["item"]["summary"], Value::Null);
     assert_eq!(task["item"]["risk"], Value::Null);
@@ -70,7 +69,6 @@ fn add_creates_open_backlog_items_with_no_checks() {
     let (_, op) = run(&w, "alpha", &["add", "Cutover", "--kind", "operator"]);
     assert_eq!(op["item"]["id"], "OP-1");
     assert_eq!(op["item"]["kind"], "operator");
-    assert_eq!(op["item"]["triage"], "backlog");
     assert_eq!(op["item"]["checks"], json!([]));
 
     // Removed fields are gone from the JSON.
@@ -81,6 +79,7 @@ fn add_creates_open_backlog_items_with_no_checks() {
         "priority",
         "done_at",
         "locally_edited",
+        "triage",
     ] {
         assert!(
             task["item"].get(key).is_none(),
@@ -117,9 +116,9 @@ fn literal_id_bumps_the_counter_past_it() {
     // end-to-end check that the next `add` continues after them.
     let w = world_with(&["alpha"]);
     w.sql(
-        "INSERT INTO items (project_id, id, kind, title, state, triage, created_at, updated_at)
+        "INSERT INTO items (project_id, id, kind, title, state, created_at, updated_at)
          VALUES ((SELECT id FROM projects WHERE name = 'alpha'), 'T-40', 'task', 'x',
-                 'open', 'ready', 't', 't');
+                 'open', 't', 't');
          INSERT INTO id_counters (project_id, prefix, next)
          VALUES ((SELECT id FROM projects WHERE name = 'alpha'), 'T', 41);",
     );
@@ -450,6 +449,7 @@ fn removed_flags_are_usage_errors() {
         vec!["edit", "T-1", "--tag", "x"],
         vec!["edit", "T-1", "--untag", "x"],
         vec!["list", "--tag", "x"],
+        vec!["list", "--triage", "ready"],
         vec!["list", "--triage", "shaping"],
     ] {
         let (code, v) = run(&w, "alpha", &args);
@@ -609,9 +609,7 @@ fn list_filters_compose() {
     ); // OP-1
     run(&w, "alpha", &["add", "four"]); // T-3
     w.sql(
-        "UPDATE items SET state = 'done', triage = 'ready' WHERE id = 'T-2';
-         UPDATE items SET triage = 'ready' WHERE id = 'T-1';
-         UPDATE items SET triage = 'backlog' WHERE id = 'OP-1';
+        "UPDATE items SET state = 'done' WHERE id = 'T-2';
          INSERT INTO edges (project_id, from_id, to_id, type, attrs, created_at)
          VALUES
            ((SELECT id FROM projects WHERE name = 'alpha'), 'T-1', 'PLAN-1', 'plan', '{\"ord\":1}', 't'),
@@ -627,12 +625,9 @@ fn list_filters_compose() {
     };
     assert_eq!(list(&[]), ["T-1", "T-2", "T-3", "OP-1"]);
     assert_eq!(list(&["--state", "done"]), ["T-2"]);
-    assert_eq!(list(&["--triage", "ready"]), ["T-1", "T-2"]);
-    assert_eq!(list(&["--state", "open", "--triage", "ready"]), ["T-1"]);
     assert_eq!(list(&["--track", "core"]), ["T-1", "T-2"]);
     assert_eq!(list(&["--model", "advanced"]), ["T-2"]);
     assert_eq!(list(&["--plan", "PLAN-1"]), ["T-1", "OP-1"]);
-    assert_eq!(list(&["--plan", "PLAN-1", "--triage", "backlog"]), ["OP-1"]);
     assert_eq!(
         list(&["--plan", "PLAN-1", "--state", "done"]),
         Vec::<String>::new()
@@ -640,8 +635,7 @@ fn list_filters_compose() {
     assert_eq!(list(&["--plan", "PLAN-2"]), Vec::<String>::new());
     assert_eq!(
         list(&[
-            "--state", "open", "--triage", "ready", "--plan", "PLAN-1", "--track", "core",
-            "--model", "standard"
+            "--state", "open", "--plan", "PLAN-1", "--track", "core", "--model", "standard"
         ]),
         ["T-1"]
     );
@@ -995,8 +989,8 @@ fn backlog_lists_one_line_per_item_with_needs_and_origin() {
     w.sql("UPDATE items SET state = 'done' WHERE id = 'T-1'");
     let (_, v) = run(&w, "alpha", &["backlog"]);
     assert_eq!(v["items"][1]["needs"], json!(["T-2"]));
-    // Nothing in the backlog.
-    w.sql("UPDATE items SET triage = 'ready'");
+    // Nothing in the backlog once all standalone items are no longer open.
+    w.sql("UPDATE items SET state = 'done'");
     assert_eq!(
         text_at(&w, "alpha", "80", &["backlog"]).trim(),
         "The backlog is empty."

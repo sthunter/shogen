@@ -1,6 +1,6 @@
 ---
 source: tests/plan.rs
-assertion_line: 483
+assertion_line: 501
 expression: show
 ---
 PLAN-2  Gated
@@ -23,4 +23,4 @@ Items (6) in 4 waves
   Wave 2
     T-11  Upcoming  After
   Wave 3
-    T-12  Backlog   Later
+    T-12  Upcoming  Later

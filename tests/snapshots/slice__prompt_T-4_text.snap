@@ -11,7 +11,7 @@ You are picking up T-4 in project alpha. Shogen is the source of truth for this 
 # T-4: Risky
 
 Summary: A change that touches stored data
-Kind: task. State: open. Triage: ready. Model: advanced.
+Kind: task. State: open. Model: advanced.
 Checks: none
 Risk: high (migrates real data)
 
@@ -40,7 +40,6 @@ Exercise the context slice: one fresh item, one with history, one high-risk item
 ## Readiness: ready
 
 - [x] state is open
-- [x] triaged ready
 - [x] T-2 accepted
 
 ## Upstream

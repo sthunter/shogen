@@ -152,6 +152,22 @@ fn format_needs_no_project_and_never_opens_the_store() {
     assert!(!missing.exists());
 }
 
+#[test]
+fn format_does_not_list_removed_triage_key() {
+    let w = World::new();
+    let text = format_text(&w);
+    assert!(!text.contains("triage"), "{text}");
+    let (code, v) = w.json(&w.root(), &["plan", "format"]);
+    assert_eq!(code, 0, "{v}");
+    let keys: Vec<&str> = v["keys"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|k| k["key"].as_str().unwrap())
+        .collect();
+    assert!(!keys.contains(&"triage"), "{keys:?}");
+}
+
 /// The dry run of the example, in a fresh project `alpha`.
 fn dry_run_example(w: &World, cwd: &std::path::Path) -> Value {
     let path = w.root().join("example.md");

@@ -24,13 +24,6 @@ pub struct ReadyArgs {
     pub plan: Option<String>,
 }
 
-#[derive(Debug, Args)]
-pub struct NextArgs {
-    /// Prefer ready items that depend directly on this one.
-    #[arg(long, value_name = "ID")]
-    pub after: Option<String>,
-}
-
 /// Load the project's snapshot and evaluate it with this build's checks.
 fn derive(
     store: &Store,
@@ -117,11 +110,10 @@ impl Render for ReadyResult {
 
 // ---------------------------------------------------------------------- next
 
-pub fn next(store: &Store, ctx: &Ctx<'_>, args: &NextArgs) -> Result<String, Error> {
+pub fn next(store: &Store, ctx: &Ctx<'_>) -> Result<String, Error> {
     let project = ctx.resolve(store)?.project;
-    let after = args.after.as_deref().map(ItemId::parse_item).transpose()?;
     let (snapshot, eval) = derive(store, ctx, &project)?;
-    let result = match order::next(&eval, &snapshot, after.as_ref())? {
+    let result = match order::next(&eval, &snapshot) {
         Some(Pick { id, reason }) => NextResult {
             item: Row::of(&snapshot, &id),
             reason: Some(reason),

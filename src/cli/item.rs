@@ -10,7 +10,7 @@ use serde::Serialize;
 use shogen::Error;
 use shogen::derive::checks::Registry;
 use shogen::item::{self, AddRequest, EditRequest, FromChange, ListFilter, RawItem};
-use shogen::model::{Edge, Item, ItemId, ItemKind, ModelClass, Named, State, Triage, time};
+use shogen::model::{Edge, Item, ItemId, ItemKind, ModelClass, Named, State, time};
 use shogen::output::Render;
 use shogen::slice::{self, Independent, Rendered};
 use shogen::store::Store;
@@ -96,8 +96,6 @@ pub struct EditArgs {
 pub struct ListArgs {
     #[arg(long, value_parser = names::<State>())]
     pub state: Option<String>,
-    #[arg(long, value_parser = names::<Triage>())]
-    pub triage: Option<String>,
     #[arg(long, value_name = "PLAN-n")]
     pub plan: Option<String>,
     #[arg(long)]
@@ -249,7 +247,6 @@ pub fn list(store: &Store, ctx: &Ctx<'_>, args: &ListArgs) -> Result<String, Err
     let project = ctx.resolve(store)?.project;
     let filter = ListFilter {
         state: parse_opt::<State>(&args.state)?,
-        triage: parse_opt::<Triage>(&args.triage)?,
         plan: args.plan.as_deref().map(ItemId::parse_plan).transpose()?,
         track: args.track.clone(),
         model: parse_opt::<ModelClass>(&args.model)?,
@@ -332,12 +329,11 @@ impl Render for AddResult {
     fn render_text(&self) -> String {
         let item = &self.item;
         let mut lines = vec![format!(
-            "added {} \"{}\" ({}, {}, {})",
+            "added {} \"{}\" ({}, {})",
             item.id,
             item.title,
             item.kind.as_str(),
-            item.state.as_str(),
-            item.triage.as_str()
+            item.state.as_str()
         )];
         for dep in &self.depends {
             lines.push(format!("  depends on {dep}"));
@@ -397,7 +393,6 @@ pub struct ListRow {
     pub id: ItemId,
     pub kind: ItemKind,
     pub state: State,
-    pub triage: Triage,
     pub title: String,
     pub summary: Option<String>,
     pub track: Option<String>,
@@ -410,7 +405,6 @@ impl ListRow {
             id: item.id,
             kind: item.kind,
             state: item.state,
-            triage: item.triage,
             title: item.title,
             summary: item.summary,
             track: item.track,
@@ -429,42 +423,39 @@ impl Render for ListResult {
 }
 
 impl ListResult {
-    /// Columns: ID, STATE, TRIAGE, TRACK, then the summary (the title when
-    /// there is none). The text goes last and unpadded, and ends in one `…`
-    /// when it would run past `width`.
+    /// Columns: ID, STATE, TRACK, then the summary (the title when there is
+    /// none). The text goes last and unpadded, and ends in one `…` when it
+    /// would run past `width`.
     fn render_table(&self, width: usize) -> String {
         let len = |s: &str| s.chars().count();
-        let cells: Vec<[String; 4]> = self
+        let cells: Vec<[String; 3]> = self
             .items
             .iter()
             .map(|i| {
                 [
                     i.id.to_string(),
                     i.state.as_str().to_string(),
-                    i.triage.as_str().to_string(),
                     i.track.clone().unwrap_or_else(|| "-".to_string()),
                 ]
             })
             .collect();
-        let header = ["ID", "STATE", "TRIAGE", "TRACK"].map(String::from);
-        // Widths of the ID, STATE, TRIAGE and TRACK columns.
-        let mut w = [0usize; 4];
+        let header = ["ID", "STATE", "TRACK"].map(String::from);
+        // Widths of the ID, STATE and TRACK columns.
+        let mut w = [0usize; 3];
         for row in std::iter::once(&header).chain(cells.iter()) {
             for (w, cell) in w.iter_mut().zip(row.iter()) {
                 *w = (*w).max(len(cell));
             }
         }
-        let line = |row: &[String; 4], text: &str| {
+        let line = |row: &[String; 3], text: &str| {
             let head = format!(
-                "{:<w0$}  {:<w1$}  {:<w2$}  {:<w3$}  ",
+                "{:<w0$}  {:<w1$}  {:<w2$}  ",
                 row[0],
                 row[1],
                 row[2],
-                row[3],
                 w0 = w[0],
                 w1 = w[1],
                 w2 = w[2],
-                w3 = w[3],
             );
             let room = width.saturating_sub(len(&head)).max(MIN_TEXT);
             format!("{head}{}", truncate(text, room))
@@ -491,10 +482,9 @@ impl Render for ShowRaw {
             format!("{}  {}", item.id, item.title),
             format!("summary: {}", dash(&item.summary)),
             format!(
-                "kind: {}  state: {}  triage: {}",
+                "kind: {}  state: {}",
                 item.kind.as_str(),
-                item.state.as_str(),
-                item.triage.as_str()
+                item.state.as_str()
             ),
             format!(
                 "model: {}  track: {}  checks: {}",

@@ -1,11 +1,11 @@
 ---
 source: tests/reimport.rs
-assertion_line: 287
+assertion_line: 284
 expression: text
 ---
 PLAN-1  Demo
 Dry run: nothing written. Re-run with --apply to re-import.
-Source: [work]/v2.md (sha256 02946df8c4fc)
+Source: [work]/v2.md (sha256 8fa1a47f2e6e)
 
 Plan
   Track: none
@@ -44,20 +44,18 @@ New IDs (allocated on --apply):
 Items (6) in 3 waves
   Wave 0
     T-1   First
-          task, ready, checks: none, depends: none
+          task, checks: none, depends: none
     T-5   Added one
-          task, ready, checks: none, depends: none
+          task, checks: none, depends: none
   Wave 1
     T-2   Second
-          task, ready, checks: none, depends: T-1, T-5
+          task, checks: none, depends: T-1, T-5
     T-6   Added two
-          task, ready, checks: none, depends: T-5
+          task, checks: none, depends: T-5
   Wave 2
     T-3   Third
-          task, backlog, checks: none, depends: T-2
+          task, checks: none, depends: T-2
     OP-1  Sign off
-          operator, ready, checks: none, depends: T-6
+          operator, checks: none, depends: T-6
 
 No errors.
-Warnings (1)
-  line 54: triage_kept: T-3 is triaged ready in the store and backlog in the file; re-import keeps the store's (change it with shogen triage)

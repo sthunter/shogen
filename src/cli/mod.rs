@@ -64,7 +64,7 @@ pub enum Command {
     /// List ready items, in the order `next` picks them.
     Ready(board::ReadyArgs),
     /// Pick the next ready task, and say why.
-    Next(board::NextArgs),
+    Next,
     /// List the open backlog, one line per item: what it is, what it waits on, where it came from.
     Backlog,
     /// The project at a glance: columns, what needs you, work in progress, what's next.
@@ -79,8 +79,6 @@ pub enum Command {
     Verify(verify::VerifyArgs),
     /// Attach a progress, finding, gap or assumption note to an item.
     Note(lifecycle::NoteArgs),
-    /// Set triage (`ready` or `backlog`) on one or more open items.
-    Triage(lifecycle::TriageArgs),
     /// Cancel one or more items.
     Cancel(lifecycle::CancelArgs),
     /// Operator: record approval of a finished plan.
@@ -170,7 +168,7 @@ pub fn dispatch(cli: &Cli, command: &Command, home: &Path) -> Result<String, Err
         Command::Show(args) => item::show(&store, &ctx, args),
         Command::Prompt(args) => prompt::prompt(&store, &ctx, args),
         Command::Ready(args) => board::ready(&store, &ctx, args),
-        Command::Next(args) => board::next(&store, &ctx, args),
+        Command::Next => board::next(&store, &ctx),
         Command::Backlog => board::backlog_cmd(&store, &ctx),
         Command::Status => board::status_cmd(&store, &ctx),
         Command::Claim(args) => lifecycle::claim(&mut store, &ctx, args),
@@ -178,7 +176,6 @@ pub fn dispatch(cli: &Cli, command: &Command, home: &Path) -> Result<String, Err
         Command::Done(args) => lifecycle::done(&mut store, &ctx, args),
         Command::Verify(args) => verify::verify(&mut store, &ctx, args),
         Command::Note(args) => lifecycle::note(&mut store, &ctx, args),
-        Command::Triage(args) => lifecycle::triage(&mut store, &ctx, args),
         Command::Cancel(args) => lifecycle::cancel(&mut store, &ctx, args),
         Command::Approve(args) => lifecycle::approve(&mut store, &ctx, args),
         Command::Reopen(args) => lifecycle::reopen(&mut store, &ctx, args),

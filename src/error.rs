@@ -496,11 +496,11 @@ mod tests {
                 id: "T-1".into(),
                 verb: "done",
                 state: "open",
-                allowed: vec!["claim", "triage", "cancel"],
+                allowed: vec!["claim", "cancel"],
             },
             Error::NotReady {
                 id: "T-1".into(),
-                reasons: vec!["triage is backlog, not ready".into()],
+                reasons: vec!["T-2 not done (open)".into()],
             },
             Error::EmptyHandoff,
             Error::PlanNotFound {

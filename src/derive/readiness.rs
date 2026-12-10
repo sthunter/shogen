@@ -3,11 +3,15 @@
 //! The answer is `ready` plus one line per precondition, each `ok` or not,
 //! which the context slice prints as is (5.5):
 //! - the state is `open`;
-//! - triage is `ready`;
 //! - the item's plan exists (if it belongs to one) and the item is still in
 //!   its plan's latest version (not orphaned);
 //! - each upstream in `depends` is accepted, or waived for this item
 //!   (`waive --dep`, T-10).
+//!
+//! Readiness answers "can this item be claimed right now?" identically for
+//! plan items and standalone items. Whether an open item shows up on the
+//! board (`Ready`/`Upcoming`/`Blocked`) or in `Backlog` is decided separately
+//! by `columns::placement`.
 //!
 //! Every waiver that lets the item go ahead gets its own `ok` line with its
 //! reason: a dependency waiver replaces the upstream's line, and each waived
@@ -19,7 +23,7 @@ use serde::Serialize;
 
 use super::Snapshot;
 use super::checks::{CheckOutcome, Outcome, dep_waiver, is_accepted};
-use crate::model::{Item, ItemId, Named, State, Triage};
+use crate::model::{Item, ItemId, Named, State};
 
 /// Why a failing precondition fails, which decides the item's column.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,7 +35,7 @@ pub enum Problem {
     /// Something is wrong and won't fix itself: a cancelled or missing
     /// upstream, a missing plan, or an item orphaned by a re-import (Blocked).
     Wrong,
-    /// Anything else: not open, not triaged ready.
+    /// Anything else: not open.
     Other,
 }
 
@@ -82,15 +86,6 @@ pub fn readiness(
         Precondition::fails(
             Problem::Other,
             format!("state is {}, not open", item.state.as_str()),
-        )
-    });
-
-    pre.push(if item.triage == Triage::Ready {
-        Precondition::ok("triaged ready".to_string())
-    } else {
-        Precondition::fails(
-            Problem::Other,
-            format!("triage is {}, not ready", item.triage.as_str()),
         )
     });
 
@@ -224,17 +219,37 @@ mod tests {
     #[rustfmt::skip]
     fn readiness_table() {
         use State::{Cancelled, Done, InProgress};
-        // A done upstream T-1 with a `tests` check, plus T-2 depending on it.
-        let checked = || Fx::new()
+        let planned = || Fx::new().plan("PLAN-1", &[]);
+        // A done upstream T-1 with a `tests` check, plus planned T-2 depending on it.
+        let checked = || planned()
             .item("T-1", |i| { i.state = Done; i.checks = vec!["tests".into()]; })
+            .in_plan("T-1", "PLAN-1", 1)
+            .in_plan("T-2", "PLAN-1", 2)
             .dep("T-2", "T-1");
-        let chain = || Fx::new().dep("T-2", "T-1").dep("T-3", "T-2");
-        let diamond = || Fx::new().dep("T-2", "T-1").dep("T-3", "T-1").dep("T-4", "T-2").dep("T-4", "T-3");
+        let chain = || planned()
+            .in_plan("T-1", "PLAN-1", 1)
+            .in_plan("T-2", "PLAN-1", 2)
+            .in_plan("T-3", "PLAN-1", 3)
+            .dep("T-2", "T-1")
+            .dep("T-3", "T-2");
+        let diamond = || planned()
+            .in_plan("T-1", "PLAN-1", 1)
+            .in_plan("T-2", "PLAN-1", 2)
+            .in_plan("T-3", "PLAN-1", 3)
+            .in_plan("T-4", "PLAN-1", 4)
+            .dep("T-2", "T-1")
+            .dep("T-3", "T-1")
+            .dep("T-4", "T-2")
+            .dep("T-4", "T-3");
 
         // (name, fixture, item, ready, failing precondition texts, placement)
         type Case = (&'static str, Fx, &'static str, bool, &'static [&'static str], Placement);
         let cases: Vec<Case> = vec![
-            ("no plan, no deps", Fx::new().item("T-1", |_| {}), "T-1", true, &[], READY),
+            ("standalone, no deps (claimable, backlog)", Fx::new().item("T-1", |_| {}), "T-1", true, &[], Placement::Backlog),
+            ("standalone waits for open upstream (unclaimable, backlog)", Fx::new().item("T-1", |_| {}).item("T-2", |_| {}).dep("T-2", "T-1"), "T-2", false, &["T-1 not done (open)"], Placement::Backlog),
+            ("standalone with cancelled upstream stays backlog", Fx::new().state("T-1", Cancelled).item("T-2", |_| {}).dep("T-2", "T-1"), "T-2", false, &["T-1 upstream cancelled"], Placement::Backlog),
+            ("standalone with met upstream is claimable in backlog", Fx::new().state("T-1", Done).item("T-2", |_| {}).dep("T-2", "T-1"), "T-2", true, &[], Placement::Backlog),
+            ("standalone operator item stays backlog", Fx::new().item("OP-1", |_| {}), "OP-1", true, &[], Placement::Backlog),
             ("chain head", chain().item("T-1", |_| {}), "T-1", true, &[], READY),
             ("chain waits for open upstream", chain().item("T-1", |_| {}).item("T-2", |_| {}), "T-2", false, &["T-1 not done (open)"], UPCOMING),
             ("chain waits two deep", chain().state("T-1", Done).item("T-2", |_| {}).item("T-3", |_| {}), "T-3", false, &["T-2 not done (open)"], UPCOMING),
@@ -246,14 +261,12 @@ mod tests {
             ("passed check releases them", checked().item("T-2", |_| {}).event("T-1", "tests_passed", json!({})), "T-2", true, &[], READY),
             ("failed check holds them", checked().item("T-2", |_| {}).event("T-1", "tests_failed", json!({})), "T-2", false, &["T-1 done, check failed: tests"], UPCOMING),
             ("waived check releases them", checked().item("T-2", |_| {}).event("T-1", "check_waived", json!({"check": "tests", "reason": "r"})), "T-2", true, &[], READY),
-            ("in plan", Fx::new().plan("PLAN-1", &[]).item("T-1", |_| {}).in_plan("T-1", "PLAN-1", 1), "T-1", true, &[], READY),
+            ("in plan", planned().item("T-1", |_| {}).in_plan("T-1", "PLAN-1", 1), "T-1", true, &[], READY),
             ("missing plan is blocked", Fx::new().item("T-1", |_| {}).in_plan("T-1", "PLAN-1", 1), "T-1", false, &["plan PLAN-1 not found"], BLOCKED),
-            ("orphaned by a re-import is blocked", Fx::new().plan("PLAN-1", &[]).item("T-1", |_| {}).in_plan("T-1", "PLAN-1", 1).orphaned("T-1", 3), "T-1", false, &["removed from plan PLAN-1 in v3"], BLOCKED),
+            ("orphaned by a re-import is blocked", planned().item("T-1", |_| {}).in_plan("T-1", "PLAN-1", 1).orphaned("T-1", 3), "T-1", false, &["removed from plan PLAN-1 in v3"], BLOCKED),
             ("cancelled upstream", chain().state("T-1", Cancelled).item("T-2", |_| {}), "T-2", false, &["T-1 upstream cancelled"], BLOCKED),
-            ("missing upstream is blocked", Fx::new().item("T-2", |_| {}).dep("T-2", "T-1"), "T-2", false, &["T-1 upstream not found"], BLOCKED),
-            ("cancelled beats waiting", Fx::new().state("T-1", Cancelled).item("T-3", |_| {}).item("T-4", |_| {}).dep("T-4", "T-1").dep("T-4", "T-3"), "T-4", false, &["T-1 upstream cancelled", "T-3 not done (open)"], BLOCKED),
-            ("backlog item", Fx::new().item("T-1", |i| i.triage = Triage::Backlog), "T-1", false, &["triage is backlog, not ready"], Placement::Backlog),
-            ("backlog with waiting upstream is still backlog", chain().item("T-1", |_| {}).item("T-2", |i| i.triage = Triage::Backlog), "T-2", false, &["triage is backlog, not ready", "T-1 not done (open)"], Placement::Backlog),
+            ("missing upstream is blocked", planned().item("T-2", |_| {}).in_plan("T-2", "PLAN-1", 1).dep("T-2", "T-1"), "T-2", false, &["T-1 upstream not found"], BLOCKED),
+            ("cancelled beats waiting", planned().state("T-1", Cancelled).item("T-3", |_| {}).item("T-4", |_| {}).in_plan("T-4", "PLAN-1", 1).dep("T-4", "T-1").dep("T-4", "T-3"), "T-4", false, &["T-1 upstream cancelled", "T-3 not done (open)"], BLOCKED),
             ("in progress is not ready", Fx::new().state("T-1", InProgress), "T-1", false, &["state is in_progress, not open"], Placement::Column(Column::InProgress)),
             ("done is not ready", Fx::new().state("T-1", Done), "T-1", false, &["state is done, not open"], Placement::Column(Column::Accepted)),
             ("cancelled is hidden", Fx::new().state("T-1", Cancelled), "T-1", false, &["state is cancelled, not open"], Placement::Hidden),
@@ -280,11 +293,14 @@ mod tests {
     fn pending_check_upstream_is_checking_while_dependent_waits() {
         let fx = || {
             Fx::new()
+                .plan("PLAN-1", &[])
                 .item("T-1", |i| {
                     i.state = State::Done;
                     i.checks = vec!["tests".into()];
                 })
                 .item("T-2", |_| {})
+                .in_plan("T-1", "PLAN-1", 1)
+                .in_plan("T-2", "PLAN-1", 2)
                 .dep("T-2", "T-1")
         };
         let placements = |fx: Fx| {
@@ -311,12 +327,14 @@ mod tests {
     #[test]
     fn every_waiver_gets_a_readiness_line() {
         let snap = Fx::new()
+            .plan("PLAN-1", &[])
             .item("T-1", |i| {
                 i.state = State::Done;
                 i.checks = vec!["tests".into(), "lint".into()];
             })
             .state("T-2", State::Cancelled)
             .item("T-3", |_| {})
+            .in_plan("T-3", "PLAN-1", 1)
             .dep("T-3", "T-1")
             .dep("T-3", "T-2")
             .event("T-1", "tests_passed", json!({}))
@@ -343,7 +361,6 @@ mod tests {
             lines,
             [
                 (true, "state is open"),
-                (true, "triaged ready"),
                 (true, "T-1 accepted"),
                 (true, "T-1 check lint waived: lint is broken upstream"),
                 (true, "T-2 waived: replanned without it"),
@@ -378,7 +395,7 @@ mod tests {
             .readiness
             .preconditions
             .iter()
-            .skip(2)
+            .skip(1)
             .map(|p| (p.ok, p.text.clone()))
             .collect();
         assert_eq!(
@@ -409,16 +426,9 @@ mod tests {
             .iter()
             .map(|p| (p.ok, p.text.as_str()))
             .collect();
+        assert_eq!(lines, [(true, "state is open"), (true, "T-1 accepted")]);
         assert_eq!(
-            lines,
-            [
-                (true, "state is open"),
-                (true, "triaged ready"),
-                (true, "T-1 accepted"),
-            ]
-        );
-        assert_eq!(
-            serde_json::to_value(r).unwrap()["preconditions"][2],
+            serde_json::to_value(r).unwrap()["preconditions"][1],
             json!({"ok": true, "text": "T-1 accepted"})
         );
     }
