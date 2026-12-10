@@ -1,0 +1,11 @@
+{
+  "name": "shogen",
+  "displayName": "Shogen",
+  "version": "0.1.0",
+  "description": "Shogen workflow skills (shogen-author, shogen-start, shogen-review, shogen-merge; shorthand: sgn), an isolated shogen-reviewer subagent, and global Shogen project rules.",
+  "suggestedPrompts": [
+    "sgn start",
+    "sgn review",
+    "sgn merge"
+  ]
+}
