@@ -484,3 +484,126 @@ fn done_reports_accepted_when_its_head_is_already_merged() {
     assert_eq!(done["accepted"], true, "{done}");
     assert_eq!(f.check("merged").0, "passed");
 }
+
+#[test]
+fn backlog_add_checks_override_and_validation() {
+    let w = World::new();
+    let repo = make_repo(&w.root(), "repo");
+    git(&repo, &["branch", "-M", "main"]);
+    w.shogen(&repo).args(["init", "alpha"]).assert().success();
+
+    // Omitting --checks keeps the repo project default (`[commit]`).
+    let (code, v) = w.json(&repo, &["backlog", "add", "Default task"]);
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(v["item"]["checks"], serde_json::json!(["commit"]));
+
+    // `--checks none` and `--checks ""` both clear checks to `[]`.
+    for args in [
+        vec!["backlog", "add", "Spike none", "--checks", "none"],
+        vec!["backlog", "add", "Spike empty", "--checks", ""],
+    ] {
+        let (code, v) = w.json(&repo, &args);
+        assert_eq!(code, 0, "{args:?}: {v}");
+        assert_eq!(v["item"]["checks"], serde_json::json!([]), "{args:?}");
+    }
+
+    // Comma-separated and repeated item-scoped checks deduplicate in order.
+    let (code, v) = w.json(
+        &repo,
+        &["backlog", "add", "Both comma", "--checks", "commit,merged"],
+    );
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(v["item"]["checks"], serde_json::json!(["commit", "merged"]));
+
+    let (code, v) = w.json(
+        &repo,
+        &[
+            "backlog",
+            "add",
+            "Repeated dedup",
+            "--checks",
+            "merged",
+            "--checks",
+            "commit,merged",
+        ],
+    );
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(v["item"]["checks"], serde_json::json!(["merged", "commit"]));
+
+    // Unknown, plan-only, verify, and `none` combined with other names fail with exit 5.
+    for args in [
+        vec!["backlog", "add", "Bad unknown", "--checks", "bogus"],
+        vec!["backlog", "add", "Bad plan-only", "--checks", "operator"],
+        vec!["backlog", "add", "Bad verify", "--checks", "verify"],
+        vec!["backlog", "add", "Bad combo", "--checks", "none,commit"],
+        vec![
+            "backlog",
+            "add",
+            "Bad combo repeat",
+            "--checks",
+            "commit",
+            "--checks",
+            "none",
+        ],
+    ] {
+        let (code, v) = w.json(&repo, &args);
+        assert_eq!(code, 5, "{args:?}: {v}");
+        assert_eq!(v["error"]["code"], "invalid_value", "{args:?}: {v}");
+        assert_eq!(v["error"]["details"]["field"], "checks", "{args:?}: {v}");
+    }
+}
+
+#[test]
+fn backlog_add_checks_none_accepts_without_commit_and_unblocks_dependent() {
+    let w = World::new();
+    let repo = make_repo(&w.root(), "repo");
+    git(&repo, &["branch", "-M", "main"]);
+    w.shogen(&repo).args(["init", "alpha"]).assert().success();
+
+    let (code, spike) = w.json(
+        &repo,
+        &[
+            "backlog",
+            "add",
+            "Research spike",
+            "--type",
+            "spike",
+            "--checks",
+            "none",
+        ],
+    );
+    assert_eq!(code, 0, "{spike}");
+    assert_eq!(spike["item"]["id"], "T-1");
+    assert_eq!(spike["item"]["checks"], serde_json::json!([]));
+
+    let (code, dep) = w.json(
+        &repo,
+        &["backlog", "add", "Follow-up work", "--depends", "T-1"],
+    );
+    assert_eq!(code, 0, "{dep}");
+    assert_eq!(dep["item"]["id"], "T-2");
+    assert_eq!(dep["item"]["checks"], serde_json::json!(["commit"]));
+
+    // Dependent cannot be claimed while T-1 is still open.
+    let (code, v) = w.json(&repo, &["claim", "T-2"]);
+    assert_eq!(code, 4, "{v}");
+    assert_eq!(v["error"]["code"], "not_ready");
+
+    // Claim and finish T-1 with no git commit at all.
+    let (code, v) = w.json(&repo, &["claim", "T-1"]);
+    assert_eq!(code, 0, "{v}");
+    let out = w
+        .shogen(&repo)
+        .args(["--json", "done", "T-1", "--handoff", "-"])
+        .write_stdin(handoff())
+        .output()
+        .unwrap();
+    let done: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(out.status.code(), Some(0), "{done}");
+    assert_eq!(done["accepted"], true, "{done}");
+
+    // T-2 is now unblocked and can be claimed immediately.
+    let (code, claimed) = w.json(&repo, &["claim", "T-2"]);
+    assert_eq!(code, 0, "{claimed}");
+    assert_eq!(claimed["id"], "T-2");
+}

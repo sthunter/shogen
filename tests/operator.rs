@@ -351,6 +351,7 @@ fn close_waives_the_checks_that_have_not_passed() {
             track: None,
             item_type: None,
             model: None,
+            checks: None,
         },
         "operator",
     )
