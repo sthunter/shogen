@@ -1,9 +1,9 @@
 ---
-name: shogen-author
-description: Draft or revise a Shogen plan file that shogen plan import accepts. Triggered by "shogen author", "sgn author", or asking to draft or revise a Shogen plan.
+name: shogen-draft
+description: Draft or revise a Shogen plan file that shogen plan import accepts. Triggered by "shogen draft", "sgn draft", or asking to draft or revise a Shogen plan.
 ---
 
-# Author a Shogen Plan (`shogen-author` / `sgn author`)
+# Draft a Shogen Plan (`shogen-draft` / `sgn draft`)
 
 Shogen is the tracker. A plan is one Markdown file validated with `shogen plan import <file>` (dry run) before the operator imports it (`shogen plan import --apply <file>` imports and activates in one step).
 
