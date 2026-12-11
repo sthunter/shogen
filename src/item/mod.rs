@@ -10,6 +10,7 @@ use rusqlite::Connection;
 use serde::Serialize;
 use serde_json::json;
 
+use crate::derive::checks::{CheckScope, Registry, VERIFY_CHECK};
 use crate::error::Error;
 use crate::model::edges::EdgeType;
 use crate::model::{
@@ -31,6 +32,10 @@ pub struct AddRequest {
     pub track: Option<String>,
     pub item_type: Option<String>,
     pub model: Option<ModelClass>,
+    /// Explicit check names overriding the project default. `None` keeps the
+    /// default (`[commit]` in a repo-backed project, `[]` outside a repo);
+    /// `Some` replaces it (`[]` or `["none"]` / `[""]` clears all checks).
+    pub checks: Option<Vec<String>>,
 }
 
 /// What `add` wrote: the item, plus the dependency edges that were created.
@@ -79,9 +84,11 @@ pub fn add(
     new.spec = req.spec;
     new.criteria = req.criteria;
     // Operator items are the operator's own work: no commit to wait for.
-    if req.kind == ItemKind::Task {
-        new.checks = default_checks(store.conn(), project)?;
-    }
+    new.checks = match req.checks {
+        Some(list) => clean_checks(&list, &Registry::builtin())?,
+        None if req.kind == ItemKind::Task => default_checks(store.conn(), project)?,
+        None => Vec::new(),
+    };
     new.track = clean_opt(req.track);
     new.item_type = clean_opt(req.item_type);
     new.model_class = req.model;
@@ -530,6 +537,75 @@ fn clean_opt(value: Option<String>) -> Option<String> {
         .filter(|t| !t.is_empty())
 }
 
+/// Validate and normalize an explicit check list for a standalone item.
+///
+/// An empty list, `[""]`, or `["none"]` clears all checks (`[]`). Otherwise
+/// every name must be an item-scoped check other than `verify` (standalone
+/// items have no declared verify commands), deduplicated in order.
+fn clean_checks(raw: &[String], registry: &Registry) -> Result<Vec<String>, Error> {
+    if raw.is_empty() || (raw.len() == 1 && raw[0].trim().is_empty()) {
+        return Ok(Vec::new());
+    }
+    let mut saw_none = false;
+    let mut out = Vec::new();
+    for entry in raw {
+        let name = entry.trim();
+        if name.is_empty() {
+            return Err(Error::InvalidValue {
+                field: "checks".to_string(),
+                message: "check name cannot be empty".to_string(),
+            });
+        }
+        if name == "none" {
+            saw_none = true;
+            continue;
+        }
+        if name == VERIFY_CHECK {
+            return Err(Error::InvalidValue {
+                field: "checks".to_string(),
+                message:
+                    "\"verify\" cannot be used on standalone items (they have no declared verify commands)"
+                        .to_string(),
+            });
+        }
+        match registry.scope_of(name) {
+            Some(CheckScope::Item) => {
+                if !out.iter().any(|existing| existing == name) {
+                    out.push(name.to_string());
+                }
+            }
+            Some(CheckScope::Plan) => {
+                return Err(Error::InvalidValue {
+                    field: "checks".to_string(),
+                    message: format!("{name:?} is a plan check; it cannot be used on an item"),
+                });
+            }
+            None => {
+                let allowed = registry
+                    .names(CheckScope::Item)
+                    .into_iter()
+                    .filter(|&n| n != VERIFY_CHECK)
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                return Err(Error::InvalidValue {
+                    field: "checks".to_string(),
+                    message: format!("{name:?} is not a known check (allowed: {allowed}, or none)"),
+                });
+            }
+        }
+    }
+    if saw_none {
+        if !out.is_empty() {
+            return Err(Error::InvalidValue {
+                field: "checks".to_string(),
+                message: "\"none\" cannot be combined with other checks".to_string(),
+            });
+        }
+        return Ok(Vec::new());
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -720,6 +796,45 @@ mod tests {
         for input in [long.as_str(), "two\nlines", "cr\rhere"] {
             let err = clean_summary(Some(input)).unwrap_err();
             assert_eq!(err.code(), "usage", "{input:?}");
+        }
+    }
+
+    #[test]
+    fn clean_checks_validates_and_deduplicates() {
+        let reg = Registry::builtin();
+        let vec_of = |xs: &[&str]| xs.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+
+        let accepted: &[(&[&str], &[&str])] = &[
+            (&[], &[]),
+            (&[""], &[]),
+            (&["   "], &[]),
+            (&["none"], &[]),
+            (&[" none "], &[]),
+            (&["none", "none"], &[]),
+            (&["commit"], &["commit"]),
+            (&["commit", "merged"], &["commit", "merged"]),
+            (&["merged", "commit", "merged"], &["merged", "commit"]),
+            (&[" commit ", " merged "], &["commit", "merged"]),
+        ];
+        for (input, want) in accepted {
+            let got = clean_checks(&vec_of(input), &reg).unwrap();
+            assert_eq!(got, vec_of(want), "{input:?}");
+        }
+
+        let rejected: &[&[&str]] = &[
+            &["none", "commit"],
+            &["commit", "none"],
+            &["operator"],
+            &["verify"],
+            &["commit", "verify"],
+            &["unknown"],
+            &["commit", ""],
+            &["", ""],
+        ];
+        for input in rejected {
+            let err = clean_checks(&vec_of(input), &reg).unwrap_err();
+            assert_eq!(err.code(), "invalid_value", "{input:?}: {err}");
+            assert_eq!(err.details()["field"], "checks", "{input:?}: {err}");
         }
     }
 }

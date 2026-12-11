@@ -59,6 +59,9 @@ pub struct AddArgs {
     /// The recommended implementer class.
     #[arg(long, value_parser = names::<ModelClass>())]
     pub model: Option<String>,
+    /// Checks required to accept this item (`commit`, `merged`, or `none`). Comma-separated or repeated.
+    #[arg(long, value_delimiter = ',', value_name = "LIST")]
+    pub checks: Option<Vec<String>>,
     #[command(flatten)]
     pub actor: ActorArg,
 }
@@ -193,6 +196,7 @@ pub fn add(store: &mut Store, ctx: &Ctx<'_>, args: &AddArgs) -> Result<String, E
             track: args.track.clone(),
             item_type: args.item_type.clone(),
             model,
+            checks: args.checks.clone(),
         },
         &ctx.actor(args.actor.actor.as_deref()),
     )?;

@@ -94,6 +94,7 @@ fn concurrent_claims_pick_one_winner_and_give_loser_already_claimed() {
                 track: None,
                 item_type: None,
                 model: None,
+                checks: None,
             },
             "operator",
         )
