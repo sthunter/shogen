@@ -7,6 +7,7 @@ Local first AI coordinator
 
 - **`shogen-draft`** (`sgn draft`) — draft or revise a Shogen plan using `shogen plan format` and dry-run `shogen plan import`.
 - **`shogen-start`** (`sgn start`) — pick up and execute the next ready task (or a specific `T-<n>`) with preflight checks, branching, claiming, verification, and handoff.
+- **`shogen-dispatch`** (`sgn dispatch`) — dispatch a parallel batch of independent ready tasks to isolated worker subagents and cold reviewers while keeping context tight on `shogen prompt <id>` slices.
 - **`shogen-review`** (`sgn review`) + **`agents/shogen-reviewer.md`** — run a clean-context, read-only code review in a fresh subagent and record findings with `shogen note`.
 - **`shogen-merge`** (`sgn merge`) — merge a reviewed task branch onto its merge target with `--no-ff`, delete the branch, and finalize Shogen state.
 - **`shogen-refine`** (`sgn refine`) — tidy the backlog on demand with agent-level edits (`shogen edit`, `shogen note`) and end on one short pull-forward and cancel decision list.
@@ -38,7 +39,7 @@ Install the individual skill folders into your harness's global skills directory
 ```sh
 SKILLS_DIR=~/.claude/skills  # or ~/.codex/skills, ~/.config/opencode/skills
 mkdir -p "$SKILLS_DIR"
-for s in shogen-draft shogen-start shogen-review shogen-merge shogen-refine; do
+for s in shogen-draft shogen-start shogen-dispatch shogen-review shogen-merge shogen-refine; do
   ln -s "$(pwd)/plugins/shogen/skills/$s" "$SKILLS_DIR/$s"
 done
 ```
