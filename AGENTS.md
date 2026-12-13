@@ -1,9 +1,24 @@
 # Shogen
 
-Local-first planning and plan-execution assistant for one operator running AI coding agents. One SQLite store in `~/.shogen`, a CLI that agents and the operator both use, and later a TUI board. Rust.
+Deterministic state, context-slice, and cross-harness relay layer for one operator running AI coding agents. One SQLite store in `~/.shogen`, one fast Rust CLI (and later a read-only TUI monitor).
 
-- Design references: `docs/SCOPE.md` is the charter (goals, principles, use cases, stages, success measures) and `docs/DESIGN.md` holds the design notes. The plan in Shogen (`shogen show <id>`) wins where they differ. In plan and item text, section numbers like (5.5) and "design 8" refer to the design notes; sections 1 to 3, 6, 7 and 9 and the success measures refer to the charter.
 - The operator is fluent in TypeScript and newer to Rust. Prefer plain, idiomatic code over clever abstractions (no macro-heavy designs, no trait towers, no premature generics). When an ownership or lifetime choice isn't obvious, explain it under Gotchas in your handoff.
+
+## Engineering taste
+
+Build high-signal software: uncompromising silhouette, mechanical weight, zero mush.
+
+- **Radical reduction:** one sharp primitive beats ten polite wrappers. Choose a data structure so clean that half the control flow evaporates; make invalid states unrepresentable in types; delete speculative abstraction until only the real invariant remains.
+- **Hydraulic weight & determinism:** machined tolerances, zero plastic rattle. Design the failure mode before the happy path; enforce sharp invariants at the boundary so the interior stays quiet and fast.
+- **High-voltage conviction:** commit to the cut and own its trade-offs out loud. Reject lowest-common-denominator flexibility and apologetic flags; leave wide negative space in the API.
+- **Surgical surface craft:** treat CLI verbs, flags, JSON schemas, and error diagnostics like Swiss typography—every token earns its space, speed is a texture, and the surface fits in working memory without a wiki.
+
+**Design gut-check** (before locking in an architecture, API, or schema):
+1. What can we delete so the remaining data structure or invariant carries the weight?
+2. Where are we hedging instead of making a clean architectural bet?
+3. What does this feel like at 10× load, on a cold start, or mid-crash?
+4. Does the error path have the same craft as the happy path?
+5. If someone opened only the public surface (CLI, schema, or header), would the silhouette be unmistakable?
 
 ## How work is tracked
 
