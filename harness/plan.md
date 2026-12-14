@@ -16,8 +16,6 @@ Never implement while planning, never write plan or notes Markdown files inside 
 
 ## 2. Draft the plan
 
-Follow `skills/shogen-plan/SKILL.md` for planning practice:
-
 - **Plan, don't implement.** The plan file is the deliverable; don't edit repo code or offer to implement.
 - **Build for real operation.** Don't specify flags, options, refusals, or guards for hypothetical cases nobody has hit; prefer one good default and capture speculative ideas with `shogen backlog add`.
 - **Decide routine choices.** Settle routine design choices yourself and state your assumptions concisely for acceptance. Reserve questions for the operator only when a choice is hard to undo or visible outside the project, changes scope or intent, or conflicts with evidence or an earlier operator decision — and give your recommendation for each.
