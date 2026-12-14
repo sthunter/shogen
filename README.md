@@ -1,8 +1,16 @@
 # shogen
 
-Local-first plan tracker, context-slice builder, and cross-harness relay layer for one operator running AI coding agents.
+Deterministic state, context-slice builder, and cross-harness relay layer for one operator running AI coding agents.
 
-Shogen keeps plans, dependency graphs, readiness, notes, verification runs, and handoffs in a single local SQLite store (`~/.shogen/store.db`) instead of scattered Markdown files in your repositories. It opens no network connections, runs git read-only, and works across any coding-agent harness via plain text or `--json`.
+Shogen stores plans, dependency graphs, readiness, notes, verification runs, and handoffs in one local SQLite database (`~/.shogen/store.db`) instead of scattered Markdown files in your repositories. One fast Rust CLI, zero network calls, read-only git, plain text or `--json` everywhere.
+
+## Why Shogen
+
+- **Carry plans and backlog across harnesses.** Start a plan in Claude Code, pick up a task in Antigravity, review in Codex, or query from OpenCode—every harness reads and writes the same `~/.shogen/store.db` with zero plan or todo Markdown clutter in your repos.
+- **Implement in one harness, review in another.** Run a cold, read-only `shogen-reviewer` pass in a separate session or model with zero implementation chat bias; structured findings and clean verdicts are recorded directly on the item via `shogen note`.
+- **Keep agent context tight and fan out in waves.** Instead of stuffing an entire plan into every prompt, `shogen prompt <id>` builds a bounded context slice (spec, acceptance criteria, plan constraints, upstream handoffs, notes, and protocol). `sgn dispatch` fans out independent ready tasks across isolated branches in dependency-wave order.
+- **Track decisions and handoffs across sessions.** Agents capture `assumption`, `finding`, and `gap` notes as they work, leave structured handoffs on `done` or `release`, and roll everything into a single-page `shogen plan report` for end-of-plan operator approval.
+- **Deterministic checks, local-only.** Built-in `commit`, `merged`, and verified-at-`HEAD` (`shogen verify`) checks derive readiness and acceptance from real repo state—no background daemon, no cloud sync, no network sockets, and read-only git.
 
 ## Install
 
@@ -28,9 +36,92 @@ Ensure Cargo's bin directory (`~/.cargo/bin`) is on your `PATH`, then verify:
 shogen --version
 ```
 
-> **Note for contributors:** Release builds default to `~/.shogen` (overridable with `SHOGEN_HOME`). Debug builds (`cargo run`) refuse to start unless `SHOGEN_HOME` is explicitly set, protecting `~/.shogen` during development (`.cargo/config.toml` sets `SHOGEN_HOME=.dev-home` automatically inside this repo).
+## Day-to-Day Workflow (Harness Plugin)
 
-## Quickstart
+Most day-to-day work runs through the portable [Agent Skills](https://github.com/sthunter/shogen/tree/main/plugins/shogen) bundle in `plugins/shogen/`, using short `sgn` triggers from inside your coding harness while Shogen enforces state underneath:
+
+```text
+# 1. Draft or revise a plan (dry-run validated with `shogen plan import`)
+sgn draft
+
+# 2. Operator imports and activates the plan in one step
+shogen plan import --apply /tmp/shogen-plans/auth-refresh.md
+
+# 3. Execute one ready task serially, or fan out an independent wave in parallel
+sgn start              # or: sgn start T-5 / sgn dispatch
+
+# 4. Run a cold, read-only review (optionally in another harness or model)
+sgn review T-5
+
+# 5. Merge the reviewed branch onto target with --no-ff and mark T-5 done
+sgn merge T-5
+
+# 6. Tidy standalone backlog items into one short pull-forward / cancel list
+sgn refine
+```
+
+At any point, `shogen status` gives one deterministic view across every harness and worktree:
+
+```text
+$ shogen status
+Project: my-app
+Upcoming 2 · Ready 2 · In progress 1 · Blocked 0 · Checking 0 · Check failed 0 · Accepted 4 · Backlog 3
+Needs you:
+  OP-1    Cutover — deploy migration  (operator item ready)
+In progress:
+  T-5  Add token refresh  (claude-code-sonnet, claimed 18m ago, last event 3m ago)
+Next:
+  T-6  Wire refresh middleware
+```
+
+### Included skills, agent, and rule
+
+| Trigger | Component | What it does |
+| --- | --- | --- |
+| `sgn draft` | `skills/shogen-draft` | Draft or revise a plan using `shogen plan format` and dry-run `shogen plan import` (never runs `--apply`). |
+| `sgn start [T-<n>]` | `skills/shogen-start` | Run preflight checks, branch from the merge target, claim, execute from `shogen prompt`, verify, and commit with a structured handoff. |
+| `sgn dispatch` | `skills/shogen-dispatch` | Dispatch a parallel batch of independent ready tasks to isolated worker subagents and cold reviewers while keeping context on `shogen prompt` slices. |
+| `sgn review [T-<n>]` | `skills/shogen-review` + `agents/shogen-reviewer.md` | Launch a fresh, read-only reviewer subagent against `shogen show <id>` and the git diff, recording structured findings with `shogen note`. |
+| `sgn merge [T-<n>]` | `skills/shogen-merge` | Merge a reviewed task branch onto its merge target with `--no-ff`, delete the branch, mark done if needed, and report `shogen status` + `shogen next`. |
+| `sgn refine` | `skills/shogen-refine` | Backfill `--type`/`--from`, tighten vague backlog items via `shogen edit`/`shogen note`, and end on a short pull-forward / cancel decision list. |
+| *(always on)* | `rules/AGENTS.md` | Global "Shogen (every project)" rule: check `shogen status`, settle routine decisions with `assumption` notes, capture side ideas in the backlog, and never run operator verbs unasked. |
+
+### Installing the harness plugin
+
+#### Agent-assisted install (any harness)
+
+From a clone of this repository (or by pointing your agent at `plugins/shogen/`), prompt your coding agent:
+
+> Install the Shogen harness plugin from `plugins/shogen/` in this repository into my agent harness configuration (copy or symlink the plugin bundle if supported, or install the `skills/shogen-*` directories, `agents/shogen-reviewer.md`, and `rules/AGENTS.md` into the appropriate global paths for this harness).
+
+#### Manual install (copy or symlink)
+
+Replace `ln -s "$(pwd)/plugins/shogen..."` with `cp -R` if you prefer a static copy over a live symlink to your checkout.
+
+**Antigravity** loads the entire bundle (`plugin.json`, `skills/`, `agents/`, and `rules/AGENTS.md`) as a single plugin:
+
+```sh
+mkdir -p ~/.gemini/config/plugins
+ln -s "$(pwd)/plugins/shogen" ~/.gemini/config/plugins/shogen
+```
+
+**Claude Code, Codex, OpenCode, and other Agent Skills harnesses** install each skill folder into your global skills directory:
+
+```sh
+SKILLS_DIR=~/.claude/skills  # or ~/.codex/skills, ~/.config/opencode/skills
+mkdir -p "$SKILLS_DIR"
+for s in shogen-draft shogen-start shogen-dispatch shogen-review shogen-merge shogen-refine; do
+  ln -s "$(pwd)/plugins/shogen/skills/$s" "$SKILLS_DIR/$s"
+done
+```
+
+Optionally install the reviewer subagent and global rule:
+- **Reviewer subagent:** copy or symlink `plugins/shogen/agents/shogen-reviewer.md` into your harness's agents directory (e.g. `~/.claude/agents/shogen-reviewer.md`).
+- **Global rule:** append `plugins/shogen/rules/AGENTS.md` to your global instructions file (e.g. `~/.claude/CLAUDE.md` or `~/.codex/AGENTS.md`).
+
+## Raw CLI Quickstart
+
+You can also drive Shogen directly from any terminal, script, or custom orchestrator without the plugin.
 
 ### 1. Initialize a project
 
@@ -67,7 +158,7 @@ shogen ready
 shogen next
 ```
 
-Start an agent session from a self-contained context slice (`prompt` bundles the spec, acceptance criteria, plan constraints, upstream handoffs, notes, and protocol):
+Start an agent session from a self-contained context slice:
 
 ```sh
 shogen prompt T-1
@@ -95,7 +186,7 @@ shogen backlog
 shogen backlog --type spike
 ```
 
-Backlog items can also be claimed directly (`shogen claim T-<n>`) once their declared dependencies are accepted.
+Backlog items can be claimed directly (`shogen claim T-<n>`) once their declared dependencies are accepted.
 
 ## CLI Reference
 
@@ -117,7 +208,7 @@ Every command supports `--json` for machine-readable output and `--project <NAME
 - `shogen status` — project overview: column counts, items needing operator attention, in-progress work, and next up
 - `shogen ready [--plan <PLAN-n>]` — ready plan items in wave-first execution order
 - `shogen next` — pick the single next ready task and explain why
-- `shogen show <ID>` — inspect an item's spec, readiness preconditions, upstream handoffs, and notes
+- `shogen show <ID>` — inspect an item's spec, readiness preconditions, upstream handoffs, and notes (`--raw`, `--independent`)
 - `shogen prompt <ID>` — print the full agent session prompt (context slice + protocol)
 - `shogen claim <ID>` — claim a ready item (enforces dependencies for both plan and standalone items)
 - `shogen note <ID> [--kind progress|finding|gap|assumption] <TEXT|->` — record a note
@@ -154,53 +245,8 @@ default_project = "my-project"
 backup_retention = 10
 ```
 
-## Harness Plugin & Skills
-
-`plugins/shogen/` in the GitHub repository ships a portable harness driver bundle built on the open Agent Skills format:
-
-- **`shogen-draft`** (`sgn draft`) — draft or revise a Shogen plan using `shogen plan format` and dry-run `shogen plan import`.
-- **`shogen-start`** (`sgn start`) — pick up and execute the next ready task (or a specific `T-<n>`) with preflight checks, branching, claiming, verification, and handoff.
-- **`shogen-dispatch`** (`sgn dispatch`) — dispatch a parallel batch of independent ready tasks to isolated worker subagents and cold reviewers while keeping context tight on `shogen prompt <id>` slices.
-- **`shogen-review`** (`sgn review`) + **`agents/shogen-reviewer.md`** — run a clean-context, read-only code review in a fresh subagent and record findings with `shogen note`.
-- **`shogen-merge`** (`sgn merge`) — merge a reviewed task branch onto its merge target with `--no-ff`, delete the branch, and finalize Shogen state.
-- **`shogen-refine`** (`sgn refine`) — tidy the backlog on demand with agent-level edits (`shogen edit`, `shogen note`) and end on one short pull-forward and cancel decision list.
-- **`rules/AGENTS.md`** — global project rule ("Shogen (every project)") and operator-attention / assumption guidelines.
-
-### Agent-assisted install (any harness)
-
-From a clone of this repository (or by pointing your agent at `plugins/shogen/`), prompt your coding agent:
-
-> Install the Shogen harness plugin from `plugins/shogen/` in this repository into my agent harness configuration (copy or symlink the plugin bundle if supported, or install the `skills/shogen-*` directories, `agents/shogen-reviewer.md`, and `rules/AGENTS.md` into the appropriate global paths for this harness).
-
-### Manual install (copy or symlink)
-
-Replace `ln -s "$(pwd)/plugins/shogen..."` with `cp -R` if you prefer a static copy over a live symlink to your checkout.
-
-#### Antigravity
-
-Antigravity loads the entire bundle (`plugin.json`, `skills/`, `agents/`, and `rules/AGENTS.md`) as a single plugin:
-
-```sh
-mkdir -p ~/.gemini/config/plugins
-ln -s "$(pwd)/plugins/shogen" ~/.gemini/config/plugins/shogen
-```
-
-#### Claude Code, Codex, OpenCode, and other Agent Skills harnesses
-
-Install the individual skill folders into your harness's global skills directory (for example `~/.claude/skills/`, `~/.codex/skills/`, or `~/.config/opencode/skills/`):
-
-```sh
-SKILLS_DIR=~/.claude/skills  # or ~/.codex/skills, ~/.config/opencode/skills
-mkdir -p "$SKILLS_DIR"
-for s in shogen-draft shogen-start shogen-dispatch shogen-review shogen-merge shogen-refine; do
-  ln -s "$(pwd)/plugins/shogen/skills/$s" "$SKILLS_DIR/$s"
-done
-```
-
-Optionally install the reviewer agent and global rule:
-- **Reviewer subagent:** copy or symlink `plugins/shogen/agents/shogen-reviewer.md` into your harness's agents directory (e.g. `~/.claude/agents/shogen-reviewer.md`).
-- **Global rule:** append `plugins/shogen/rules/AGENTS.md` to your global instructions file (e.g. `~/.claude/CLAUDE.md` or `~/.codex/AGENTS.md`).
+> **Note for contributors:** Release builds default to `~/.shogen` (overridable with `SHOGEN_HOME`). Debug builds (`cargo run`) refuse to start unless `SHOGEN_HOME` is explicitly set, protecting `~/.shogen` during development (`.cargo/config.toml` sets `SHOGEN_HOME=.dev-home` automatically inside this repo).
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT — see [LICENSE](https://github.com/sthunter/shogen/blob/main/LICENSE).
