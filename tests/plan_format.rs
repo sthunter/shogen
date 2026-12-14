@@ -1,14 +1,15 @@
-//! CLI integration tests for `plan format` and the `shogen-plan` skill (T-23).
+//! CLI integration tests for `plan format` and the shipped `plugins/shogen` skills (T-23, T-65).
 
 mod common;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 
 use common::{World, make_repo};
 use serde_json::Value;
 use shogen::derive::checks::{CheckScope, Registry};
 use shogen::plan::format::EXAMPLE;
 use shogen::plan::keys::{self, Allowed, Scope};
-
-const SKILL: &str = include_str!("../skills/shogen-plan/SKILL.md");
 
 fn format_text(w: &World) -> String {
     let out = w
@@ -207,52 +208,153 @@ fn example_plan_imports_with_no_errors() {
     assert_eq!(report["warnings"], Value::Array(Vec::new()), "{report}");
 }
 
-/// Every `shogen ...` command the skill names, as its subcommand words:
-/// `shogen plan import <file>` is ["plan", "import"].
-fn skill_commands() -> Vec<Vec<String>> {
-    let mut found: Vec<Vec<String>> = Vec::new();
-    for span in SKILL.split('`').skip(1).step_by(2) {
-        let Some(rest) = span.strip_prefix("shogen ") else {
+/// One `shogen ...` invocation named in a plugin skill/agent/rule file:
+/// its subcommand path (`["plan", "import"]`) and any long flags (`["--apply"]`).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct NamedCommand {
+    path: Vec<String>,
+    flags: Vec<String>,
+}
+
+/// Recursively collect every `.md` file under `dir`, sorted by path.
+fn collect_markdown_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    let mut entries: Vec<PathBuf> = std::fs::read_dir(dir)
+        .unwrap_or_else(|e| panic!("failed to read {}: {e}", dir.display()))
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    entries.sort();
+    for path in entries {
+        if path.is_dir() {
+            collect_markdown_files(&path, out);
+        } else if path.extension().and_then(|ext| ext.to_str()) == Some("md") {
+            out.push(path);
+        }
+    }
+}
+
+/// Every inline `` `shogen ...` `` command named outside fenced code blocks.
+fn extract_shogen_commands(text: &str) -> BTreeSet<NamedCommand> {
+    let mut found = BTreeSet::new();
+    let mut in_fence = false;
+    for line in text.lines() {
+        if line.trim_start().starts_with("```") {
+            in_fence = !in_fence;
             continue;
-        };
-        let words: Vec<String> = rest
-            .split_whitespace()
-            .take_while(|w| !w.is_empty() && w.bytes().all(|b| b.is_ascii_lowercase()))
-            .map(str::to_string)
-            .collect();
-        if !found.contains(&words) {
-            found.push(words);
+        }
+        if in_fence {
+            continue;
+        }
+        for span in line.split('`').skip(1).step_by(2) {
+            let Some(rest) = span.strip_prefix("shogen ") else {
+                continue;
+            };
+            let cmd = rest.split('|').next().unwrap_or(rest);
+            let words: Vec<&str> = cmd.split_whitespace().collect();
+            let path: Vec<String> = words
+                .iter()
+                .take_while(|w| !w.is_empty() && w.bytes().all(|b| b.is_ascii_lowercase()))
+                .map(ToString::to_string)
+                .collect();
+            let flags: Vec<String> = words
+                .iter()
+                .filter(|w| w.len() > 2 && w.starts_with("--"))
+                .map(ToString::to_string)
+                .collect();
+            if !path.is_empty() {
+                found.insert(NamedCommand { path, flags });
+            }
         }
     }
     found
 }
 
+/// Commands explicitly guarded by a runtime `If shogen findings --help succeeds`
+/// probe in `plugins/shogen/agents/shogen-reviewer.md` until T-17 lands.
+const REVIEWER_PLANNED_COMMANDS: &[&[&str]] = &[&["findings"], &["findings", "submit"]];
+
+fn is_planned_reviewer_command(rel_path: &Path, path: &[String]) -> bool {
+    rel_path == Path::new("agents/shogen-reviewer.md")
+        && REVIEWER_PLANNED_COMMANDS.iter().any(|planned| {
+            planned.len() == path.len() && planned.iter().zip(path).all(|(a, b)| a == b)
+        })
+}
+
 #[test]
 fn every_command_the_skill_names_has_help() {
-    let commands = skill_commands();
-    for want in [
-        vec!["plan", "format"],
-        vec!["plan", "import"],
-        vec!["status"],
-    ] {
-        assert!(
-            commands.contains(&want.iter().map(|s| s.to_string()).collect()),
-            "{want:?}"
-        );
-    }
+    let plugin_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("plugins/shogen");
+    let mut files = Vec::new();
+    collect_markdown_files(&plugin_root, &mut files);
+
+    let rel_paths: BTreeSet<PathBuf> = files
+        .iter()
+        .map(|p| p.strip_prefix(&plugin_root).unwrap().to_path_buf())
+        .collect();
+    assert!(
+        rel_paths.contains(Path::new("skills/shogen-draft/SKILL.md")),
+        "missing shogen-draft skill in {rel_paths:?}"
+    );
+    assert!(
+        rel_paths.contains(Path::new("agents/shogen-reviewer.md")),
+        "missing shogen-reviewer agent in {rel_paths:?}"
+    );
+
     let w = World::new();
-    for words in commands {
-        let out = w
-            .shogen(&w.root())
-            .args(&words)
-            .arg("--help")
-            .output()
-            .unwrap();
+    let mut help_cache: BTreeMap<Vec<String>, String> = BTreeMap::new();
+
+    for file in files {
+        let rel = file.strip_prefix(&plugin_root).unwrap();
+        let content = std::fs::read_to_string(&file)
+            .unwrap_or_else(|e| panic!("failed to read {}: {e}", file.display()));
+        let commands = extract_shogen_commands(&content);
         assert!(
-            out.status.success(),
-            "shogen {} --help failed: {}",
-            words.join(" "),
-            String::from_utf8_lossy(&out.stderr)
+            !commands.is_empty(),
+            "{} named no `shogen` commands",
+            rel.display()
         );
+
+        if rel == Path::new("skills/shogen-draft/SKILL.md") {
+            let paths: BTreeSet<Vec<String>> = commands.iter().map(|c| c.path.clone()).collect();
+            for want in [
+                vec!["plan", "format"],
+                vec!["plan", "import"],
+                vec!["status"],
+            ] {
+                let want: Vec<String> = want.into_iter().map(str::to_string).collect();
+                assert!(
+                    paths.contains(&want),
+                    "shogen-draft missing expected command {want:?} (found {paths:?})"
+                );
+            }
+        }
+
+        for cmd in commands {
+            if is_planned_reviewer_command(rel, &cmd.path) {
+                continue;
+            }
+            let help = help_cache.entry(cmd.path.clone()).or_insert_with(|| {
+                let out = w
+                    .shogen(&w.root())
+                    .args(&cmd.path)
+                    .arg("--help")
+                    .output()
+                    .unwrap();
+                assert!(
+                    out.status.success(),
+                    "{}: `shogen {} --help` failed: {}",
+                    rel.display(),
+                    cmd.path.join(" "),
+                    String::from_utf8_lossy(&out.stderr)
+                );
+                String::from_utf8(out.stdout).unwrap()
+            });
+            for flag in &cmd.flags {
+                assert!(
+                    help.contains(flag.as_str()),
+                    "{}: `shogen {}` help does not list {flag}",
+                    rel.display(),
+                    cmd.path.join(" ")
+                );
+            }
+        }
     }
 }
