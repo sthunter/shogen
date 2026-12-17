@@ -230,15 +230,15 @@ fn fields<'a>(
 
     for spec in keys::KEYS.iter().filter(|k| k.scope == scope) {
         let written = block.map.get(spec.key).is_some();
-        if let KeyDefault::Value(yaml) = spec.default {
-            if !values.contains_key(spec.key) {
-                // The table's defaults are valid (`table_defaults_pass_their_own_shape`).
-                if let Some(val) = yaml_serde::from_str::<Value>(yaml)
-                    .ok()
-                    .and_then(|v| shape(spec, &v).ok())
-                {
-                    values.insert(spec.key, val);
-                }
+        if let KeyDefault::Value(yaml) = spec.default
+            && !values.contains_key(spec.key)
+        {
+            // The table's defaults are valid (`table_defaults_pass_their_own_shape`).
+            if let Some(val) = yaml_serde::from_str::<Value>(yaml)
+                .ok()
+                .and_then(|v| shape(spec, &v).ok())
+            {
+                values.insert(spec.key, val);
             }
         }
         if check_required && spec.required && !written {
@@ -327,10 +327,10 @@ pub fn validate(
         .meta
         .as_ref()
         .is_some_and(|block| block.map.get("checks").is_some());
-    if let (false, Some(id)) = (checks_written, &existing_plan) {
-        if let Some(stored) = snapshot.plans.get(id) {
-            header.checks = stored.checks.clone();
-        }
+    if let (false, Some(id)) = (checks_written, &existing_plan)
+        && let Some(stored) = snapshot.plans.get(id)
+    {
+        header.checks = stored.checks.clone();
     }
     let in_existing_plan = |id: &ItemId| {
         existing_plan.is_some()
@@ -571,14 +571,14 @@ fn item(
     let f = fields(block, Scope::Item, check_required, problems);
 
     let heading = parsed.heading_id.as_str();
-    if let Some(text) = f.text("id") {
-        if text != heading {
-            problems.push(Problem::new(
-                f.line("id"),
-                "id_mismatch",
-                format!("the yaml id {text:?} doesn't match the heading ID {heading}"),
-            ));
-        }
+    if let Some(text) = f.text("id")
+        && text != heading
+    {
+        problems.push(Problem::new(
+            f.line("id"),
+            "id_mismatch",
+            format!("the yaml id {text:?} doesn't match the heading ID {heading}"),
+        ));
     }
     let mut spec = ItemSpec {
         id: id.clone(),
@@ -597,19 +597,19 @@ fn item(
         model: named::<ModelClass>(f.text("model")),
         line: Some(parsed.heading_line),
     };
-    if let Some(kind) = named::<ItemKind>(f.text("kind")) {
-        if kind != prefix_kind {
-            problems.push(Problem::new(
-                f.line("kind"),
-                "kind_mismatch",
-                format!(
-                    "{id} has kind {}, but {}-n IDs are {}",
-                    kind.as_str(),
-                    id.prefix.as_str(),
-                    prefix_kind.as_str()
-                ),
-            ));
-        }
+    if let Some(kind) = named::<ItemKind>(f.text("kind"))
+        && kind != prefix_kind
+    {
+        problems.push(Problem::new(
+            f.line("kind"),
+            "kind_mismatch",
+            format!(
+                "{id} has kind {}, but {}-n IDs are {}",
+                kind.as_str(),
+                id.prefix.as_str(),
+                prefix_kind.as_str()
+            ),
+        ));
     }
     if f.has("risk") && !f.has("risk_reason") {
         problems.push(Problem::new(

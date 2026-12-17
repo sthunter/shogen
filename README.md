@@ -15,7 +15,7 @@ Built for multi-session, multi-wave, or parallel coding runs. For a five-minute 
 
 ## Install
 
-Requires Rust 1.85+ (`edition = "2024"`).
+Requires Rust 1.89+ (`edition = "2024"`).
 
 From crates.io:
 

@@ -273,7 +273,8 @@ fn extract_shogen_commands(text: &str) -> BTreeSet<NamedCommand> {
 const REVIEWER_PLANNED_COMMANDS: &[&[&str]] = &[&["findings"], &["findings", "submit"]];
 
 fn is_planned_reviewer_command(rel_path: &Path, path: &[String]) -> bool {
-    rel_path == Path::new("agents/shogen-reviewer.md")
+    (rel_path == Path::new("agents/shogen-reviewer.md")
+        || rel_path == Path::new("claude/agents/shogen-reviewer.md"))
         && REVIEWER_PLANNED_COMMANDS.iter().any(|planned| {
             planned.len() == path.len() && planned.iter().zip(path).all(|(a, b)| a == b)
         })
