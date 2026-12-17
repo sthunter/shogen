@@ -1,0 +1,21 @@
+{
+  "name": "shogen",
+  "owner": {
+    "name": "sthunter"
+  },
+  "metadata": {
+    "description": "Shogen workflow skills and read-only code reviewer subagent for AI coding agents."
+  },
+  "plugins": [
+    {
+      "name": "shogen",
+      "version": "0.1.0",
+      "description": "Shogen workflow skills (shogen-draft, shogen-start, shogen-dispatch, shogen-review, shogen-merge, shogen-refine; shorthand: sgn) and an isolated read-only shogen-reviewer subagent.",
+      "author": {
+        "name": "sthunter"
+      },
+      "source": "./plugins/shogen",
+      "keywords": ["shogen", "planning", "workflow", "code-review", "agents"]
+    }
+  ]
+}

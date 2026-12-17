@@ -1,0 +1,13 @@
+{
+  "name": "shogen",
+  "version": "0.1.0",
+  "description": "Shogen workflow skills (shogen-draft, shogen-start, shogen-dispatch, shogen-review, shogen-merge, shogen-refine; shorthand: sgn) and an isolated read-only shogen-reviewer subagent.",
+  "repository": "https://github.com/sthunter/shogen",
+  "license": "MIT",
+  "author": {
+    "name": "sthunter"
+  },
+  "agents": [
+    "./claude/agents/shogen-reviewer.md"
+  ]
+}

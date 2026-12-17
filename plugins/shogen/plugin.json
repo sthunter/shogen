@@ -3,12 +3,10 @@
   "displayName": "Shogen",
   "version": "0.1.0",
   "description": "Shogen workflow skills (shogen-draft, shogen-start, shogen-dispatch, shogen-review, shogen-merge, shogen-refine; shorthand: sgn), an isolated shogen-reviewer subagent, and global Shogen project rules.",
+  "repository": "https://github.com/sthunter/shogen",
   "suggestedPrompts": [
     "sgn draft",
     "sgn start",
-    "sgn dispatch",
-    "sgn review",
-    "sgn merge",
-    "sgn refine"
+    "sgn dispatch"
   ]
 }
