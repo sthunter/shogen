@@ -26,5 +26,5 @@ rustc-ice-*.txt
 # Shogen dev store (see .cargo/config.toml)
 .dev-home/
 
-# Task worktrees made by /dispatch and /land-wt
+# Claude Code worktrees
 .claude/worktrees/

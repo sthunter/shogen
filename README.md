@@ -54,6 +54,21 @@ agy --add-dir ~/.shogen      # Antigravity CLI
 codex --add-dir ~/.shogen    # Codex CLI
 ```
 
+## Authoring a Plan
+
+`shogen plan format` prints the structure, keys, and example that `shogen plan import` accepts. Have your agent read it to draft a new plan or convert an existing Markdown spec:
+
+- **With the plugin:** run `sgn draft <goal>` (or pass an existing plan to convert). The agent reads `shogen plan format`, drafts the file, and validates it with dry-run `shogen plan import <file>`.
+- **Without the plugin:** tell your agent: *"Run `shogen plan format`, draft or convert this plan, and validate it with `shogen plan import <file>` until it passes."*
+
+Review the wave preflight, then import and activate it:
+
+```sh
+shogen plan import --apply <file>
+```
+
+Once applied, the plan lives in `~/.shogen/store.db`—keep the source Markdown in git or delete it. To revise an active plan later, export it with `shogen plan export <PLAN-n>`, edit with `base: <version>` and `new-<n>` IDs, preview the diff with `shogen plan import <file>`, and `--apply`.
+
 ## Day-to-Day Workflow (Harness Plugin)
 
 Most day-to-day work runs through the portable [harness plugin](https://github.com/sthunter/shogen/tree/main/plugins/shogen) in `plugins/shogen/`, using short `sgn` triggers from inside your coding harness while shogen tracks state underneath:
@@ -167,7 +182,8 @@ done
 You can also drive shogen directly from any terminal, script, or custom orchestrator without the plugin:
 
 ```sh
-# 1. Validate a plan (dry-run by default), then apply
+# 1. Print the schema, dry-run validate a plan, then apply
+shogen plan format
 shogen plan import /tmp/feature-plan.md
 shogen plan import --apply /tmp/feature-plan.md
 
@@ -296,7 +312,7 @@ Open items outside any plan live in **Backlog**. Cancelled items are hidden by d
 
 ## Plan Format
 
-One Markdown file with YAML metadata blocks. Run `shogen plan format` for the complete key reference.
+One Markdown file with YAML metadata blocks. Run `shogen plan format` for the live schema, keys, and defaults:
 
 ````markdown
 # Export: write a plan back to Markdown
@@ -411,6 +427,10 @@ backup_retention = 10
 - **Read-only Git.** Only `git rev-parse`, `status --porcelain`, `diff`, and `log`. No hooks, commits, or branch mutations.
 - **No network, no daemon.** Single Rust binary with bundled SQLite. Zero sockets, zero background processes.
 - **No shell execution.** `git` and `shogen verify` execute directly via argv lists—never through a shell string.
+
+## Feedback
+
+Shogen is shared as-is. Bug reports and questions are welcome via GitHub Issues, but I'm not accepting pull requests—feel free to fork it if you want to take it in another direction.
 
 ## License
 

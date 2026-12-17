@@ -2,7 +2,7 @@
 
 Draft or revise a Shogen plan file, validate it with a dry-run `shogen plan import`, and hand it back to the operator to apply.
 
-Any harness can follow this file. The goal or plan ID to revise comes in the message that pointed you here (e.g. "follow harness/plan.md to plan the runner"). In Claude Code, `/plan` points here.
+Any harness can follow this file. The goal or plan ID to revise comes in the message that pointed you here (e.g. "follow harness/plan.md to plan the runner").
 
 If `shogen` isn't found, stop and tell the operator: `~/.cargo/bin` should be on PATH via `~/.zshenv`.
 

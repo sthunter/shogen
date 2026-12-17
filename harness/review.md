@@ -2,7 +2,7 @@
 
 Review one Shogen task in this session, read-only, and record the findings in Shogen.
 
-Any harness can follow this file. The arguments come in the message that pointed you here, all optional: a task ID, `target=<branch>` and `since=<commit>` (e.g. "follow harness/review.md for T-41 target=main"). Claude Code's `/review` doesn't run this file: it launches a headless reviewer, and uses step 1 here to find what to review.
+Any harness can follow this file. The arguments come in the message that pointed you here, all optional: a task ID, `target=<branch>` and `since=<commit>` (e.g. "follow harness/review.md for T-41 target=main").
 
 Stay read-only throughout: don't edit files, commit or switch branches. If `shogen` isn't found, stop and say so.
 
