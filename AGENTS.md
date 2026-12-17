@@ -1,6 +1,6 @@
 # Shogen
 
-Deterministic state, context-slice, and cross-harness relay layer for one operator running AI coding agents. One SQLite store in `~/.shogen`, one fast Rust CLI (and later a read-only TUI monitor).
+Local-first planning and plan-execution CLI for AI coding agents. One SQLite store in `~/.shogen/store.db`, one fast Rust binary, plain text and `--json` output.
 
 - The operator is fluent in TypeScript and newer to Rust. Prefer plain, idiomatic code over clever abstractions (no macro-heavy designs, no trait towers, no premature generics). When an ownership or lifetime choice isn't obvious, explain it under Gotchas in your handoff.
 
@@ -24,43 +24,43 @@ Build high-signal software: uncompromising silhouette, mechanical weight, zero m
 
 ### Shogen workflow
 
-The installed `shogen` on PATH is the tracker and the source of truth for this work. Always type the full `shogen`, never the operator's `sg` alias: permission rules match on `shogen`. If `shogen` isn't found, stop and say so: `~/.cargo/bin` belongs on PATH.
+The installed `shogen` on `PATH` is the tracker and source of truth. Always type the full `shogen`, never the operator's `sg` alias (permission rules match on `shogen`). If `shogen` isn't found, stop and say so (`~/.cargo/bin` belongs on `PATH`).
 
 1. Run `shogen status` first.
-2. Work from `shogen prompt <id>` or `shogen show <id>`. Claim before starting: `shogen claim <id> --as <harness>-<model ID>` (e.g. `--as opencode-claude-sonnet-5-5`), and pass the same `--as` to every `note`. Then branch `task/<id>-<short-slug>` from the plan's merge target (`shogen plan show <plan> --json | jq -r '.plan.merge_target // "main"'`) and commit only there.
-3. Record findings as you go: `shogen note <id> --kind finding "..."`. Capture unrelated ideas with `shogen backlog add "..." --from <id> --type <type>` (e.g. `idea`, `fix`, `chore`, `spike`; no title-prefix convention) instead of acting on them.
-4. Commit, with the handoff in the body of your last commit. **Don't run `shogen done`** unless `shogen show <id>` lists a `merged` check, even though `shogen prompt` says to: until then the operator lands the branch with `/land`, which runs `done` with your handoff, so done means landed. If you're stopping partway (context running out, blocked), use `shogen release <id> --handoff -`.
+2. Work from `shogen prompt <id>` or `shogen show <id>`. Claim before starting: `shogen claim <id> --as <harness>-<model>` and pass the same `--as` to every `note`. Branch `task/<id>-<short-slug>` from the plan's merge target (`shogen plan show <plan> --json | jq -r '.plan.merge_target // "main"'`) and commit only there.
+3. Record findings as you go (`shogen note <id> --kind finding "..."`). Capture unrelated ideas with `shogen backlog add "..." --from <id> --type <type>` (`idea`, `fix`, `chore`, `spike`) instead of acting on them.
+4. Put the handoff in the body of your last commit. **Don't run `shogen done`** unless `shogen show <id>` lists a `merged` check: otherwise `sgn merge` lands the branch and runs `done` with your handoff. If stopping partway, use `shogen release <id> --handoff -`.
 - One task at a time per checkout, even when several are ready.
-- **Never** create plan, notes, todo or eval Markdown files in the repo. That's what Shogen replaces.
-- **Never** run operator verbs (`approve`, `close`, `reopen`, `waive`, `cancel`, `plan import --apply`) unless the operator asks you to.
+- **Never** create plan, notes, todo, or eval Markdown files in the repo.
+- **Never** run operator verbs (`approve`, `close`, `reopen`, `waive`, `cancel`, `plan import --apply`) unless asked.
 
 ### Operator attention
 
 1. **Build for real operation.** Don't add flags, options, refusals, or guards for cases nobody has hit; prefer one good default and capture speculative edge cases with `shogen backlog add`.
 2. **Decide within your item.** Make the call, record an `assumption` note (`shogen note <id> --kind assumption "..."`), and carry on.
-3. **Ask the operator only** when the choice is hard to undo or visible outside the project, changes the plan's scope or intent, or conflicts with evidence or an earlier operator decision — ask one self-contained question with your recommendation.
+3. **Ask the operator only** when a choice is hard to undo or visible outside the project, changes scope or intent, or conflicts with evidence or an earlier decision — ask one self-contained question with your recommendation.
 4. **A side answer is not an approval.** Something said in passing is context, not a yes to anything else.
 
 ### Reviewing a task
 
-When asked to review an item, whether through `/review`, `harness/review.md` or directly:
+When reviewing an item (via `sgn review`, `harness/review.md`, or directly):
 
-1. **Stay read-only.** Don't edit files, commit or switch branches. Fixes wait until the operator has triaged the findings.
-2. **Load the context.** `shogen show <id>` for the spec, acceptance criteria, plan constraints, upstream handoffs and notes. Diff `<target>...<branch>` for an unmerged `task/<id>-*` branch, or `<merge>^1..<merge>` once `git log <target> --merges --grep "Merge <id>:"` finds the merge. The target is the plan's merge target, as in step 2 above.
-3. **Review** correctness, every acceptance criterion, and the hard constraints and architecture rules in this file.
-4. **Record each finding** in Shogen, most severe first, as its own note: `shogen note <id> --kind finding --as review-<harness>-<model ID> -`, with this text on stdin:
+1. **Stay read-only.** Don't edit files, commit, or switch branches. Fixes wait until the operator triages the findings.
+2. **Load context.** Run `shogen show <id>` for the spec, acceptance criteria, plan constraints, upstream handoffs, and notes. Diff `<target>...<branch>` for an unmerged `task/<id>-*` branch, or `<merge>^1..<merge>` once `git log <target> --merges --grep "Merge <id>:"` finds the merge.
+3. **Review** correctness, every acceptance criterion, and the architecture rules and hard constraints in this file.
+4. **Record each finding** in Shogen, most severe first, as its own note via `shogen note <id> --kind finding --as review-<harness>-<model> -`:
 
-   ```
+   ```text
    Review (<severity>): <file>:<line> — <summary>
    Failure scenario: <concrete inputs or state, and what goes wrong>
    ```
 
-   `<severity>` is `blocking` or `minor`. With no findings, record one note: `Review (clean): no findings`. When the operator disputes a finding, it's recorded as `Review disputed: <file>:<line> — <why>`. `/land` counts these prefixes for its `Review-findings` trailer, so keep them exact. Once `shogen findings --help` succeeds (T-17), use `shogen findings submit` instead.
-5. **Report** the count by severity, and stop. The operator triages each finding (fix, dispute or ignore).
+   `<severity>` is `blocking` or `minor`. With no findings, record one note: `Review (clean): no findings`. Disputed findings use `Review disputed: <file>:<line> — <why>`. Keep these prefixes exact.
+5. **Report** the count by severity and stop for operator triage.
 
 ### Handoff template
 
-```
+```markdown
 ## Summary
 ## What changed
 ## Verification
@@ -74,8 +74,8 @@ Every heading is required; write "None" rather than dropping one. Be specific: f
 
 ## Two stores: never confuse them
 
-- **Installed `shogen`** (`cargo install --path . --locked`, run by the operator at known-good points) uses the real `~/.shogen`, which holds this project's own plan. Use it only for the workflow commands above.
-- **Dev builds** (`cargo run`, `cargo test`) use `.dev-home/` through `.cargo/config.toml`. Debug builds refuse to run without `SHOGEN_HOME` set. Don't remove or work around that guard.
+- **Installed `shogen`** (`cargo install --path . --locked`, run by the operator) uses `~/.shogen`, which holds this project's own plan. Use it only for the workflow commands above.
+- **Dev builds** (`cargo run`, `cargo test`) use `.dev-home/` via `.cargo/config.toml`. Debug builds refuse to run without `SHOGEN_HOME` set. Don't remove or work around that guard.
 - **Never** point a dev build at `~/.shogen`, and never run `cargo install` yourself.
 - Tests create their own temp `SHOGEN_HOME` per test (`tempfile`). No test may depend on `.dev-home` state.
 
@@ -88,36 +88,42 @@ cargo test <name>                             # one test
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo insta review                            # inspect changed snapshots
-SHOGEN_HOME=.dev-home cargo run -- <args>     # try the CLI (the env is already set by .cargo/config.toml)
+SHOGEN_HOME=.dev-home cargo run -- <args>     # try the CLI (.cargo/config.toml sets SHOGEN_HOME)
 ```
 
-Before finishing, `fmt --check`, `clippy -D warnings` and `test` must all pass.
+Before finishing, `fmt --check`, `clippy -D warnings`, and `test` must all pass.
 
-**Snapshots:** text and JSON output are pinned with insta. Accept only the snapshot changes your package intends, and list every changed snapshot in your handoff. Never bulk-accept to make tests pass.
+**Snapshots:** text and JSON output are pinned with `insta`. Accept only the snapshot changes your task intends, and list every changed snapshot in your handoff. Never bulk-accept to make tests pass.
 
 ## Architecture
 
 One package: a library plus a thin binary.
 
-```
+```text
 src/
   main.rs        # parse args, call the library, render, map errors to exit codes
-  lib.rs
+  lib.rs         # library root (no clap or terminal dependencies)
   cli/           # clap definitions and text rendering only; no SQL, no business rules
+  config.rs      # SHOGEN_HOME config loading
   store/         # connection, write helper (BEGIN IMMEDIATE), migrations, queries
-  model/         # types, IDs, dependency refs, the transition table, the edge vocabulary
+  model/         # types, IDs, dependency refs, transition table, edge vocabulary
   derive/        # readiness, columns, next ordering: pure functions over a snapshot
-  plan/          # plan format parser, validation, diff, import
+  item/          # item lifecycle operations
+  plan/          # plan format parser, validation, diff, import, export, report
   slice/         # context slice builder and its text/JSON rendering
-  project/       # project resolution, git shell-outs (read-only)
+  project/       # project resolution, read-only git shell-outs
+  verify/        # declared verification command runner (argv list, no shell)
+  export.rs      # item/plan Markdown export (`export --to <path>`)
   output.rs      # Render trait, JSON envelope
-migrations/      # 0001_init.sql, ... embedded with include_str!
+  error.rs       # typed error enum with stable codes and exit-code mapping
+migrations/      # append-only SQL migrations embedded with include_str!
+plugins/         # portable agent skills, reviewer subagent, and global rule
 tests/           # CLI integration tests (assert_cmd) and insta snapshots
 ```
 
 Rules:
-- **The library never depends on clap or a terminal crate.** The board will call the same functions as the CLI.
-- **Derived state is never stored.** Ready, blocked, columns and next are computed in `derive/` from a loaded snapshot. Don't add SQL views or cached status columns for them.
+- **The library never depends on clap or a terminal crate.**
+- **Derived state is never stored.** Ready, blocked, columns, and next are computed in `derive/` from a loaded snapshot. Don't add SQL views or cached status columns for them.
 - **Every mutation and its `events` row go in the same transaction**, through the store's write helper.
 - **The transition table is data** (`model::transitions`). Add a verb by adding a row, not an `if` in a command handler.
 - **The edge vocabulary is closed** and validated in one place (target exists, allowed kinds, no cycles in `depends`). A new edge type is a schema change.
@@ -126,19 +132,18 @@ Rules:
 
 ## Hard constraints
 
-- **No network.** No networking or async runtime crates (tokio, reqwest, hyper, etc.). Shogen opens no sockets.
-- **No shell.** Child processes (`git` now; harnesses later) are run with `std::process::Command` and an argv list. Never build a shell string, and never interpolate item text into commands.
-- **Shogen writes only under `SHOGEN_HOME`.** Nothing in this code may write into a repo or the working directory, except the future `export --to <path>` verb.
-- **Git is read-only** for now: `rev-parse`, `status --porcelain`, `diff`, `log`. Writing git operations arrive only with Shogen-managed worktrees (Stage 3).
-- **No `unsafe`.** No `unwrap`/`expect` outside tests, except for documented invariants (with a comment saying why it can't fail).
-- **Migrations:** before cutover, edit `0001_init.sql` in place. After cutover, migrations are append-only: never edit one that has run against the real store.
+- **No network.** No networking or async runtime crates (`tokio`, `reqwest`, `hyper`, etc.). Shogen opens no sockets.
+- **No shell.** Child processes (`git`, `shogen verify` commands) run via `std::process::Command` with an argv list. Never build a shell string or interpolate item text into commands.
+- **Writes only under `SHOGEN_HOME`.** Nothing may write into a repo or working directory except explicit `shogen export --to <path>`.
+- **Read-only git.** Only `rev-parse`, `status --porcelain`, `diff`, and `log`.
+- **No `unsafe`.** (`unsafe_code = "forbid"`.) No `unwrap`/`expect` outside tests, except documented invariants explaining why it can't fail.
+- **Append-only migrations.** Never edit a migration that has already run against the real store.
 
 ## Conventions
 
-- Rust edition 2024. `thiserror` in the library, `anyhow` only in `main.rs`.
-- **Agreed dependencies:** clap (derive), rusqlite (bundled), serde, serde_json, a maintained serde YAML fork, pulldown-cmark, thiserror, anyhow, jiff, dirs, toml, sha2. Dev: assert_cmd, predicates, tempfile, insta. **Ask before adding anything else.**
-- **Times:** stored as RFC 3339 UTC text with milliseconds; rendered relative ("3h ago") in text output and absolute in JSON.
-- **IDs:** project-scoped, `T-<n>` (tasks), `OP-<n>` (operator items), `PLAN-<n>` (plans). A dependency ref is a bare item ID (`T-3`, `OP-1`): every dependency waits for its upstream to be accepted, and any `@` suffix is a `bad_ref`. The same in CLI flags, plan files and JSON.
-- **Tests:** unit tests next to the code for `model/` and `derive/` (table-driven); integration tests in `tests/` drive the real binary against a temp home; real temp git repos for anything touching `project/`.
-- **Commits:** small and focused; start the subject line with the task ID (`T-4: add check registry and readiness`).
-- **Git:** commit on your own branch only. Don't push, merge, rebase or touch `main`; the operator does that.
+- Rust edition 2024. `thiserror` for errors (no `anyhow`).
+- **Agreed dependencies:** `clap` (derive), `rusqlite` (bundled), `serde`, `serde_json`, `yaml_serde`, `pulldown-cmark`, `thiserror`, `jiff`, `dirs`, `toml`, `sha2`. Dev: `assert_cmd`, `predicates`, `tempfile`, `insta`. **Ask before adding anything else.**
+- **Times:** RFC 3339 UTC with milliseconds in storage; relative (`3h ago`) in text output, absolute in JSON.
+- **IDs:** project-scoped `T-<n>`, `OP-<n>`, `PLAN-<n>`. Dependency refs are bare item IDs (`T-3`, `OP-1`); any `@` suffix is `bad_ref`. Same in CLI flags, plan files, and JSON.
+- **Tests:** unit tests next to `model/` and `derive/` (table-driven); integration tests in `tests/` drive the real binary against temp homes and temp git repos.
+- **Commits & git:** small, focused commits starting with `<ID>:` on your `task/<ID>-<slug>` branch only. Never push, merge, rebase, or touch `main`.
