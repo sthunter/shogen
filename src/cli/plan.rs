@@ -364,6 +364,10 @@ fn render_new_ids(ids: &[NewId], applied: bool, out: &mut Vec<String>) {
 
 // -------------------------------------------------------------------- import
 
+/// One-line hint shown after text-mode `shogen plan import` validation errors.
+pub const FORMAT_HINT: &str =
+    "Hint: run `shogen plan format` for the required structure, keys, and example.";
+
 #[derive(Debug, Serialize)]
 #[serde(transparent)]
 pub struct Import(pub ImportReport);
@@ -417,6 +421,10 @@ impl Render for Import {
         }
         if !r.warnings.is_empty() {
             render_problems("Warnings", &r.warnings, &mut out);
+        }
+        if !r.errors.is_empty() {
+            out.push(String::new());
+            out.push(FORMAT_HINT.to_string());
         }
         out.join("\n")
     }

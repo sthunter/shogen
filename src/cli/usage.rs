@@ -23,6 +23,10 @@ Looking around:
   shogen list | ready                 items, or the ones that can start now
   shogen plan list | plan show <id>   plans and their waves
 
+Planning:
+  shogen plan format                  plan file structure, keys and example
+  shogen plan import <file>           validate a plan; --apply writes it
+
 Every command takes --json. shogen <command> --help explains each one.
 ";
 

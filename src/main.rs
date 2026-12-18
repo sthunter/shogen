@@ -57,6 +57,9 @@ fn report(err: &Error, json: bool) -> ExitCode {
         }
     } else {
         eprintln!("error: {err}");
+        if matches!(err, Error::PlanInvalid { .. }) {
+            eprintln!("\n{}", cli::plan::FORMAT_HINT);
+        }
     }
     exit_code(err.kind())
 }
