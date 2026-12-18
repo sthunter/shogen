@@ -303,11 +303,57 @@ fn invalid_plan_reports_every_error_and_apply_refuses() {
     assert_eq!(code, 5);
     assert_eq!(err["error"]["code"], "plan_invalid");
     assert_eq!(err["error"]["details"]["errors"], report["errors"]);
+    assert!(
+        !err["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("shogen plan format"),
+        "JSON error message stays clean: {err}"
+    );
     assert_eq!(counts(&w), before);
 
-    let (_, text) = run(&w, &["plan", "import", path]);
+    let (code, text) = run(&w, &["plan", "import", path]);
+    assert_eq!(code, 0);
     assert!(text.contains("Fix the errors below before --apply."));
     assert!(text.contains("Errors (8)"), "{text}");
+    assert!(
+        text.contains(
+            "Hint: run `shogen plan format` for the required structure, keys, and example."
+        ),
+        "{text}"
+    );
+
+    // Text-mode --apply also hints `shogen plan format` on stderr.
+    let apply_text = w
+        .shogen(&w.root())
+        .env("SHOGEN_NOW", NOW)
+        .args(["--project", "alpha", "plan", "import", path, "--apply"])
+        .output()
+        .unwrap();
+    assert_eq!(apply_text.status.code(), Some(5));
+    assert!(apply_text.stdout.is_empty());
+    let stderr = String::from_utf8(apply_text.stderr).unwrap();
+    assert!(
+        stderr.contains("the plan has 8 validation error(s):"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains(
+            "Hint: run `shogen plan format` for the required structure, keys, and example."
+        ),
+        "{stderr}"
+    );
+
+    // Warnings alone do not trigger the validation-error hint.
+    let warn_only = "# Warn only\n\n```yaml\nid: PLAN-5\n```\n\n\
+        ### T-1: Good\n\n```yaml\nid: T-1\n```\n\n\
+        ### WP-7: Ignored heading\n";
+    let warn_path = write_plan(&w, "warn.md", warn_only);
+    let (code, warn_text) = run(&w, &["plan", "import", warn_path.to_str().unwrap()]);
+    assert_eq!(code, 0);
+    assert!(warn_text.contains("No errors."), "{warn_text}");
+    assert!(warn_text.contains("Warnings (1)"), "{warn_text}");
+    assert!(!warn_text.contains("shogen plan format"), "{warn_text}");
 }
 
 #[test]
