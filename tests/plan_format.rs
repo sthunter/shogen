@@ -328,6 +328,22 @@ fn every_command_the_skill_names_has_help() {
             }
         }
 
+        if rel == Path::new("skills/shogen-review/SKILL.md") {
+            let paths: BTreeSet<Vec<String>> = commands.iter().map(|c| c.path.clone()).collect();
+            for want in [
+                vec!["status"],
+                vec!["show"],
+                vec!["plan", "show"],
+                vec!["note"],
+            ] {
+                let want: Vec<String> = want.into_iter().map(str::to_string).collect();
+                assert!(
+                    paths.contains(&want),
+                    "shogen-review missing expected command {want:?} (found {paths:?})"
+                );
+            }
+        }
+
         for cmd in commands {
             if is_planned_reviewer_command(rel, &cmd.path) {
                 continue;
