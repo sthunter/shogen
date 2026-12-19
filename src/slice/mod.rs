@@ -583,7 +583,9 @@ pub fn prompt_in_tx(
 
 /// `show <id> --independent`: every unfinished item with no dependency
 /// path to or from `id`, so it can run alongside it. Accepted and cancelled
-/// items are left out: there is nothing left to run.
+/// items are left out: there is nothing left to run. When `id` belongs to a
+/// plan, only items in that same plan are included; standalone items keep
+/// project-wide scope.
 #[derive(Debug, Clone, Serialize)]
 pub struct Independent {
     pub id: ItemId,
@@ -596,6 +598,8 @@ pub struct IndependentEntry {
     pub title: String,
     pub state: State,
     pub wave: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub plan: Option<ItemId>,
 }
 
 pub fn independent(
@@ -610,8 +614,17 @@ pub fn independent(
         return Err(Error::ItemNotFound { id: id.to_string() });
     }
     let eval = crate::derive::evaluate(&snapshot, registry, now);
-    let waves = graph::waves(&snapshot);
-    let items = graph::independent(&snapshot, id)
+    Ok(independent_for(&snapshot, &eval, id))
+}
+
+pub(crate) fn independent_for(
+    snapshot: &crate::derive::Snapshot,
+    eval: &crate::derive::Evaluation,
+    id: &ItemId,
+) -> Independent {
+    let target_plan = snapshot.plan_of.get(id).map(|slot| &slot.plan);
+    let waves = graph::waves(snapshot);
+    let items = graph::independent(snapshot, id)
         .into_iter()
         .filter_map(|other| {
             let item = snapshot.item(&other)?;
@@ -619,18 +632,23 @@ pub fn independent(
             if accepted || item.state == State::Cancelled {
                 return None;
             }
+            let other_plan = snapshot.plan_of.get(&other).map(|slot| &slot.plan);
+            if target_plan.is_some_and(|p| other_plan != Some(p)) {
+                return None;
+            }
             Some(IndependentEntry {
                 title: item.title.clone(),
                 state: item.state,
                 wave: waves.get(&other).copied().unwrap_or(0),
+                plan: other_plan.cloned(),
                 id: other,
             })
         })
         .collect();
-    Ok(Independent {
+    Independent {
         id: id.clone(),
         items,
-    })
+    }
 }
 
 #[cfg(test)]
