@@ -606,3 +606,51 @@ fn item_section_includes_owner_and_claimed_at_when_claimed_and_omits_when_unclai
     assert_eq!(claimed_item["owner"], "agent-1");
     assert_eq!(claimed_item["claimed_at"], "2026-11-28T10:30:00.000Z");
 }
+
+#[test]
+fn independent_scopes_plan_items_and_populates_plan_id() {
+    let fx = Fx::new()
+        .plan("PLAN-1", &[])
+        .plan("PLAN-2", &[])
+        .item("T-1", |_| {})
+        .item("T-2", |_| {})
+        .item("T-3", |_| {})
+        .item("T-4", |_| {})
+        .item("T-5", |_| {})
+        .state("T-6", State::Done)
+        .item("T-7", |_| {})
+        .item("T-8", |_| {})
+        .dep("T-3", "T-1")
+        .dep("T-8", "T-5")
+        .in_plan("T-1", "PLAN-1", 1)
+        .in_plan("T-2", "PLAN-1", 2)
+        .in_plan("T-3", "PLAN-1", 3)
+        .in_plan("T-6", "PLAN-1", 4)
+        .in_plan("T-4", "PLAN-2", 1);
+    let snapshot = fx.build();
+    let eval = evaluate(&snapshot, &test_registry(), now());
+
+    // Plan item T-1: only unfinished independent items in PLAN-1 (T-2).
+    let plan_scoped = independent_for(&snapshot, &eval, &id("T-1"));
+    let plan_ids: Vec<String> = plan_scoped.items.iter().map(|e| e.id.to_string()).collect();
+    assert_eq!(plan_ids, ["T-2"]);
+    assert_eq!(plan_scoped.items[0].plan, Some(id("PLAN-1")));
+    let plan_json = serde_json::to_value(&plan_scoped).unwrap();
+    assert_eq!(plan_json["items"][0]["plan"], "PLAN-1");
+
+    // Standalone item T-5: project-wide unfinished independent items with plan populated when in a plan.
+    let standalone = independent_for(&snapshot, &eval, &id("T-5"));
+    let standalone_ids: Vec<String> = standalone.items.iter().map(|e| e.id.to_string()).collect();
+    assert_eq!(standalone_ids, ["T-1", "T-2", "T-3", "T-4", "T-7"]);
+    assert_eq!(standalone.items[0].plan, Some(id("PLAN-1")));
+    assert_eq!(standalone.items[3].plan, Some(id("PLAN-2")));
+    assert_eq!(standalone.items[4].plan, None);
+
+    let standalone_json = serde_json::to_value(&standalone).unwrap();
+    assert_eq!(standalone_json["items"][0]["plan"], "PLAN-1");
+    assert_eq!(standalone_json["items"][3]["plan"], "PLAN-2");
+    assert!(
+        standalone_json["items"][4].get("plan").is_none(),
+        "{standalone_json}"
+    );
+}

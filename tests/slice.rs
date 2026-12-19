@@ -345,6 +345,8 @@ fn show_independent_lists_what_can_run_alongside() {
         .collect();
     // T-1 is unconnected; T-4 shares an upstream with T-3 but no path.
     assert_eq!(ids, ["T-1", "T-4"]);
+    assert_eq!(found["items"][0]["plan"], "PLAN-1");
+    assert_eq!(found["items"][1]["plan"], "PLAN-1");
     assert_eq!(found["items"][1]["wave"], 1);
     let text = ok(&w, NOW, None, None, &["show", "T-3", "--independent"]);
     insta::assert_snapshot!("show_independent_text", text);
@@ -365,6 +367,80 @@ fn show_independent_lists_what_can_run_alongside() {
     );
     let after = json(&w, &["show", "T-3", "--independent"]);
     assert_eq!(after["items"], serde_json::json!([]));
+}
+
+#[test]
+fn show_independent_scopes_plan_items_and_keeps_standalone_project_wide() {
+    let w = world();
+
+    // Add a second plan (T-5 in PLAN-2) and two standalone backlog items (T-6, T-7).
+    let plan2 = w.root().join("plan2.md");
+    std::fs::write(
+        &plan2,
+        "# Second plan\n\n```yaml\nid: PLAN-2\nchecks: []\n```\n\n\
+         ### T-5: Other plan item\n\n```yaml\nid: T-5\n```\n",
+    )
+    .unwrap();
+    ok(
+        &w,
+        EARLIER,
+        None,
+        None,
+        &["plan", "import", plan2.to_str().unwrap(), "--apply"],
+    );
+    ok(&w, EARLIER, None, None, &["backlog", "add", "Standalone A"]);
+    ok(&w, EARLIER, None, None, &["backlog", "add", "Standalone B"]);
+
+    // Plan item T-3: excludes T-5 (PLAN-2) and T-6/T-7 (standalone), includes PLAN-1 items.
+    let plan_json = json(&w, &["show", "T-3", "--independent"]);
+    let plan_items = plan_json["items"].as_array().unwrap();
+    let plan_ids: Vec<&str> = plan_items
+        .iter()
+        .map(|i| i["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(plan_ids, ["T-1", "T-4"]);
+    assert!(plan_items.iter().all(|i| i["plan"] == "PLAN-1"));
+
+    let plan_text = ok(&w, NOW, None, None, &["show", "T-3", "--independent"]);
+    assert!(plan_text.contains("T-1"), "{plan_text}");
+    assert!(plan_text.contains("T-4"), "{plan_text}");
+    assert!(!plan_text.contains("T-5"), "{plan_text}");
+    assert!(!plan_text.contains("T-6"), "{plan_text}");
+    assert!(!plan_text.contains("T-7"), "{plan_text}");
+
+    // PLAN-2's sole item T-5 has nothing in PLAN-2 alongside it.
+    let other_plan_text = ok(&w, NOW, None, None, &["show", "T-5", "--independent"]);
+    assert_eq!(other_plan_text, "Nothing can run alongside T-5.\n");
+
+    // Standalone T-6: returns all independent unfinished items project-wide,
+    // with `plan` populated for plan items and omitted for standalone items.
+    let standalone_json = json(&w, &["show", "T-6", "--independent"]);
+    let standalone_items = standalone_json["items"].as_array().unwrap();
+    let standalone_ids: Vec<&str> = standalone_items
+        .iter()
+        .map(|i| i["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        standalone_ids,
+        ["T-1", "T-2", "T-3", "T-4", "T-5", "T-7", "OP-1"]
+    );
+    let plan_of = |item_id: &str| -> Option<&str> {
+        standalone_items
+            .iter()
+            .find(|i| i["id"] == item_id)
+            .unwrap()
+            .get("plan")
+            .and_then(|p| p.as_str())
+    };
+    assert_eq!(plan_of("OP-1"), Some("PLAN-1"));
+    assert_eq!(plan_of("T-1"), Some("PLAN-1"));
+    assert_eq!(plan_of("T-5"), Some("PLAN-2"));
+    assert_eq!(plan_of("T-7"), None);
+
+    let standalone_text = ok(&w, NOW, None, None, &["show", "T-6", "--independent"]);
+    assert!(standalone_text.contains("T-1"), "{standalone_text}");
+    assert!(standalone_text.contains("T-5"), "{standalone_text}");
+    assert!(standalone_text.contains("T-7"), "{standalone_text}");
 }
 
 #[test]
