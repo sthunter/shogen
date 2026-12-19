@@ -5,7 +5,7 @@ description: Dispatch a parallel batch of independent ready Shogen tasks to isol
 
 # Dispatch Shogen Tasks (`shogen-dispatch` / `sgn dispatch`)
 
-Coordinate independent Shogen tasks using your harness's native subagents and workspace isolation. **You are the coordinator, not the implementer:** never edit repo code, never paraphrase task specs, never push, and never run operator verbs (`approve`, `close`, `reopen`, `waive`, `cancel`, `plan import --apply`). Single-batch stop-before-merge is the default for plain `sgn dispatch`; merge clean waves only when the operator explicitly asks to run or complete a plan.
+Coordinate independent Shogen tasks using your harness's native subagents and workspace isolation. **You are the coordinator, not the implementer:** never edit repo code, never paraphrase task specs, never push, and never run operator verbs (`approve`, `close`, `reopen`, `waive`, `cancel`, `plan import --apply`). Single-batch stop-before-merge is the default for plain `sgn dispatch`; merge clean waves only when the operator authorizes multi-wave execution (explicitly asking to run/complete a plan, or approving multi-wave at the Step 1 gate).
 
 ## Steps
 
@@ -17,7 +17,7 @@ Coordinate independent Shogen tasks using your harness's native subagents and wo
    - Enforce independence two ways:
      1. **Graph:** every picked pair must appear in `shogen show <id> --independent --json`.
      2. **Files:** from each spec, list the modules/files it will likely touch; if two candidates overlap, drop the later one and say why.
-   - Present a crisp dispatch table (ID, title, model class, risk, likely files, merge target, and anything dropped) and **pause for go-ahead** unless the operator already named the tasks or explicitly authorized running the plan.
+   - Present a crisp dispatch table (ID, title, model class, risk, likely files, merge target, and anything dropped) and **pause for go-ahead** unless the operator already named the tasks or explicitly authorized running the plan. When dispatching a `PLAN-<n>` without explicit multi-wave authorization, show the plan's wave roadmap and ask once: run hands-off across clean waves, or first wave only.
 
 2. **Dispatch isolated workers (thin coordinator prompting):**
    - Spawn one fresh worker subagent per picked task in its own isolated branch/workspace (using your harness's native branch/worktree isolation — never share one working tree across editing workers). Match the task's `model` class where the harness supports model selection.
@@ -35,6 +35,6 @@ Coordinate independent Shogen tasks using your harness's native subagents and wo
 
 4. **Stop at the operator boundary (or advance clean waves if authorized):**
    - **Default (`sgn dispatch`):** Stop before merging. Return one compact dispatch report (each task's branch, `verify` outcome, review finding counts `blocking` / `minor` / `clean`, any `assumption`/`gap` notes or follow-up backlog items, and next actions such as `sgn merge <id>` or findings to triage) and wait for the operator.
-   - **Authorized multi-wave mode (only when explicitly asked to run or complete a plan):**
-     - If the wave is clean (`verify` passed and `0 blocking` review findings for all wave tasks), merge each task onto `<target>` via `shogen-merge` (merging before releasing/killing worker worktrees and deleting branches) to unlock the next wave, then repeat from Step 1.
-     - **Hard-stop** and report to the operator on any `blocking` finding, failed `verify`, early worker release/failure, overlapping changed files when `<target>` has advanced, merge conflict, or when only `operator` items (`OP-*`) remain—still never pushing and never running operator verbs.
+   - **Authorized multi-wave mode (when asked to run/complete a plan, or approved at Step 1):**
+     - If the wave is clean (`verify` passed, `0 blocking` findings across the wave, and `0` findings of any severity on `risk: high` items), merge each task onto `<target>` via `shogen-merge` (merging before releasing/killing worker worktrees and deleting branches) to unlock the next wave, then repeat from Step 1. Roll any merged-through `minor` findings (on normal-risk items) into the final summary so nothing is lost before operator sign-off.
+     - **Hard-stop** and report to the operator on any `blocking` finding, any finding (including `minor`) on a `risk: high` item, failed `verify`, early worker release/failure, overlapping changed files when `<target>` has advanced, merge conflict, or when only `operator` items (`OP-*`) remain—still never pushing and never running operator verbs.
