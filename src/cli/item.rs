@@ -12,7 +12,7 @@ use shogen::derive::checks::Registry;
 use shogen::item::{self, AddRequest, EditRequest, FromChange, ListFilter, RawItem};
 use shogen::model::{Edge, Item, ItemId, ItemKind, ModelClass, Named, State, time};
 use shogen::output::Render;
-use shogen::slice::{self, Independent, Rendered};
+use shogen::slice::{self, Independent, Rendered, ShowSlice};
 use shogen::store::Store;
 
 use super::{Ctx, MIN_TEXT, emit, terminal_width, truncate};
@@ -284,10 +284,21 @@ pub fn show(store: &Store, ctx: &Ctx<'_>, args: &ShowArgs) -> Result<String, Err
         return emit(&ShowIndependent(found), ctx.json);
     }
     let rendered = slice::show(store, &project, &id, &Registry::builtin(), ctx.now()?)?;
-    emit(&SliceText(rendered), ctx.json)
+    emit(&ShowText(rendered), ctx.json)
 }
 
-/// `show <id>` and `prompt <id>`. The library renders the text, because
+/// `show <id>`: prints `text` as is, and omits `text` from `--json`.
+#[derive(Debug, Serialize)]
+#[serde(transparent)]
+pub struct ShowText(pub ShowSlice);
+
+impl Render for ShowText {
+    fn render_text(&self) -> String {
+        self.0.text.clone()
+    }
+}
+
+/// `prompt <id>`. The library renders the text, because
 /// `claim` stores the same string; text mode prints it as is.
 #[derive(Debug, Serialize)]
 #[serde(transparent)]

@@ -142,9 +142,11 @@ fn slice_snapshots() {
 
         let show_json = json(&w, &["show", id]);
         let prompt_json = json(&w, &["prompt", id]);
-        // Text mode prints exactly the JSON's `text`.
-        assert_eq!(show_json["text"].as_str().unwrap(), show);
+        // `show --json` omits duplicate rendered `text`; `prompt --json` keeps it.
+        assert!(show_json.get("text").is_none(), "{id}: {show_json}");
         assert_eq!(prompt_json["text"].as_str().unwrap(), prompt);
+        assert_eq!(prompt_json["size_chars"], prompt.chars().count());
+        assert!(prompt_json["sha256"].is_string());
         insta::assert_json_snapshot!(format!("show_{id}_json"), show_json);
         insta::assert_json_snapshot!(format!("prompt_{id}_json"), prompt_json);
     }
@@ -478,7 +480,11 @@ Finding (by reviewer, 1h ago):
         assert!(!text.contains("Applying review fix"), "{cmd}: {text}");
 
         let payload = json(&w, &[cmd, "T-3"]);
-        assert_eq!(payload["text"].as_str().unwrap(), text);
+        if cmd == "show" {
+            assert!(payload.get("text").is_none(), "{payload}");
+        } else {
+            assert_eq!(payload["text"].as_str().unwrap(), text);
+        }
         let upstream = payload["sections"]
             .as_array()
             .unwrap()
@@ -491,4 +497,67 @@ Finding (by reviewer, 1h ago):
         assert_eq!(later[0]["kind"], "finding");
         assert_eq!(later[0]["body"], "## Review fix\nChanged parser signature.");
     }
+}
+
+#[test]
+fn show_json_omits_text_and_includes_owner_and_claimed_at_when_claimed() {
+    let w = world();
+
+    let unclaimed_show = json(&w, &["show", "T-1"]);
+    assert!(unclaimed_show.get("text").is_none(), "{unclaimed_show}");
+    let item = &unclaimed_show["sections"][0];
+    assert_eq!(item["key"], "item");
+    assert!(item.get("owner").is_none(), "{item}");
+    assert!(item.get("claimed_at").is_none(), "{item}");
+
+    ok(&w, EARLIER, Some("agent-7"), None, &["claim", "T-1"]);
+
+    let claimed_show = json(&w, &["show", "T-1"]);
+    assert!(claimed_show.get("text").is_none(), "{claimed_show}");
+    let claimed_item = &claimed_show["sections"][0];
+    assert_eq!(claimed_item["key"], "item");
+    assert_eq!(claimed_item["owner"], "agent-7");
+    assert_eq!(claimed_item["claimed_at"], "2026-11-28T09:00:00.000Z");
+
+    let claimed_prompt = json(&w, &["prompt", "T-1"]);
+    let claimed_prompt_text = ok(&w, NOW, None, None, &["prompt", "T-1"]);
+    assert_eq!(claimed_prompt["text"], claimed_prompt_text);
+    assert_eq!(
+        claimed_prompt["size_chars"],
+        claimed_prompt_text.chars().count()
+    );
+    assert!(claimed_prompt["sha256"].is_string());
+    assert_eq!(claimed_prompt["sections"][0]["owner"], "agent-7");
+    assert_eq!(
+        claimed_prompt["sections"][0]["claimed_at"],
+        "2026-11-28T09:00:00.000Z"
+    );
+
+    let released_handoff = handoff("Pausing.");
+    ok(
+        &w,
+        EARLIER,
+        Some("agent-7"),
+        Some(&released_handoff),
+        &["release", "T-1", "--handoff", "-"],
+    );
+    let released_show = json(&w, &["show", "T-1"]);
+    assert!(released_show["sections"][0].get("owner").is_none());
+    assert!(released_show["sections"][0].get("claimed_at").is_none());
+
+    ok(&w, EARLIER, Some("agent-8"), None, &["claim", "T-1"]);
+    let done_handoff = handoff("Finished.");
+    ok(
+        &w,
+        NOW,
+        Some("agent-8"),
+        Some(&done_handoff),
+        &["done", "T-1", "--handoff", "-"],
+    );
+    let done_show = json(&w, &["show", "T-1"]);
+    assert_eq!(done_show["sections"][0]["owner"], "agent-8");
+    assert_eq!(
+        done_show["sections"][0]["claimed_at"],
+        "2026-11-28T09:00:00.000Z"
+    );
 }
