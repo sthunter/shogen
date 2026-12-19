@@ -25,7 +25,8 @@ Merge a reviewed task branch onto its target branch and finish cleanup. Run only
    - `git switch <target>`
    - `git merge --no-ff <branch> -m "Merge <ID>: <title>"`
    - On any merge conflict, run `git merge --abort`, list the conflicted files, and stop.
-4. **Delete the task branch:**
+4. **Release worktree and delete the task branch:**
+   - If `<branch>` is checked out in an isolated worker workspace/worktree, follow this order: merge onto `<target>` (Step 3) → release/kill the worker holding the worktree → `git branch -d <branch>` (Git refuses to delete a branch still held by a worktree).
    - `git branch -d <branch>` (lowercase `-d`, refusing if unmerged).
 5. **Finalize Shogen state:**
    - If `checks` includes `merged`: skip `shogen done` (Shogen derives `merged = pass` automatically on read).
