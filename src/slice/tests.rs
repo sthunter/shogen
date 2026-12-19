@@ -345,15 +345,18 @@ fn a_pending_revision_shows_in_the_item_section() {
         json["pending_revision"],
         serde_json::json!({"plan": "PLAN-1", "version": 2, "fields": ["spec", "depends"]})
     );
-    for r in [render_show(&slice, now()), render_prompt(&slice, now())] {
+    for text in [
+        render_show(&slice, now()).text,
+        render_prompt(&slice, now()).text,
+    ] {
         assert!(
-            r.text.contains(
+            text.contains(
                 "Revision pending: PLAN-1 v2 changes spec, depends. The item started before \
                  that version, so the text here is the earlier one; the operator decides \
                  whether the revision applies."
             ),
             "{}",
-            r.text
+            text
         );
     }
 }
@@ -559,4 +562,47 @@ fn upstream_without_post_done_findings_omits_later_findings_from_json_and_text()
             .text
             .contains("Later findings:")
     );
+}
+
+#[test]
+fn show_json_omits_text_while_prompt_json_keeps_text_size_chars_and_sha256() {
+    let slice = build(&busy(), &id("T-3")).unwrap();
+    let show = render_show(&slice, now());
+    let prompt = render_prompt(&slice, now());
+
+    let show_json = serde_json::to_value(&show).unwrap();
+    assert!(show_json.get("text").is_none(), "{show_json}");
+    assert_eq!(show_json["size_chars"], show.size_chars);
+    assert_eq!(show_json["sha256"], show.sha256);
+
+    let prompt_json = serde_json::to_value(&prompt).unwrap();
+    assert_eq!(prompt_json["text"], prompt.text);
+    assert_eq!(prompt_json["size_chars"], prompt.size_chars);
+    assert_eq!(prompt_json["sha256"], prompt.sha256);
+}
+
+#[test]
+fn item_section_includes_owner_and_claimed_at_when_claimed_and_omits_when_unclaimed() {
+    let unclaimed = loaded(Fx::new().item("T-1", |_| {}), Vec::new(), None);
+    let unclaimed_slice = build(&unclaimed, &id("T-1")).unwrap();
+    let unclaimed_item = serde_json::to_value(&unclaimed_slice.sections[0]).unwrap();
+    assert!(unclaimed_item.get("owner").is_none(), "{unclaimed_item}");
+    assert!(
+        unclaimed_item.get("claimed_at").is_none(),
+        "{unclaimed_item}"
+    );
+
+    let claimed = loaded(
+        Fx::new().item("T-1", |i| {
+            i.state = State::InProgress;
+            i.owner = Some("agent-1".to_string());
+            i.claimed_at = Some("2026-11-28T10:30:00.000Z".to_string());
+        }),
+        Vec::new(),
+        None,
+    );
+    let claimed_slice = build(&claimed, &id("T-1")).unwrap();
+    let claimed_item = serde_json::to_value(&claimed_slice.sections[0]).unwrap();
+    assert_eq!(claimed_item["owner"], "agent-1");
+    assert_eq!(claimed_item["claimed_at"], "2026-11-28T10:30:00.000Z");
 }

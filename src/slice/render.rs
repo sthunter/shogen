@@ -18,16 +18,31 @@ use crate::derive::readiness::Readiness;
 use crate::model::{HANDOFF_HEADINGS, ItemId, ItemKind, Named, Note, NoteKind, Risk, State, time};
 use crate::plan::sha256_hex;
 
-/// What `show` and `prompt` return. Text and JSON both come from this:
-/// text mode prints `text` as is.
+/// What `show` returns. Text mode prints `text` as is; JSON omits `text`
+/// because `sections` already carries the structured slice.
+#[derive(Debug, Clone, Serialize)]
+pub struct ShowSlice {
+    pub id: ItemId,
+    pub sections: Vec<Section>,
+    /// Rendered Markdown for plain-text `show` and `export`.
+    #[serde(skip)]
+    pub text: String,
+    /// `text` in characters (success measure 6).
+    pub size_chars: usize,
+    /// Lowercase hex sha256 of `text`.
+    pub sha256: String,
+}
+
+/// What `prompt` returns. Text and JSON both come from this: text mode prints
+/// `text` as is, and JSON keeps `text`, `size_chars`, and `sha256`.
 #[derive(Debug, Clone, Serialize)]
 pub struct Rendered {
     pub id: ItemId,
-    /// The prompt's opening lines; `None` for `show`.
+    /// The prompt's opening lines.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub preamble: Option<String>,
     pub sections: Vec<Section>,
-    /// Section 8, the protocol; `None` for `show`.
+    /// Section 8, the protocol.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub protocol: Option<String>,
     /// Exactly what text mode prints.
@@ -67,8 +82,15 @@ impl Rendered {
 }
 
 /// `show`: sections 1 to 7, with no protocol.
-pub fn render_show(slice: &Slice, now: Timestamp) -> Rendered {
-    Rendered::new(slice, None, body(slice, now), None)
+pub fn render_show(slice: &Slice, now: Timestamp) -> ShowSlice {
+    let text = format!("{}\n", body(slice, now));
+    ShowSlice {
+        id: slice.id.clone(),
+        sections: slice.sections.clone(),
+        size_chars: text.chars().count(),
+        sha256: sha256_hex(&text),
+        text,
+    }
 }
 
 /// `prompt`: the preamble, sections 1 to 7, then the protocol.

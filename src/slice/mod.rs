@@ -34,7 +34,7 @@ use crate::model::{
 use crate::store::Store;
 
 pub use load::Loaded;
-pub use render::{Rendered, render_prompt, render_show};
+pub use render::{Rendered, ShowSlice, render_prompt, render_show};
 
 /// Each plan header part is cut to about this many characters, with a
 /// pointer to `shogen plan show` for the rest.
@@ -92,6 +92,12 @@ pub struct ItemSection {
     pub summary: Option<String>,
     pub kind: ItemKind,
     pub state: State,
+    /// Current claim owner. Left out of JSON when unclaimed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
+    /// Claim timestamp in RFC 3339 UTC. Left out of JSON when unclaimed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub claimed_at: Option<String>,
     /// One outcome per check, in the item's order.
     pub checks: Vec<CheckOutcome>,
     pub risk: Option<Risk>,
@@ -270,6 +276,8 @@ pub fn build(loaded: &Loaded, id: &ItemId) -> Result<Slice, Error> {
         summary: item.summary.clone(),
         kind: item.kind,
         state: item.state,
+        owner: item.owner.clone(),
+        claimed_at: item.claimed_at.clone(),
         checks: view.checks.clone(),
         risk: item.risk,
         risk_reason: item.risk_reason.clone(),
@@ -536,7 +544,7 @@ pub fn show(
     id: &ItemId,
     registry: &Registry,
     now: Timestamp,
-) -> Result<Rendered, Error> {
+) -> Result<ShowSlice, Error> {
     read(store.conn(), |conn| {
         let loaded = load::load(conn, project, id, registry, now, None)?;
         Ok(render_show(&build(&loaded, id)?, now))
