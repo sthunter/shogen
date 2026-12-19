@@ -28,7 +28,7 @@ If `harness/plan.md` exists in the current workspace, read it and follow it in f
 - **Every item gets a concise `summary`** (at most 120 characters) and checkable acceptance criteria.
 - **Size each item for its `model` class** so it fits one session; split anything larger.
 - **Build for real operation:** avoid speculative flags, options, or guards for cases nobody has hit; capture speculative ideas with `shogen backlog add`.
-- **Risk and checks:** Set `risk: high` with a one-line `risk_reason` where mistakes are costly (migrations, stored data, breaking contracts). Use `merged` when downstream items need upstream code on the target branch, and declare `verify` commands where `shogen plan format` lists them.
+- **Risk and checks:** Set `risk: high` with a one-line `risk_reason` where mistakes are costly (migrations, stored data, breaking contracts). Use `merged` when downstream items need upstream code on the target branch, and declare `verify` commands where `shogen plan format` lists them. Prefer behavioral test or smoke commands in `verify:` (or add a Wave 0 test-harness task if none exist yet) rather than syntax-only checks.
 - **Dependencies:** Use `depends` only where an item needs an upstream accepted first (or to serialize items editing the same files until scope keys exist).
 
 ## 4. Revising an existing plan
