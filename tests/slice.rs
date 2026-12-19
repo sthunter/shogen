@@ -409,3 +409,86 @@ fn show_includes_item_type_in_text_and_json() {
     let plain_json = json(&w, &["show", "T-1"]);
     assert_eq!(plain_json["sections"][0]["type"], Value::Null);
 }
+
+#[test]
+fn show_and_prompt_surface_post_done_upstream_findings() {
+    let w = world();
+    let a1 = Some("agent-1");
+    let reviewer = Some("reviewer");
+    ok(&w, EARLIER, a1, None, &["claim", "T-2"]);
+    ok(
+        &w,
+        EARLIER,
+        a1,
+        None,
+        &["note", "T-2", "--kind", "finding", "Pre-done finding"],
+    );
+    let done = handoff("Laid the groundwork.");
+    ok(
+        &w,
+        EARLIER,
+        a1,
+        Some(&done),
+        &["done", "T-2", "--handoff", "-"],
+    );
+
+    // Without post-done findings, `later_findings` is omitted from JSON and text.
+    let clean_json = json(&w, &["show", "T-3"]);
+    let clean_upstream = clean_json["sections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["key"] == "upstream")
+        .unwrap();
+    assert!(clean_upstream["items"][0].get("later_findings").is_none());
+
+    ok(
+        &w,
+        "2026-11-28T10:00:00Z",
+        reviewer,
+        None,
+        &["note", "T-2", "--kind", "progress", "Applying review fix"],
+    );
+    ok(
+        &w,
+        "2026-11-28T11:00:00Z",
+        reviewer,
+        None,
+        &[
+            "note",
+            "T-2",
+            "--kind",
+            "finding",
+            "## Review fix\nChanged parser signature.",
+        ],
+    );
+
+    let expected_block = "\
+Later findings:
+
+Finding (by reviewer, 1h ago):
+
+> ## Review fix
+> Changed parser signature.";
+
+    for cmd in ["show", "prompt"] {
+        let text = ok(&w, NOW, None, None, &[cmd, "T-3"]);
+        assert!(text.contains(expected_block), "{cmd}: {text}");
+        assert!(!text.contains("Pre-done finding"), "{cmd}: {text}");
+        assert!(!text.contains("Applying review fix"), "{cmd}: {text}");
+
+        let payload = json(&w, &[cmd, "T-3"]);
+        assert_eq!(payload["text"].as_str().unwrap(), text);
+        let upstream = payload["sections"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["key"] == "upstream")
+            .unwrap();
+        let later = upstream["items"][0]["later_findings"].as_array().unwrap();
+        assert_eq!(later.len(), 1);
+        assert_eq!(later[0]["author"], "reviewer");
+        assert_eq!(later[0]["kind"], "finding");
+        assert_eq!(later[0]["body"], "## Review fix\nChanged parser signature.");
+    }
+}

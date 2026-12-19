@@ -374,3 +374,189 @@ fn no_pending_revision_leaves_no_line_or_field() {
     assert!(json.get("pending_revision").is_none());
     assert!(!render_show(&slice, now()).text.contains("Revision pending"));
 }
+
+fn note_at(
+    n: i64,
+    item: &str,
+    kind: NoteKind,
+    subkind: Option<HandoffSubkind>,
+    created_at: &str,
+    body: &str,
+) -> Note {
+    Note {
+        created_at: created_at.to_string(),
+        ..note(n, item, kind, subkind, body)
+    }
+}
+
+fn upstream_entry(slice: &Slice) -> &UpstreamEntry {
+    let Some(Section::Upstream { items }) = slice
+        .sections
+        .iter()
+        .find(|s| matches!(s, Section::Upstream { .. }))
+    else {
+        panic!("no upstream section");
+    };
+    assert_eq!(items.len(), 1);
+    &items[0]
+}
+
+#[test]
+fn upstream_later_findings_appear_after_done_handoff_in_slice_and_rendered_text() {
+    let fx = Fx::new()
+        .state("T-2", State::Done)
+        .item("T-3", |_| {})
+        .dep("T-3", "T-2");
+    let notes = vec![
+        note_at(
+            1,
+            "T-2",
+            NoteKind::Handoff,
+            Some(HandoffSubkind::Done),
+            "2026-11-28T09:00:00.000Z",
+            "## Summary\nInitial done.",
+        ),
+        note_at(
+            2,
+            "T-2",
+            NoteKind::Progress,
+            None,
+            "2026-11-28T09:30:00.000Z",
+            "Working on review fix",
+        ),
+        note_at(
+            3,
+            "T-2",
+            NoteKind::Finding,
+            None,
+            "2026-11-28T10:00:00.000Z",
+            "## Fix\nChanged return type.",
+        ),
+        note_at(
+            4,
+            "T-2",
+            NoteKind::Finding,
+            None,
+            "2026-11-28T11:00:00.000Z",
+            "Updated downstream caller.",
+        ),
+    ];
+    let l = loaded(fx, notes, None);
+    let slice = build(&l, &id("T-3")).unwrap();
+    let up = upstream_entry(&slice);
+    let ids: Vec<i64> = up.later_findings.iter().map(|n| n.id).collect();
+    assert_eq!(ids, [3, 4]);
+
+    let expected_block = "\
+Later findings:
+
+Finding (by agent-1, 2h ago):
+
+> ## Fix
+> Changed return type.
+
+Finding (by agent-1, 1h ago):
+
+> Updated downstream caller.";
+    for text in [
+        render_show(&slice, now()).text,
+        render_prompt(&slice, now()).text,
+    ] {
+        assert!(text.contains(expected_block), "{text}");
+        assert!(!text.contains("Working on review fix"), "{text}");
+    }
+}
+
+#[test]
+fn upstream_findings_before_latest_done_handoff_are_excluded_from_later_findings() {
+    let fx = Fx::new()
+        .state("T-2", State::Done)
+        .item("T-3", |_| {})
+        .dep("T-3", "T-2");
+    let notes = vec![
+        note_at(
+            1,
+            "T-2",
+            NoteKind::Finding,
+            None,
+            "2026-11-28T08:00:00.000Z",
+            "pre-done finding",
+        ),
+        note_at(
+            2,
+            "T-2",
+            NoteKind::Handoff,
+            Some(HandoffSubkind::Done),
+            "2026-11-28T09:00:00.000Z",
+            "## Summary\nFirst done.",
+        ),
+        note_at(
+            3,
+            "T-2",
+            NoteKind::Finding,
+            None,
+            "2026-11-28T09:00:00.000Z",
+            "between first and second done",
+        ),
+        note_at(
+            4,
+            "T-2",
+            NoteKind::Handoff,
+            Some(HandoffSubkind::Done),
+            "2026-11-28T10:00:00.000Z",
+            "## Summary\nSecond done.",
+        ),
+        note_at(
+            5,
+            "T-2",
+            NoteKind::Finding,
+            None,
+            "2026-11-28T10:00:00.000Z",
+            "same timestamp, higher id",
+        ),
+    ];
+    let l = loaded(fx, notes, None);
+    let slice = build(&l, &id("T-3")).unwrap();
+    let up = upstream_entry(&slice);
+    let ids: Vec<i64> = up.later_findings.iter().map(|n| n.id).collect();
+    assert_eq!(ids, [5]);
+}
+
+#[test]
+fn upstream_without_post_done_findings_omits_later_findings_from_json_and_text() {
+    let slice = build(&busy(), &id("T-3")).unwrap();
+    let up = upstream_entry(&slice);
+    assert!(up.later_findings.is_empty());
+    let json = serde_json::to_value(up).unwrap();
+    assert!(json.get("later_findings").is_none());
+    let text = render_show(&slice, now()).text;
+    assert!(!text.contains("Later findings:"));
+
+    // A done upstream with no done handoff note leaves later_findings empty.
+    let fx = Fx::new()
+        .state("T-2", State::Done)
+        .item("T-3", |_| {})
+        .dep("T-3", "T-2");
+    let notes = vec![note_at(
+        1,
+        "T-2",
+        NoteKind::Finding,
+        None,
+        "2026-11-28T11:00:00.000Z",
+        "finding without done handoff",
+    )];
+    let no_handoff_slice = build(&loaded(fx, notes, None), &id("T-3")).unwrap();
+    let no_handoff_up = upstream_entry(&no_handoff_slice);
+    assert!(no_handoff_up.later_findings.is_empty());
+    assert!(
+        serde_json::to_value(no_handoff_up)
+            .unwrap()
+            .get("later_findings")
+            .is_none()
+    );
+    assert!(
+        !render_show(&no_handoff_slice, now())
+            .text
+            .contains("Later findings:")
+    );
+}

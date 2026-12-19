@@ -338,6 +338,20 @@ fn upstream_section(items: &[UpstreamEntry], now: Timestamp) -> String {
             }
             None => lines.push("No handoff yet.".to_string()),
         }
+        if !up.later_findings.is_empty() {
+            lines.push(String::new());
+            lines.push("Later findings:".to_string());
+            for note in &up.later_findings {
+                lines.push(String::new());
+                lines.push(format!(
+                    "Finding (by {}, {}):",
+                    note.author,
+                    time::relative(&note.created_at, now)
+                ));
+                lines.push(String::new());
+                lines.push(quote(&note.body));
+            }
+        }
     }
     lines.join("\n")
 }

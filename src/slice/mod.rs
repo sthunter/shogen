@@ -184,6 +184,9 @@ pub struct UpstreamEntry {
     /// Operator overrides on it (`close`), so a dependent sees why it counts as done.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub overrides: Vec<Note>,
+    /// Finding notes recorded strictly after its latest `done` handoff.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub later_findings: Vec<Note>,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -379,6 +382,7 @@ pub fn build(loaded: &Loaded, id: &ItemId) -> Result<Slice, Error> {
                     .filter(|n| &n.item_id == *up && n.kind == NoteKind::Override)
                     .cloned()
                     .collect(),
+                later_findings: later_findings_for(&loaded.notes, up),
             })
         })
         .collect();
@@ -448,6 +452,36 @@ pub fn build(loaded: &Loaded, id: &ItemId) -> Result<Slice, Error> {
 /// Rejection and override notes: shown above the numbered sections.
 fn is_flag(note: &Note) -> bool {
     matches!(note.kind, NoteKind::Rejection | NoteKind::Override)
+}
+
+fn note_order_key(note: &Note) -> (&str, i64) {
+    (note.created_at.as_str(), note.id)
+}
+
+/// Finding notes on `item_id` recorded strictly after its latest `done`
+/// handoff, in chronological order. Empty if there is no `done` handoff.
+fn later_findings_for(notes: &[Note], item_id: &ItemId) -> Vec<Note> {
+    let Some(latest_done) = notes
+        .iter()
+        .filter(|n| {
+            &n.item_id == item_id
+                && n.kind == NoteKind::Handoff
+                && n.subkind == Some(HandoffSubkind::Done)
+        })
+        .max_by_key(|n| note_order_key(n))
+    else {
+        return Vec::new();
+    };
+    let done_key = note_order_key(latest_done);
+    let mut findings: Vec<Note> = notes
+        .iter()
+        .filter(|n| {
+            &n.item_id == item_id && n.kind == NoteKind::Finding && note_order_key(n) > done_key
+        })
+        .cloned()
+        .collect();
+    findings.sort_by(|a, b| note_order_key(a).cmp(&note_order_key(b)));
+    findings
 }
 
 /// Everything upstream of `id` except its direct upstreams, sorted.
