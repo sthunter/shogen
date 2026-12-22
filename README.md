@@ -6,10 +6,12 @@ Coding agents are good at one task in one session. Give them a project that take
 
 shogen is a local CLI that keeps the plan outside any one agent's context. It tracks which tasks are ready, briefs each agent, and records what was done, why, and whether it passed.
 
-- **Keep your lead agent focused.** It hands out task IDs, not walls of context. Workers pull their own brief from shogen and write their results back.
+- **Keep your lead agent focused.** It hands out task IDs, not walls of context. Workers pull their own brief from shogen and write their results back. To keep a long run moving, the lead just needs to know what passed, what's blocked, and what's ready next.
 - **Step away during long runs.** Approve a multi-stage run once, and your lead agent can build, review, and merge its way through the plan. It stops for failed checks, blocking review findings, merge conflicts, or any checkpoint you've reserved for yourself.
 - **Check the work, not the claim.** shogen runs each task's test commands and records the result against the commit. A fresh agent can review the code without the worker's chat history. Dependent tasks stay locked until the declared checks pass or you waive them.
-- **Start fresh without starting over.** If a session dies or you switch tools, the next one picks up the plan. Build in Claude Code, review in Codex, finish in Antigravity.
+- **Start fresh without starting over.** If a session dies or you switch tools, the next one picks up the plan, with the spec, earlier handoffs, and notes it needs to continue. Build in Claude Code, review in Codex, finish in Antigravity.
+
+**Run it from your coding agent.** With the [plugin installed](#installing-the-harness-plugin), type these inside Claude Code, Codex, or another supported harness. They're prompts for your agent, not shell commands.
 
 ```text
 sgn draft       # turn a goal into a plan
