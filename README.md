@@ -1,17 +1,41 @@
 # shogen
 
-> Execution memory and a dependency graph for AI coding agents.
+**Run big coding plans across many AI agents without losing the thread.**
 
-Single-turn agent tasks work. Multi-session, parallel, and reviewed runs break down: git remembers *what* changed, not *why*—so downstream waves build on stale assumptions, reviewers flag deliberate trade-offs as bugs, and work that surfaces mid-plan either derails the run or gets lost in a scratch file. Harness checklists vanish when a session ends; multi-wave work needs a dependency graph and durable execution memory without repo clutter.
+Coding agents are good at one task in one session. Give them a project that takes ten, and someone has to be the project manager: briefing each session, tracking what's finished, and checking whether "all tests pass" is true. Hand that job to a lead agent and its context fills up until details get lost.
 
-shogen keeps all of it in one local SQLite store (`~/.shogen/store.db`), exportable to plain Markdown on demand. The dependency graph tells you *when* a task can start; handoffs, checks, and typed notes tell the next session—and any reviewer—whether its assumptions still hold:
+shogen is a local CLI that keeps the plan outside any one agent's context. It tracks which tasks are ready, briefs each agent, and records what was done, why, and whether it passed.
 
-- **Agent-first UX.** Every command renders text and `--json` from the same typed result. Under `--json`, both results and structured errors (`code`, `message`, `details`) write to `stdout` so agents parse one stream (text errors go to `stderr`), paired with semantic exit codes (`0`–`5`) and `stdin` pipes (`-`) for multiline handoffs, notes, and reasons. Plan imports dry-run by default with wave preflight and diffs before `--apply`, bare `shogen` and `shogen plan format` self-describe the surface, and a one-line harness rule keeps base prompts lean.
-- **Dependency-ordered waves.** Plans form a cycle-checked graph that derives readiness, wave boundaries, and graph-independent task sets (`--independent`) on read. Downstream tasks stay gated until every upstream task is accepted—all declared checks (`commit`, `merged`, clean-tree `verify` runs) passed or waived—then unlock automatically for serial or parallel dispatch.
-- **Durable context across sessions.** Fresh sessions start from a scoped context slice (`shogen prompt <id>`: spec, direct upstream handoffs, typed notes, model tier, risk, and execution protocol) instead of replaying chat history. Because state lives in a local CLI rather than inside a single tool's session memory, plans can be paused, picked up, and resumed across any mix of Claude Code, Antigravity, Codex, OpenCode, or custom scripts. Alongside active plans, a flat backlog parks missed tasks, follow-ups, and out-of-scope findings with provenance (`--from`) so mid-run discoveries survive without derailing the active wave.
-- **Evidence, not narrative.** Acting as a relay layer underneath your harness or orchestrator (`sgn dispatch`), shogen coordinates parallel workers across isolated Git worktrees while returning structured, deterministic evidence—not worker prose—to the orchestrator: verification runs, mandatory handoffs, and typed notes (`assumption`, `finding`, `gap`). Downstream waves and cold reviewers (`sgn review`) inspect that exact record to get the *why* alongside the git diff—using any model, in any harness with access to the shogen store.
+- **Keep your lead agent focused.** It hands out task IDs, not walls of context. Workers pull their own brief from shogen and write their results back.
+- **Step away during long runs.** Approve a multi-stage run once, and your lead agent can build, review, and merge its way through the plan. It stops for failed checks, blocking review findings, merge conflicts, or any checkpoint you've reserved for yourself.
+- **Check the work, not the claim.** shogen runs each task's test commands and records the result against the commit. A fresh agent can review the code without the worker's chat history. Dependent tasks stay locked until the declared checks pass or you waive them.
+- **Start fresh without starting over.** If a session dies or you switch tools, the next one picks up the plan. Build in Claude Code, review in Codex, finish in Antigravity.
 
-Built for multi-session, multi-wave, or parallel coding runs. For a five-minute single-session edit, use your harness's built-in checklist. For team sprint boards, use an issue tracker.
+```text
+sgn draft       # turn a goal into a plan
+sgn dispatch    # run ready tasks in parallel, each reviewed by a fresh agent
+sgn merge T-5   # land a reviewed task yourself (approved long runs do this for you)
+```
+
+Prefer one session at a time? `sgn start` works through the same plan task by task. See the [full workflow](#day-to-day-workflow-harness-plugin).
+
+At any point, `shogen status` shows what's done, what's running, and what needs you:
+
+```text
+$ shogen status
+Project: my-app
+Upcoming 2 · Ready 2 · In progress 1 · Blocked 0 · Checking 0 · Check failed 0 · Accepted 4 · Backlog 3
+Needs you:
+  OP-1  Cutover — deploy migration  (operator item ready)
+In progress:
+  T-5  Add token refresh  (claude-code-sonnet, claimed 18m ago, last event 3m ago)
+Next:
+  T-6  Wire refresh middleware
+```
+
+One Rust binary and one SQLite file. No server, no account, and no tracking files in your repo.
+
+**Use it when** work spans several tasks, sessions, or agents. It adds a few steps per task, so for a quick edit, your agent's built-in checklist is enough.
 
 ## Install
 
@@ -86,25 +110,11 @@ sgn start              # or: sgn start T-5 / sgn dispatch
 # 4. Run a cold, read-only review (optionally in another harness or model)
 sgn review T-5
 
-# 5. Merge the reviewed branch onto target with --no-ff and mark T-5 done
+# 5. Merge the reviewed branch onto target with --no-ff and finish T-5
 sgn merge T-5
 
 # 6. Tidy standalone backlog items into one short pull-forward / cancel list
 sgn refine
-```
-
-At any point, `shogen status` gives one deterministic view across every harness and worktree:
-
-```text
-$ shogen status
-Project: my-app
-Upcoming 2 · Ready 2 · In progress 1 · Blocked 0 · Checking 0 · Check failed 0 · Accepted 4 · Backlog 3
-Needs you:
-  OP-1  Cutover — deploy migration  (operator item ready)
-In progress:
-  T-5  Add token refresh  (claude-code-sonnet, claimed 18m ago, last event 3m ago)
-Next:
-  T-6  Wire refresh middleware
 ```
 
 ### Included skills, reviewer agent, and rule
@@ -113,7 +123,7 @@ Next:
 | --- | --- | --- |
 | `sgn draft` | `skills/shogen-draft` | Draft or revise a plan using `shogen plan format` and dry-run `shogen plan import` (never runs `--apply`). |
 | `sgn start [T-<n>]` | `skills/shogen-start` | Run preflight checks, branch from the merge target, claim, execute from `shogen prompt`, verify, and commit with a structured handoff. |
-| `sgn dispatch` | `skills/shogen-dispatch` | Dispatch a parallel batch of independent ready tasks to isolated worker subagents and cold reviewers while keeping orchestrator context thin. |
+| `sgn dispatch` | `skills/shogen-dispatch` | Run independent ready tasks in isolated workers, each followed by a cold review. Stops before merging unless you authorize a multi-wave run, which merges clean waves and stops when something needs you. Never pushes. |
 | `sgn review [T-<n>]` | `skills/shogen-review` + `shogen-reviewer` agent | Launch a fresh, read-only reviewer subagent against `shogen show <id>` and the git diff, recording structured findings via `shogen note`. |
 | `sgn merge [T-<n>]` | `skills/shogen-merge` | Merge a reviewed task branch onto its merge target with `--no-ff`, delete the branch, mark done if needed, and report `shogen status` + `shogen next`. |
 | `sgn refine` | `skills/shogen-refine` | Backfill `--type`/`--from`, tighten vague backlog items, and end on a short pull-forward / cancel decision list. |
@@ -211,7 +221,7 @@ shogen approve PLAN-1
 shogen export PLAN-1 --to docs/plan-1.md
 ```
 
-*(In the `sgn` workflow above, implementers commit their handoff on the task branch and stop so `sgn review` runs cold before `sgn merge` lands the branch and runs `shogen done`.)*
+*(In the `sgn` workflow above, `sgn review` runs before `sgn merge` lands the branch. If the item has the `merged` check, the implementer runs `shogen done` on the task branch and the item is accepted once merged. Otherwise the implementer commits the handoff and stops, and `sgn merge` runs `shogen done`.)*
 
 ## CLI Reference
 
@@ -396,6 +406,7 @@ backup_retention = 10
 ## Machine Contract
 
 - Text and `--json` render from the same typed result.
+- `-` reads handoffs, notes, and reasons from stdin.
 - Times are RFC 3339 UTC with milliseconds in storage and JSON; relative (`3h ago`) in text.
 - Under `--json`, errors write to **stdout** (text errors go to stderr) with stable codes:
 
