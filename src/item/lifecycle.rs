@@ -19,6 +19,7 @@ use crate::error::Error;
 use crate::model::transitions::{self, Requirement, TransitionCtx, Verb};
 use crate::model::{HandoffSubkind, Item, ItemId, Named, Note, NoteKind, Project, State, time};
 use crate::project::git::{self, Workspace};
+use crate::project::resolve_item_actor;
 use crate::slice;
 use crate::store::{Store, events, items, notes, snapshot};
 
@@ -149,17 +150,19 @@ pub struct Released {
 
 /// Release an `in_progress` item back to `open`, clearing `owner` and `claimed_at`.
 /// Stores the handoff as a `handoff` / `release` note when provided.
+/// When `actor` is `None` (or empty), an `in_progress` item's `owner` is used.
 pub fn release(
     store: &mut Store,
     project: &Project,
     id: &ItemId,
     handoff: Option<&str>,
-    actor: &str,
+    actor: Option<&str>,
     now: Timestamp,
 ) -> Result<Released, Error> {
     let now_str = time::format(now);
     store.write(|tx| {
         let item = find_item_or_err(tx, project.id, id)?;
+        let actor = resolve_item_actor(actor, &item);
         let validated = transitions::validate(
             Verb::Release,
             &TransitionCtx {
@@ -245,13 +248,14 @@ pub struct DoneGit<'a> {
 /// Stores the handoff as a `handoff` / `done` note when provided. In a
 /// project with a repo it refuses a dirty worktree (`dirty_worktree`) unless
 /// `git.allow_dirty` has a reason, and records the HEAD it finished at.
+/// When `actor` is `None` (or empty), an `in_progress` item's `owner` is used.
 #[allow(clippy::too_many_arguments)]
 pub fn done(
     store: &mut Store,
     project: &Project,
     id: &ItemId,
     handoff: Option<&str>,
-    actor: &str,
+    actor: Option<&str>,
     registry: &Registry,
     git: DoneGit<'_>,
     now: Timestamp,
@@ -284,6 +288,7 @@ pub fn done(
     }
     store.write(|tx| {
         let item = find_item_or_err(tx, project.id, id)?;
+        let actor = resolve_item_actor(actor, &item);
         let validated = transitions::validate(
             Verb::Done,
             &TransitionCtx {

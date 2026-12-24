@@ -1,11 +1,10 @@
 ---
 source: tests/slice.rs
-assertion_line: 141
 expression: prompt
 ---
 You are picking up T-4 in project alpha. Shogen is the source of truth for this work: this prompt is your context, and the commands below are how you report back.
 
-- Claim it first: `shogen claim T-4`.
+- Claim it first: `shogen claim T-4 --as <actor>`.
 - Don't create plan, notes, todo or eval Markdown files in the repo. Record what you learn in Shogen instead.
 
 # T-4: Risky
@@ -80,18 +79,18 @@ Others in the plan:
 
 ## Protocol
 
-1. Claim: `shogen claim T-4`. If the claim fails, stop and report the error instead of starting work.
+1. Claim: `shogen claim T-4 --as <actor>`. If the claim fails, stop and report the error instead of starting work.
 2. Work from this prompt. Re-read the context at any time with `shogen show T-4`.
-3. Record as you go with `shogen note T-4 --kind <kind> "<text>"`:
+3. Record as you go with `shogen note T-4 --as <actor> --kind <kind> "<text>"`:
    - `progress`: where you are;
    - `finding`: something you learned that the next session should know;
    - `assumption`: a question you couldn't settle, and the assumption you went ahead on;
    - `gap`: something missing that stops the work.
    An idea you capture while working this item, for later, goes in with `shogen backlog add "<title>" --from T-4` (optional `--type <type>`); don't act on it.
 4. Commit your work.
-5. Finish with `shogen done T-4 --handoff -`, with the handoff on stdin. If you have to stop before you're done, use `shogen release T-4 --handoff -` instead.
+5. Finish with `shogen done T-4 --as <actor> --handoff -`, with the handoff on stdin. If you have to stop before you're done, use `shogen release T-4 --as <actor> --handoff -` instead.
 
-**Keep going.** Decide within your item and record an `assumption` note (`shogen note T-4 --kind assumption`) rather than stopping. Ask the operator only when a choice is hard to undo, visible outside the project, or changes scope or intent, and state your recommendation. If something missing truly stops the work, record a `gap` note and release with a handoff.
+**Keep going.** Decide within your item and record an `assumption` note (`shogen note T-4 --as <actor> --kind assumption`) rather than stopping. Ask the operator only when a choice is hard to undo, visible outside the project, or changes scope or intent, and state your recommendation. If something missing truly stops the work, record a `gap` note and release with a handoff.
 
 **Verification.** Under the handoff's Verification heading, report what you actually ran, one line per acceptance criterion: the command or check, its result, or `skipped` with the reason. Report what you ran, not what should pass.
 

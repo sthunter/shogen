@@ -24,7 +24,7 @@ fn names<T: Named>() -> PossibleValuesParser {
 
 #[derive(Debug, Args)]
 pub struct ActorArg {
-    /// Who is making this change; defaults to SHOGEN_SESSION, else "operator".
+    /// Who is making this change; defaults to SHOGEN_SESSION, else the item owner (on verify/done/release), else "operator".
     #[arg(long = "as", value_name = "ACTOR")]
     pub actor: Option<String>,
 }

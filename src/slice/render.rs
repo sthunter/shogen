@@ -485,7 +485,7 @@ fn preamble(slice: &Slice) -> String {
             "You are picking up {id} in project {p}. Shogen is the source of truth for this \
              work: this prompt is your context, and the commands below are how you report back.\n\
              \n\
-             - Claim it first: `shogen claim {id}`.\n\
+             - Claim it first: `shogen claim {id} --as <actor>`.\n\
              {rule}"
         ),
         State::InProgress => format!(
@@ -534,7 +534,7 @@ fn protocol(slice: &Slice) -> String {
     }
     let first = match slice.state {
         State::Open => format!(
-            "1. Claim: `shogen claim {id}`. If the claim fails, stop and report the error \
+            "1. Claim: `shogen claim {id} --as <actor>`. If the claim fails, stop and report the error \
              instead of starting work."
         ),
         State::InProgress => format!(
@@ -555,7 +555,9 @@ fn protocol(slice: &Slice) -> String {
         format!(
             "2. Work from this prompt. Re-read the context at any time with `shogen show {id}`."
         ),
-        format!("3. Record as you go with `shogen note {id} --kind <kind> \"<text>\"`:"),
+        format!(
+            "3. Record as you go with `shogen note {id} --as <actor> --kind <kind> \"<text>\"`:"
+        ),
         "   - `progress`: where you are;".to_string(),
         "   - `finding`: something you learned that the next session should know;".to_string(),
         "   - `assumption`: a question you couldn't settle, and the assumption you went ahead on;"
@@ -567,7 +569,7 @@ fn protocol(slice: &Slice) -> String {
         ),
         if declares_verify(slice) {
             format!(
-                "4. Commit your work, then run `shogen verify {id}`: it runs the item's declared \
+                "4. Commit your work, then run `shogen verify {id} --as <actor>`: it runs the item's declared \
                  commands at HEAD and records each result. If one fails, fix it, commit and run it \
                  again. Don't edit the tree between `verify` and `done`."
             )
@@ -575,13 +577,13 @@ fn protocol(slice: &Slice) -> String {
             "4. Commit your work.".to_string()
         },
         format!(
-            "5. Finish with `shogen done {id} --handoff -`, with the handoff on stdin. If you \
-             have to stop before you're done, use `shogen release {id} --handoff -` instead."
+            "5. Finish with `shogen done {id} --as <actor> --handoff -`, with the handoff on stdin. If you \
+             have to stop before you're done, use `shogen release {id} --as <actor> --handoff -` instead."
         ),
         String::new(),
         format!(
             "**Keep going.** Decide within your item and record an `assumption` note \
-             (`shogen note {id} --kind assumption`) rather than stopping. Ask the operator only \
+             (`shogen note {id} --as <actor> --kind assumption`) rather than stopping. Ask the operator only \
              when a choice is hard to undo, visible outside the project, or changes scope or \
              intent, and state your recommendation. If something missing truly stops the work, \
              record a `gap` note and release with a handoff."

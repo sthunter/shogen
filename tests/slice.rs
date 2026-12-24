@@ -227,9 +227,16 @@ fn protocol_names_only_real_commands() {
         .flat_map(|n| n.flags.iter().map(String::as_str))
         .collect();
     assert!(
-        flags.contains("--kind") && flags.contains("--handoff"),
+        flags.contains("--as") && flags.contains("--kind") && flags.contains("--handoff"),
         "{flags:?}"
     );
+    for lifecycle_cmd in ["claim", "note", "done", "release"] {
+        assert!(
+            all.iter()
+                .any(|n| n.path == [lifecycle_cmd] && n.flags.iter().any(|f| f == "--as")),
+            "expected `shogen {lifecycle_cmd}` to include --as: {all:?}"
+        );
+    }
 
     // Every path is a real (sub)command, and its help lists every flag the
     // prompt passes it.

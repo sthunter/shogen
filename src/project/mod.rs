@@ -10,7 +10,7 @@ use serde_json::json;
 
 use crate::config;
 use crate::error::Error;
-use crate::model::{Dir, Project, ProjectName, Repo, slugify, time};
+use crate::model::{Dir, Item, OPERATOR, Project, ProjectName, Repo, State, slugify, time};
 use crate::store::{Store, events, projects};
 
 /// A written thing, plus whether this call created it. `created == false`
@@ -127,14 +127,34 @@ fn match_path(conn: &Connection, cwd: &Path) -> Result<Option<(Project, PathBuf)
     }
 }
 
-/// Actor for events and notes: `--as`, else `SHOGEN_SESSION`, else `operator`.
-pub fn resolve_actor(flag: Option<&str>, session_env: Option<&str>) -> String {
+/// Explicit actor from `--as` or `SHOGEN_SESSION`, ignoring empty values.
+pub fn explicit_actor<'a>(flag: Option<&'a str>, session_env: Option<&'a str>) -> Option<&'a str> {
     [flag, session_env]
         .into_iter()
         .flatten()
         .find(|s| !s.is_empty())
-        .unwrap_or("operator")
+}
+
+/// Actor for events and notes: `--as`, else `SHOGEN_SESSION`, else `operator`.
+pub fn resolve_actor(flag: Option<&str>, session_env: Option<&str>) -> String {
+    explicit_actor(flag, session_env)
+        .unwrap_or(OPERATOR)
         .to_string()
+}
+
+/// Actor for lifecycle commands that inherit claim ownership (`verify`,
+/// `done`, `release`): explicit `--as` or `SHOGEN_SESSION`, else `item.owner`
+/// when the item is `in_progress`, else `operator`.
+pub fn resolve_item_actor<'a>(explicit: Option<&'a str>, item: &'a Item) -> &'a str {
+    if let Some(actor) = explicit.filter(|s| !s.is_empty()) {
+        return actor;
+    }
+    if item.state == State::InProgress
+        && let Some(owner) = item.owner.as_deref().filter(|s| !s.is_empty())
+    {
+        return owner;
+    }
+    OPERATOR
 }
 
 // ------------------------------------------------------------------- queries
@@ -519,9 +539,57 @@ mod tests {
 
     #[test]
     fn actor_order() {
+        assert_eq!(explicit_actor(Some("a"), Some("s")), Some("a"));
+        assert_eq!(explicit_actor(None, Some("s")), Some("s"));
+        assert_eq!(explicit_actor(Some(""), Some("")), None);
+        assert_eq!(explicit_actor(None, None), None);
         assert_eq!(resolve_actor(Some("a"), Some("s")), "a");
         assert_eq!(resolve_actor(None, Some("s")), "s");
         assert_eq!(resolve_actor(Some(""), Some("")), "operator");
         assert_eq!(resolve_actor(None, None), "operator");
+    }
+
+    #[test]
+    fn item_actor_inherits_in_progress_owner() {
+        use crate::model::{ItemId, ItemKind};
+        let make = |state: State, owner: Option<&str>| Item {
+            id: ItemId::parse("T-1").unwrap(),
+            kind: ItemKind::Task,
+            title: "t".into(),
+            summary: None,
+            spec: String::new(),
+            criteria: String::new(),
+            state,
+            owner: owner.map(str::to_string),
+            claimed_at: None,
+            checks: Vec::new(),
+            verify: Vec::new(),
+            track: None,
+            item_type: None,
+            model_class: None,
+            risk: None,
+            risk_reason: None,
+            source_plan_version: None,
+            created_at: "t".into(),
+            updated_at: "t".into(),
+        };
+
+        let claimed = make(State::InProgress, Some("agent-1"));
+        assert_eq!(resolve_item_actor(Some("agent-2"), &claimed), "agent-2");
+        assert_eq!(resolve_item_actor(Some(""), &claimed), "agent-1");
+        assert_eq!(resolve_item_actor(None, &claimed), "agent-1");
+
+        let unclaimed = make(State::InProgress, None);
+        assert_eq!(resolve_item_actor(None, &unclaimed), "operator");
+
+        let empty_owner = make(State::InProgress, Some(""));
+        assert_eq!(resolve_item_actor(None, &empty_owner), "operator");
+
+        let done = make(State::Done, Some("agent-1"));
+        assert_eq!(resolve_item_actor(None, &done), "operator");
+        assert_eq!(resolve_item_actor(Some("agent-2"), &done), "agent-2");
+
+        let open = make(State::Open, Some("agent-1"));
+        assert_eq!(resolve_item_actor(None, &open), "operator");
     }
 }

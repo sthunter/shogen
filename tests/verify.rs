@@ -361,7 +361,7 @@ fn the_slice_and_protocol_show_the_declared_commands() {
     assert!(before.contains("## Verify"), "{before}");
     assert!(before.contains("- `true`: not run yet"), "{before}");
     assert!(
-        before.contains("4. Commit your work, then run `shogen verify T-1`"),
+        before.contains("4. Commit your work, then run `shogen verify T-1 --as <actor>`"),
         "{before}"
     );
 
@@ -450,4 +450,79 @@ fn a_file_left_by_a_killed_run_is_swept_by_the_next_run() {
     assert_eq!(f.scratch_files(), 1);
     assert_eq!(f.verify(None).0, 0);
     assert_eq!(f.scratch_files(), 0);
+}
+
+#[test]
+fn omitted_actor_inherits_claim_owner_on_verify_done_and_release_but_not_note() {
+    let f = Fixture::new(&["true"]);
+    let event_actors = |kind: &str| -> Vec<String> {
+        let conn = rusqlite::Connection::open(f.w.home.path().join("store.db")).unwrap();
+        let mut stmt = conn
+            .prepare("SELECT actor FROM events WHERE subject_id = 'T-1' AND kind = ?1 ORDER BY id")
+            .unwrap();
+        stmt.query_map([kind], |r| r.get::<_, String>(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    };
+    let note_authors = |kind: &str| -> Vec<String> {
+        let conn = rusqlite::Connection::open(f.w.home.path().join("store.db")).unwrap();
+        let mut stmt = conn
+            .prepare("SELECT author FROM notes WHERE item_id = 'T-1' AND kind = ?1 ORDER BY id")
+            .unwrap();
+        stmt.query_map([kind], |r| r.get::<_, String>(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    };
+
+    f.ok(&["claim", "T-1", "--as", "agent-1"]);
+
+    // `note` without --as / SHOGEN_SESSION still records "operator".
+    f.ok(&["note", "T-1", "operator check-in"]);
+    assert_eq!(event_actors("note"), ["operator"]);
+    assert_eq!(note_authors("progress"), ["operator"]);
+
+    // `verify` without --as / SHOGEN_SESSION inherits "agent-1".
+    f.ok(&["verify", "T-1"]);
+    assert_eq!(event_actors("verified"), ["agent-1"]);
+
+    // Explicit --as and SHOGEN_SESSION take precedence over item.owner.
+    f.ok(&["verify", "T-1", "--as", "agent-2"]);
+    let out =
+        f.w.shogen(&f.repo)
+            .env("SHOGEN_SESSION", "agent-3")
+            .args(["--json", "verify", "T-1"])
+            .output()
+            .unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(event_actors("verified"), ["agent-1", "agent-2", "agent-3"]);
+
+    // `release` without --as / SHOGEN_SESSION inherits "agent-1".
+    let handoff = HANDOFF_HEADINGS
+        .iter()
+        .map(|h| format!("## {h}\n- done"))
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    f.w.shogen(&f.repo)
+        .args(["release", "T-1", "--handoff", "-"])
+        .write_stdin(handoff.clone())
+        .assert()
+        .success();
+    assert_eq!(event_actors("released"), ["agent-1"]);
+    assert_eq!(note_authors("handoff"), ["agent-1"]);
+
+    // Re-claim, verify, and finish without --as / SHOGEN_SESSION.
+    f.ok(&["claim", "T-1", "--as", "agent-1"]);
+    f.done();
+    assert_eq!(event_actors("done"), ["agent-1"]);
+    assert_eq!(event_actors("git_head"), ["agent-1", "agent-1", "agent-1"]);
+    assert_eq!(note_authors("handoff"), ["agent-1", "agent-1"]);
+
+    // Once done (not in_progress), omitting --as falls back to "operator".
+    f.ok(&["verify", "T-1"]);
+    assert_eq!(
+        event_actors("verified"),
+        ["agent-1", "agent-2", "agent-3", "operator"]
+    );
 }

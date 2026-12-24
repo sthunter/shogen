@@ -406,9 +406,14 @@ fn done_and_release_handoff_rules_and_missing_heading_warning() {
     assert_eq!(saved[1].subkind, Some(shogen::model::HandoffSubkind::Done));
     assert_eq!(saved[1].author, "agent-3");
 
-    // Operator can finish a task without a handoff.
+    // Omitting --as on an item claimed by agent-1 resolves to agent-1 (handoff required).
     run_json(&w, Some("agent-1"), None, &["claim", "T-2"]);
-    let (code, done) = run_json(&w, None, None, &["done", "T-2"]);
+    let (code, v) = run_json(&w, None, None, &["done", "T-2"]);
+    assert_eq!(code, 5, "{v}");
+    assert_eq!(v["error"]["code"], "handoff_required");
+
+    // Operator can explicitly finish a claimed task without a handoff.
+    let (code, done) = run_json(&w, None, None, &["done", "T-2", "--as", "operator"]);
     assert_eq!(code, 0, "{done}");
     assert_eq!(done["note_id"], Value::Null);
     assert_eq!(done["warnings"], json!([]));

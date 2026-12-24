@@ -458,6 +458,52 @@ fn operator_item_shows_its_waiting_items_and_needs_the_operator() {
 }
 
 #[test]
+fn plan_import_apply_rejects_non_operator_even_without_operator_items() {
+    let w = world();
+    let plain = "\
+# Plain
+
+```yaml
+id: PLAN-3
+```
+
+### T-1: Task only
+
+```yaml
+id: T-1
+```
+";
+    let path = write_plan(&w, "plain.md", plain);
+    let path = path.to_str().unwrap();
+
+    // Dry run stays open to non-operators.
+    let before = counts(&w);
+    let (code, dry) = run_json(&w, &["plan", "import", path, "--as", "agent-1"]);
+    assert_eq!(code, 0, "{dry}");
+    assert_eq!(dry["applied"], false);
+    assert_eq!(counts(&w), before);
+
+    // Apply fails with operator_only (exit 4) even with no OP-* items.
+    let (code, err) = run_json(&w, &["plan", "import", path, "--apply", "--as", "agent-1"]);
+    assert_eq!(code, 4, "{err}");
+    assert_eq!(err["error"]["code"], "operator_only");
+    assert_eq!(err["error"]["details"]["actor"], "agent-1");
+    assert!(err["error"]["message"].as_str().unwrap().contains("PLAN-3"));
+    assert_eq!(counts(&w), before);
+
+    // Default operator succeeds.
+    let (code, applied) = run_json(&w, &["plan", "import", path, "--apply"]);
+    assert_eq!(code, 0, "{applied}");
+    assert_eq!(applied["applied"], true);
+    assert_eq!(applied["version"], 1);
+
+    // Re-running --apply as a non-operator on an unchanged file is also refused.
+    let (code, err) = run_json(&w, &["plan", "import", path, "--apply", "--as", "agent-1"]);
+    assert_eq!(code, 4, "{err}");
+    assert_eq!(err["error"]["code"], "operator_only");
+}
+
+#[test]
 fn apply_is_immediately_ready() {
     let w = world();
     // T-1: a standalone backlog task, so T-14 waits on something not accepted.

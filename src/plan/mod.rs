@@ -550,8 +550,9 @@ fn report(prepared: Prepared, source: Source, snapshot: &Snapshot) -> ImportRepo
 
 /// `plan import <file> [--apply]`. A dry run reads the store and writes
 /// nothing. `--apply` validates again inside the write transaction (so a
-/// concurrent change can't slip between check and write) and refuses a plan
-/// with errors (`plan_invalid`), or operator items from a non-operator actor.
+/// concurrent change can't slip between check and write) and refuses any
+/// non-operator actor (`operator_only`), or a plan with errors
+/// (`plan_invalid`).
 ///
 /// A plan that already exists is re-imported (see `reimport`). A file whose
 /// sha256 matches the latest version reports `unchanged` and writes nothing,
@@ -575,25 +576,33 @@ pub fn import(
     store.write(|tx| {
         let snapshot = load_snapshot_in_tx(tx, project, &git)?;
         let mut prepared = prepare(tx, project, &snapshot, &text, &source, registry)?;
+        if req.actor != OPERATOR {
+            let operator_items: Vec<String> = prepared
+                .spec
+                .items
+                .iter()
+                .filter(|i| i.kind == ItemKind::Operator)
+                .map(|i| i.id.to_string())
+                .collect();
+            let action = if operator_items.is_empty() {
+                match &prepared.spec.header.id {
+                    Some(id) => format!("import {id}"),
+                    None => "import plans".to_string(),
+                }
+            } else {
+                format!("import operator items ({})", operator_items.join(", "))
+            };
+            return Err(Error::OperatorOnly {
+                action,
+                actor: req.actor.to_string(),
+            });
+        }
         if prepared.unchanged {
             return Ok(report(prepared, source, &snapshot));
         }
         if !prepared.errors.is_empty() {
             return Err(Error::PlanInvalid {
                 errors: prepared.errors,
-            });
-        }
-        let operator_items: Vec<String> = prepared
-            .spec
-            .items
-            .iter()
-            .filter(|i| i.kind == ItemKind::Operator)
-            .map(|i| i.id.to_string())
-            .collect();
-        if !operator_items.is_empty() && req.actor != OPERATOR {
-            return Err(Error::OperatorOnly {
-                action: format!("import operator items ({})", operator_items.join(", ")),
-                actor: req.actor.to_string(),
             });
         }
         reimport::allocate_new_ids(tx, project.id, &mut prepared.spec, &snapshot)?;

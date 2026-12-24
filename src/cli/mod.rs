@@ -19,7 +19,7 @@ use jiff::Timestamp;
 use serde::Serialize;
 use shogen::Error;
 use shogen::output::{Render, to_json};
-use shogen::project::{ResolveInput, Resolved, resolve_actor, resolve_project};
+use shogen::project::{ResolveInput, Resolved, explicit_actor, resolve_actor, resolve_project};
 use shogen::store::Store;
 
 #[derive(Debug, Parser)]
@@ -104,6 +104,12 @@ pub struct Ctx<'a> {
 }
 
 impl Ctx<'_> {
+    /// Explicitly supplied actor (`--as` or `SHOGEN_SESSION`), treating empty as unset.
+    pub fn explicit_actor(&self, flag: Option<&str>) -> Option<String> {
+        let session = std::env::var("SHOGEN_SESSION").ok();
+        explicit_actor(flag, session.as_deref()).map(str::to_string)
+    }
+
     /// Who is acting: the command's `--as`, else `SHOGEN_SESSION`, else `operator`.
     pub fn actor(&self, flag: Option<&str>) -> String {
         resolve_actor(flag, std::env::var("SHOGEN_SESSION").ok().as_deref())

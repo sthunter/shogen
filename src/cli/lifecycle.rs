@@ -177,9 +177,16 @@ pub fn release(store: &mut Store, ctx: &Ctx<'_>, args: &ReleaseArgs) -> Result<S
     let project = ctx.resolve(store)?.project;
     let id = ItemId::parse_item(&args.id)?;
     let now = ctx.now()?;
-    let actor = ctx.actor(args.actor.actor.as_deref());
+    let actor = ctx.explicit_actor(args.actor.actor.as_deref());
     let handoff = read_handoff(&args.handoff)?;
-    let released = lifecycle::release(store, &project, &id, handoff.as_deref(), &actor, now)?;
+    let released = lifecycle::release(
+        store,
+        &project,
+        &id,
+        handoff.as_deref(),
+        actor.as_deref(),
+        now,
+    )?;
     emit(&ReleaseResult(released), ctx.json)
 }
 
@@ -187,7 +194,7 @@ pub fn done(store: &mut Store, ctx: &Ctx<'_>, args: &DoneArgs) -> Result<String,
     let project = ctx.resolve(store)?.project;
     let id = ItemId::parse_item(&args.id)?;
     let now = ctx.now()?;
-    let actor = ctx.actor(args.actor.actor.as_deref());
+    let actor = ctx.explicit_actor(args.actor.actor.as_deref());
     let handoff = read_handoff(&args.handoff)?;
     let workspace = git::workspace(store.conn(), &project, &current_dir()?)?;
     let completed = lifecycle::done(
@@ -195,7 +202,7 @@ pub fn done(store: &mut Store, ctx: &Ctx<'_>, args: &DoneArgs) -> Result<String,
         &project,
         &id,
         handoff.as_deref(),
-        &actor,
+        actor.as_deref(),
         &Registry::builtin(),
         DoneGit {
             workspace: workspace.as_ref(),
