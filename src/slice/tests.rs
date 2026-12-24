@@ -243,7 +243,7 @@ fn prompt_adds_preamble_and_protocol_and_hashes_its_text() {
         r.text
             .starts_with("You are picking up T-3 in project fixture.")
     );
-    assert!(r.text.contains("`shogen claim T-3`"));
+    assert!(r.text.contains("`shogen claim T-3 --as <actor>`"));
     assert!(
         r.text
             .contains("**This item is high risk** (touches real data).")
@@ -307,7 +307,10 @@ fn an_in_progress_item_is_continued_not_claimed() {
             .contains("1. Already claimed by agent-1. Don't claim it again")
     );
     assert!(!r.text.contains("shogen claim"));
-    assert!(r.text.contains("`shogen done T-1 --handoff -`"));
+    assert!(
+        r.text
+            .contains("`shogen done T-1 --as <actor> --handoff -`")
+    );
 }
 
 #[test]

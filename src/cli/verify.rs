@@ -23,7 +23,7 @@ pub struct VerifyArgs {
 pub fn verify(store: &mut Store, ctx: &Ctx<'_>, args: &VerifyArgs) -> Result<String, Error> {
     let project = ctx.resolve(store)?.project;
     let id = ItemId::parse_item(&args.id)?;
-    let actor = ctx.actor(args.actor.actor.as_deref());
+    let actor = ctx.explicit_actor(args.actor.actor.as_deref());
     let cwd = current_dir()?;
     let verified = verify::verify(
         store,
@@ -32,7 +32,7 @@ pub fn verify(store: &mut Store, ctx: &Ctx<'_>, args: &VerifyArgs) -> Result<Str
         &VerifyRequest {
             home: ctx.home,
             cwd: &cwd,
-            actor: &actor,
+            actor: actor.as_deref(),
             timeout: timeout()?,
             now: ctx.now()?,
         },

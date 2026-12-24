@@ -16,7 +16,7 @@ use serde::Serialize;
 use crate::derive::verify::{Run, VERIFIED_EVENT};
 use crate::error::Error;
 use crate::model::{ItemId, Project, command, time};
-use crate::project::git;
+use crate::project::{git, resolve_item_actor};
 use crate::store::{Store, events, home, items};
 
 /// How long one command may run before it is killed.
@@ -34,7 +34,9 @@ pub struct VerifyRequest<'a> {
     /// The directory the command was run from; the repo it is in is where
     /// the commands run.
     pub cwd: &'a Path,
-    pub actor: &'a str,
+    /// Explicitly provided actor (`--as` or `SHOGEN_SESSION`); `None` falls
+    /// back to `item.owner` when `in_progress`, else `operator`.
+    pub actor: Option<&'a str>,
     /// [`TIMEOUT`], except in tests.
     pub timeout: Duration,
     pub now: Timestamp,
@@ -78,6 +80,7 @@ pub fn verify(
 ) -> Result<Verified, Error> {
     let item = items::find_item(store.conn(), project.id, id)?
         .ok_or_else(|| Error::ItemNotFound { id: id.to_string() })?;
+    let actor = resolve_item_actor(req.actor, &item);
     if item.verify.is_empty() {
         return Err(Error::NoVerifyCommands { id: id.to_string() });
     }
@@ -114,7 +117,7 @@ pub fn verify(
 
         let run = Run {
             event_id: 0,
-            actor: req.actor.to_string(),
+            actor: actor.to_string(),
             at: now.clone(),
             command: text.clone(),
             exit_code: outcome.exit_code,
@@ -134,7 +137,7 @@ pub fn verify(
                 project.id,
                 Some(&id.to_string()),
                 VERIFIED_EVENT,
-                req.actor,
+                actor,
                 &payload,
                 &now,
             )
