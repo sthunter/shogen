@@ -112,10 +112,13 @@ sgn start              # or: sgn start T-5 / sgn dispatch
 # 4. Run a cold, read-only review (optionally in another harness or model)
 sgn review T-5
 
-# 5. Merge the reviewed branch onto target with --no-ff and finish T-5
+# 5. If review finds blocking issues, fix, re-verify, and re-review
+sgn fix T-5
+
+# 6. Merge the reviewed branch onto target with --no-ff and finish T-5
 sgn merge T-5
 
-# 6. Tidy standalone backlog items into one short pull-forward / cancel list
+# 7. Tidy standalone backlog items into one short pull-forward / cancel list
 sgn refine
 ```
 
@@ -124,10 +127,11 @@ sgn refine
 | Trigger | Component | What it does |
 | --- | --- | --- |
 | `sgn draft` | `skills/shogen-draft` | Draft or revise a plan using `shogen plan format` and dry-run `shogen plan import` (never runs `--apply`). |
-| `sgn start [T-<n>]` | `skills/shogen-start` | Run preflight checks, branch from the merge target, claim, execute from `shogen prompt`, verify, and commit with a structured handoff. |
-| `sgn dispatch` | `skills/shogen-dispatch` | Run independent ready tasks in isolated workers, each followed by a cold review. Stops before merging unless you authorize a multi-wave run, which merges clean waves and stops when something needs you. Never pushes. |
+| `sgn start [T-<n>]` | `skills/shogen-start` | Run preflight checks, branch from the merge target, claim, execute from `shogen prompt`, commit with a structured handoff, and verify at HEAD—holding `shogen done` until after cold review. |
+| `sgn dispatch` | `skills/shogen-dispatch` | Run independent ready tasks in isolated workers, each followed by a cold review. Stops before merging unless you authorize a multi-wave run, which runs up to 2 fix rounds on normal-risk blocking findings, merges clean waves, and stops when something needs you. Never pushes. |
 | `sgn review [T-<n>]` | `skills/shogen-review` + `shogen-reviewer` agent | Launch a fresh, read-only reviewer subagent against `shogen show <id>` and the git diff, recording structured findings via `shogen note`. |
-| `sgn merge [T-<n>]` | `skills/shogen-merge` | Merge a reviewed task branch onto its merge target with `--no-ff`, delete the branch, mark done if needed, and report `shogen status` + `shogen next`. |
+| `sgn fix [T-<n>]` | `skills/shogen-fix` | Fix blocking review findings on an in-progress task branch, re-verify at HEAD, commit an updated handoff, and request targeted re-review (`since=<pre-fix-sha>`). |
+| `sgn merge [T-<n>]` | `skills/shogen-merge` | Merge a reviewed task branch onto its merge target with `--no-ff`, marking done at the branch tip if still `in_progress`, deleting the branch, and reporting `shogen status` + `shogen next`. |
 | `sgn refine` | `skills/shogen-refine` | Backfill `--type`/`--from`, tighten vague backlog items, and end on a short pull-forward / cancel decision list. |
 | *(always on)* | `rules/AGENTS.md` | Global rule: check `shogen status`, settle routine choices with `assumption` notes, park side ideas in the backlog, and never run operator verbs unasked. |
 
@@ -147,7 +151,7 @@ Install directly from GitHub with no clone required (defaults to `--scope user`)
 
 #### Codex, OpenCode, Cursor, Antigravity (skills), and other Agent Skills harnesses
 
-Install all six skills into user scope directly from GitHub via the [Agent Skills](https://skills.sh) CLI (`-g` installs globally):
+Install all seven skills into user scope directly from GitHub via the [Agent Skills](https://skills.sh) CLI (`-g` installs globally):
 
 ```sh
 npx skills add sthunter/shogen -g
@@ -181,7 +185,7 @@ From inside a clone of this repository, symlink (or `cp -R`) the skill folders i
 ```sh
 SKILLS_DIR=~/.codex/skills  # or ~/.claude/skills, ~/.config/opencode/skills, ~/.agents/skills
 mkdir -p "$SKILLS_DIR"
-for s in shogen-draft shogen-start shogen-dispatch shogen-review shogen-merge shogen-refine; do
+for s in shogen-draft shogen-start shogen-dispatch shogen-review shogen-fix shogen-merge shogen-refine; do
   ln -s "$(pwd)/plugins/shogen/skills/$s" "$SKILLS_DIR/$s"
 done
 ```
@@ -223,7 +227,7 @@ shogen approve PLAN-1
 shogen export PLAN-1 --to docs/plan-1.md
 ```
 
-*(In the `sgn` workflow above, `sgn review` runs before `sgn merge` lands the branch. If the item has the `merged` check, the implementer runs `shogen done` on the task branch and the item is accepted once merged. Otherwise the implementer commits the handoff and stops, and `sgn merge` runs `shogen done`.)*
+*(In the `sgn` workflow above, `sgn start` and `sgn fix` keep the item `in_progress` through `sgn review`. Once review passes—or only unfixed minor findings remain on a normal-risk item—`shogen done` runs at the verified branch tip before `sgn merge` lands the branch with `--no-ff`: via the idle worker in `sgn dispatch`, or by `sgn merge` itself in solo `sgn start` / `sgn fix` flows.)*
 
 ## CLI Reference
 
