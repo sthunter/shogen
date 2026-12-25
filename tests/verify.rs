@@ -361,7 +361,9 @@ fn the_slice_and_protocol_show_the_declared_commands() {
     assert!(before.contains("## Verify"), "{before}");
     assert!(before.contains("- `true`: not run yet"), "{before}");
     assert!(
-        before.contains("4. Commit your work, then run `shogen verify T-1 --as <actor>`"),
+        before.contains(
+            "4. Commit your work (with the handoff in the last commit body if your workflow has a pre-merge review step), then run `shogen verify T-1 --as <actor>`"
+        ),
         "{before}"
     );
 

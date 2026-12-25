@@ -569,16 +569,22 @@ fn protocol(slice: &Slice) -> String {
         ),
         if declares_verify(slice) {
             format!(
-                "4. Commit your work, then run `shogen verify {id} --as <actor>`: it runs the item's declared \
-                 commands at HEAD and records each result. If one fails, fix it, commit and run it \
-                 again. Don't edit the tree between `verify` and `done`."
+                "4. Commit your work (with the handoff in the last commit body if your workflow \
+                 has a pre-merge review step), then run `shogen verify {id} --as <actor>`: it runs \
+                 the item's declared commands at HEAD and records each result. If one fails, fix \
+                 it, commit and run it again. Don't commit or edit the tree between `verify` and \
+                 `done`."
             )
         } else {
-            "4. Commit your work.".to_string()
+            "4. Commit your work (with the handoff in the last commit body if your workflow has a \
+             pre-merge review step)."
+                .to_string()
         },
         format!(
-            "5. Finish with `shogen done {id} --as <actor> --handoff -`, with the handoff on stdin. If you \
-             have to stop before you're done, use `shogen release {id} --as <actor> --handoff -` instead."
+            "5. If your workflow has a pre-merge review step, keep {id} `in_progress` and hold \
+             `shogen done` until review passes; otherwise finish with `shogen done {id} --as \
+             <actor> --handoff -` (handoff on stdin). If you have to stop before you're done, use \
+             `shogen release {id} --as <actor> --handoff -` instead."
         ),
         String::new(),
         format!(
