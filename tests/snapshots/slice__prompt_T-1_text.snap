@@ -58,7 +58,7 @@ Others in the plan:
    - `gap`: something missing that stops the work.
    An idea you capture while working this item, for later, goes in with `shogen backlog add "<title>" --from T-1` (optional `--type <type>`); don't act on it.
 4. Commit your work.
-5. Finish with `shogen done T-1 --as <actor> --handoff -`, with the handoff on stdin. If you have to stop before you're done, use `shogen release T-1 --as <actor> --handoff -` instead.
+5. If your workflow has a pre-merge review step, commit the handoff, keep T-1 `in_progress`, and hold `shogen done` until review passes; otherwise finish with `shogen done T-1 --as <actor> --handoff -` (handoff on stdin). If you have to stop before you're done, use `shogen release T-1 --as <actor> --handoff -` instead.
 
 **Keep going.** Decide within your item and record an `assumption` note (`shogen note T-1 --as <actor> --kind assumption`) rather than stopping. Ask the operator only when a choice is hard to undo, visible outside the project, or changes scope or intent, and state your recommendation. If something missing truly stops the work, record a `gap` note and release with a handoff.
 

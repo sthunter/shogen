@@ -577,8 +577,10 @@ fn protocol(slice: &Slice) -> String {
             "4. Commit your work.".to_string()
         },
         format!(
-            "5. Finish with `shogen done {id} --as <actor> --handoff -`, with the handoff on stdin. If you \
-             have to stop before you're done, use `shogen release {id} --as <actor> --handoff -` instead."
+            "5. If your workflow has a pre-merge review step, commit the handoff, keep {id} \
+             `in_progress`, and hold `shogen done` until review passes; otherwise finish with \
+             `shogen done {id} --as <actor> --handoff -` (handoff on stdin). If you have to stop \
+             before you're done, use `shogen release {id} --as <actor> --handoff -` instead."
         ),
         String::new(),
         format!(
