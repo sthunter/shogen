@@ -22,7 +22,7 @@ Coordinate independent Shogen tasks using your harness's native subagents and wo
 2. **Dispatch isolated workers (thin coordinator prompting):**
    - Spawn one fresh worker subagent per picked task in its own isolated branch/workspace (using your harness's native branch/worktree isolation — never share one working tree across editing workers). Match the task's `model` class where the harness supports model selection.
    - **Do not paste `shogen prompt` bodies into subagent prompts** (avoids truncation and `/tmp` redirects). Send only a thin coordination wrapper instructing the worker to:
-     - run `shogen prompt <id>` as its first step and follow it verbatim;
+     - run `shogen prompt <id>` as its first step and follow it, holding `shogen done` until after cold review as specified below;
      - work on branch `task/<id>-<short-slug>` cut from `<target>`, claim with `shogen claim <id> --as <harness>-<model-slug>`, and pass the same `--as <harness>-<model-slug>` to every `shogen note`, `shogen verify`, `shogen done`, and `shogen release`;
      - stay strictly inside `<id>`'s acceptance criteria; send unrelated ideas/bugs to `shogen backlog add "..." --from <id> --type <type>` instead of acting on them;
      - run repo checks, commit with the full handoff in the last commit body, leave a clean tree (never touch `<target>`), and run `shogen verify <id> --as <harness>-<model-slug>` at the final commit HEAD;
