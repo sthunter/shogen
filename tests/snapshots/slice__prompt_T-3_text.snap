@@ -117,8 +117,8 @@ Others in the plan:
    - `assumption`: a question you couldn't settle, and the assumption you went ahead on;
    - `gap`: something missing that stops the work.
    An idea you capture while working this item, for later, goes in with `shogen backlog add "<title>" --from T-3` (optional `--type <type>`); don't act on it.
-4. Commit your work.
-5. If your workflow has a pre-merge review step, commit the handoff, keep T-3 `in_progress`, and hold `shogen done` until review passes; otherwise finish with `shogen done T-3 --as <actor> --handoff -` (handoff on stdin). If you have to stop before you're done, use `shogen release T-3 --as <actor> --handoff -` instead.
+4. Commit your work (with the handoff in the last commit body if your workflow has a pre-merge review step).
+5. If your workflow has a pre-merge review step, keep T-3 `in_progress` and hold `shogen done` until review passes; otherwise finish with `shogen done T-3 --as <actor> --handoff -` (handoff on stdin). If you have to stop before you're done, use `shogen release T-3 --as <actor> --handoff -` instead.
 
 **Keep going.** Decide within your item and record an `assumption` note (`shogen note T-3 --as <actor> --kind assumption`) rather than stopping. Ask the operator only when a choice is hard to undo, visible outside the project, or changes scope or intent, and state your recommendation. If something missing truly stops the work, record a `gap` note and release with a handoff.
 
