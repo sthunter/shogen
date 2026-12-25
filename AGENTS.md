@@ -27,9 +27,9 @@ Build high-signal software: uncompromising silhouette, mechanical weight, zero m
 The installed `shogen` on `PATH` is the tracker and source of truth. Always type the full `shogen`, never the operator's `sg` alias (permission rules match on `shogen`). If `shogen` isn't found, stop and say so (`~/.cargo/bin` belongs on `PATH`).
 
 1. Run `shogen status` first.
-2. Work from `shogen prompt <id>` or `shogen show <id>`. Claim before starting: `shogen claim <id> --as <harness>-<model>` and pass the same `--as` to every `note`. Branch `task/<id>-<short-slug>` from the plan's merge target (`shogen plan show <plan> --json | jq -r '.plan.merge_target // "main"'`) and commit only there.
-3. Record findings as you go (`shogen note <id> --kind finding "..."`). Capture unrelated ideas with `shogen backlog add "..." --from <id> --type <type>` (`idea`, `fix`, `chore`, `spike`) instead of acting on them.
-4. Put the handoff in the body of your last commit. **Don't run `shogen done`** unless `shogen show <id>` lists a `merged` check: otherwise `sgn merge` lands the branch and runs `done` with your handoff. If stopping partway, use `shogen release <id> --handoff -`.
+2. Work from `shogen prompt <id>` or `shogen show <id>`. Claim before starting: `shogen claim <id> --as <harness>-<model>` and pass the same `--as <harness>-<model>` consistently to every `note`, `verify`, `done`, and `release`. Branch `task/<id>-<short-slug>` from the plan's merge target (`shogen plan show <plan> --json | jq -r '.plan.merge_target // "main"'`) and commit only there.
+3. Record findings as you go (`shogen note <id> --as <harness>-<model> --kind finding "..."`). Capture unrelated ideas with `shogen backlog add "..." --from <id> --type <type>` (`idea`, `fix`, `chore`, `spike`) instead of acting on them.
+4. Put the handoff in the body of your last commit, leave a clean tree, and run `shogen verify <id> --as <harness>-<model>` at HEAD when checks are declared. **Never run `shogen done` before cold review**, even when `merged` is in `checks`: stop `in_progress` and let `sgn merge` (or the idle worker after clean review) run `shogen done` at the verified branch tip before `--no-ff` merge. If stopping partway, use `shogen release <id> --as <harness>-<model> --handoff -`.
 - One task at a time per checkout, even when several are ready.
 - **Never** create plan, notes, todo, or eval Markdown files in the repo.
 - **Never** run operator verbs (`approve`, `close`, `reopen`, `waive`, `cancel`, `plan import --apply`) unless asked.
