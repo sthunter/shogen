@@ -1,6 +1,6 @@
 # shogen
 
-**Run big coding plans across many AI agents without losing the thread.**
+**Run coding plans across AI agents without losing the thread.**
 
 Coding agents are good at one task in one session. Give them a project that takes ten, and someone has to be the project manager: briefing each session, tracking what's finished, and checking whether "all tests pass" is true. Hand that job to a lead agent and its context fills up until details get lost.
 
