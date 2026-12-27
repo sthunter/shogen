@@ -100,6 +100,30 @@ fn status_json_snapshot() {
 }
 
 #[test]
+fn status_stays_plain_when_piped_or_no_color_or_session() {
+    let w = fixture();
+    for (name, extra_env) in [
+        ("piped", None),
+        ("no_color", Some(("NO_COLOR", "1"))),
+        ("dumb_term", Some(("TERM", "dumb"))),
+        ("session", Some(("SHOGEN_SESSION", "agent-1"))),
+    ] {
+        let mut cmd = w.shogen(&w.root());
+        cmd.env("SHOGEN_NOW", NOW);
+        if let Some((k, v)) = extra_env {
+            cmd.env(k, v);
+        }
+        let out = cmd.args(["--project", "alpha", "status"]).output().unwrap();
+        assert_eq!(out.status.code(), Some(0), "{name}");
+        let text = String::from_utf8(out.stdout).unwrap();
+        assert!(
+            !text.contains('\x1b'),
+            "{name}: unexpected ANSI in {text:?}"
+        );
+    }
+}
+
+#[test]
 fn status_outside_any_project_exits_0() {
     let w = World::new();
     let (code, text) = run(&w, &["status"]);

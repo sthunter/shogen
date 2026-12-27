@@ -11,10 +11,11 @@ use shogen::derive::order::{self, Pick};
 use shogen::derive::status::{Line, StatusReport, status};
 use shogen::derive::{Evaluation, Snapshot, evaluate};
 use shogen::model::{ItemId, ItemKind, Project, time};
-use shogen::output::Render;
+use shogen::output::{Render, to_json};
 use shogen::store::Store;
 use shogen::store::snapshot::load_snapshot;
 
+use super::style::{Style, padded};
 use super::{Ctx, MIN_TEXT, emit, terminal_width, truncate};
 
 #[derive(Debug, Args)]
@@ -287,7 +288,12 @@ pub fn status_cmd(store: &Store, ctx: &Ctx<'_>) -> Result<String, Error> {
         Err(e) => return Err(e),
     };
     let (snapshot, eval) = derive(store, ctx, &project)?;
-    emit(&Status(status(&eval, &snapshot)), ctx.json)
+    let report = Status(status(&eval, &snapshot));
+    if ctx.json {
+        to_json(&report)
+    } else {
+        Ok(report.render_styled(Style::for_stdout()))
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -318,21 +324,47 @@ pub struct Status(pub StatusReport);
 
 impl Render for Status {
     fn render_text(&self) -> String {
-        let r = &self.0;
-        let mut out = vec![format!("Project: {}", r.project)];
+        self.render_styled(Style::PLAIN)
+    }
+}
 
+impl Status {
+    fn render_styled(&self, s: Style) -> String {
+        let r = &self.0;
+        let mut out = vec![format!("{} {}", s.dim("Project:"), r.project)];
+
+        let sep = format!(" {} ", s.dim("·"));
         let mut counts: Vec<String> = Column::ALL
             .iter()
-            .map(|c| format!("{} {}", c.label(), r.columns.get(*c)))
+            .map(|c| {
+                let n = r.columns.get(*c);
+                let text = format!("{} {n}", c.label());
+                if n == 0 {
+                    return s.dim(&text);
+                }
+                match c {
+                    Column::Ready | Column::Accepted => s.green(&text),
+                    Column::Blocked => s.yellow(&text),
+                    Column::CheckFailed => s.red(&text),
+                    Column::AwaitingUpstream | Column::InProgress | Column::AwaitingChecks => {
+                        s.dim(&text)
+                    }
+                }
+            })
             .collect();
-        counts.push(format!("Backlog {}", r.columns.backlog));
-        out.push(counts.join(" · "));
+        counts.push(s.dim(&format!("Backlog {}", r.columns.backlog)));
+        out.push(counts.join(&sep));
 
         let needs = &r.needs_you;
         if needs.is_empty() {
-            out.push("Needs you: nothing".to_string());
+            out.push(s.dim("Needs you: nothing"));
         } else {
-            out.push("Needs you:".to_string());
+            let header = if needs.check_failed.is_empty() {
+                s.yellow("Needs you:")
+            } else {
+                s.red("Needs you:")
+            };
+            out.push(header);
             let width = needs
                 .operator_items
                 .iter()
@@ -365,78 +397,244 @@ impl Render for Status {
                 .unwrap_or(0);
             for line in &needs.operator_items {
                 out.push(format!(
-                    "  {}  (operator item ready)",
-                    title_line(line, width, "")
+                    "  {}  {}",
+                    status_line(line, width, |id| s.yellow(id)),
+                    s.dim("(operator item ready)")
                 ));
             }
             for plan in &needs.plans_awaiting_approval {
                 out.push(format!(
-                    "  {:<width$}  {}  (awaiting approval)",
-                    plan.id.to_string(),
-                    plan.title
+                    "  {}  {}  {}",
+                    padded(&plan.id.to_string(), width, |id| s.yellow(id)),
+                    plan.title,
+                    s.dim("(awaiting approval)")
                 ));
             }
             for failed in &needs.check_failed {
+                let tag = format!("(check failed: {})", failed.failed.join(", "));
                 out.push(format!(
-                    "  {}  (check failed: {})",
-                    title_line(&failed.item, width, ""),
-                    failed.failed.join(", ")
+                    "  {}  {}",
+                    status_line(&failed.item, width, |id| s.red(id)),
+                    s.dim(&tag)
                 ));
             }
             for pending in &needs.pending_revisions {
                 let rev = &pending.revision;
-                out.push(format!(
-                    "  {}  (revision pending: {} v{} changes {})",
-                    title_line(&pending.item, width, ""),
+                let tag = format!(
+                    "(revision pending: {} v{} changes {})",
                     rev.plan,
                     rev.version,
                     rev.fields.join(", ")
+                );
+                out.push(format!(
+                    "  {}  {}",
+                    status_line(&pending.item, width, |id| s.yellow(id)),
+                    s.dim(&tag)
                 ));
             }
             for flagged in &needs.upstream_flags {
+                let tag = format!("({})", flagged.flag.text);
                 out.push(format!(
-                    "  {}  ({})",
-                    title_line(&flagged.item, width, ""),
-                    flagged.flag.text
+                    "  {}  {}",
+                    status_line(&flagged.item, width, |id| s.yellow(id)),
+                    s.dim(&tag)
                 ));
             }
         }
 
         if r.in_progress.is_empty() {
-            out.push("In progress: none".to_string());
+            out.push(s.dim("In progress: none"));
         } else {
-            out.push("In progress:".to_string());
+            out.push(s.dim("In progress:"));
             let width = id_width(r.in_progress.iter().map(|p| &p.item));
             for p in &r.in_progress {
                 let age = |t: &Option<String>| {
                     t.as_deref()
                         .map_or("-".to_string(), |t| time::relative(t, r.now))
                 };
-                out.push(format!(
-                    "  {}  ({}, claimed {}, last event {})",
-                    title_line(&p.item, width, ""),
+                let meta = format!(
+                    "({}, claimed {}, last event {})",
                     p.owner.as_deref().unwrap_or("no owner"),
                     age(&p.claimed_at),
                     age(&p.last_event_at)
+                );
+                out.push(format!(
+                    "  {}  {}",
+                    status_line(&p.item, width, |id| s.cyan(id)),
+                    s.dim(&meta)
                 ));
             }
         }
 
         if r.next.is_empty() {
-            out.push(format!("Next: {NOTHING_READY}"));
+            out.push(s.dim(&format!("Next: {NOTHING_READY}")));
         } else {
-            out.push("Next:".to_string());
+            out.push(s.dim("Next:"));
             let width = id_width(r.next.iter());
             let room = terminal_width().saturating_sub(2 + width + 2).max(MIN_TEXT);
             for line in &r.next {
                 let text = line.summary.as_deref().unwrap_or(&line.title);
                 out.push(format!(
-                    "  {:<width$}  {}",
-                    line.id.to_string(),
+                    "  {}  {}",
+                    padded(&line.id.to_string(), width, |id| s.cyan(id)),
                     truncate(text, room)
                 ));
             }
         }
         out.join("\n")
+    }
+}
+
+fn status_line(line: &Line, width: usize, paint_id: impl FnOnce(&str) -> String) -> String {
+    let mut text = format!(
+        "{}  {}",
+        padded(&line.id.to_string(), width, paint_id),
+        line.title
+    );
+    if let Some(summary) = &line.summary {
+        text.push_str(" — ");
+        text.push_str(summary);
+    }
+    text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use shogen::derive::flags::{FlagKind, UpstreamFlag};
+    use shogen::derive::status::{Counts, FailedItem, FlaggedItem, InProgress, NeedsYou, PlanLine};
+
+    fn sample_status() -> Status {
+        let now = "2026-11-28T12:00:00Z".parse().unwrap();
+        let line = |id: &str, kind: ItemKind, title: &str, summary: Option<&str>| Line {
+            id: ItemId::parse(id).unwrap(),
+            kind,
+            title: title.to_string(),
+            summary: summary.map(str::to_string),
+        };
+        let counts = Counts {
+            awaiting_upstream: 1,
+            ready: 2,
+            in_progress: 1,
+            blocked: 1,
+            check_failed: 1,
+            accepted: 2,
+            ..Counts::default()
+        };
+
+        Status(StatusReport {
+            project: "alpha".to_string(),
+            as_of: "2026-11-28T12:00:00.000Z".to_string(),
+            now,
+            columns: counts,
+            needs_you: NeedsYou {
+                operator_items: vec![line("OP-1", ItemKind::Operator, "Cutover", None)],
+                plans_awaiting_approval: vec![PlanLine {
+                    id: ItemId::parse("PLAN-1").unwrap(),
+                    title: "Groundwork".to_string(),
+                }],
+                check_failed: vec![FailedItem {
+                    item: line("T-10", ItemKind::Task, "Verify", Some("boom")),
+                    failed: vec!["verify".to_string()],
+                }],
+                pending_revisions: vec![],
+                upstream_flags: vec![FlaggedItem {
+                    item: line("T-9", ItemKind::Task, "Needs dropped", None),
+                    flag: UpstreamFlag {
+                        kind: FlagKind::DependencyCancelled,
+                        upstream: ItemId::parse("T-8").unwrap(),
+                        text: "dependency T-8 cancelled: waive, cancel or replan".to_string(),
+                    },
+                }],
+            },
+            in_progress: vec![InProgress {
+                item: line("T-3", ItemKind::Task, "Derived state", Some("columns")),
+                owner: Some("agent-7".to_string()),
+                claimed_at: Some("2026-11-28T09:00:00.000Z".to_string()),
+                last_event_at: Some("2026-11-28T11:55:00.000Z".to_string()),
+            }],
+            next: vec![line(
+                "T-5",
+                ItemKind::Task,
+                "Plan import",
+                Some("create-only"),
+            )],
+        })
+    }
+
+    fn strip_ansi(text: &str) -> String {
+        let mut out = String::with_capacity(text.len());
+        let mut chars = text.chars();
+        while let Some(c) = chars.next() {
+            if c == '\x1b' {
+                for next in chars.by_ref() {
+                    if next == 'm' {
+                        break;
+                    }
+                }
+            } else {
+                out.push(c);
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn status_styled_matches_plain_text_once_ansi_is_stripped() {
+        let status = sample_status();
+        let plain = status.render_text();
+        let styled = status.render_styled(Style::COLOR);
+
+        assert!(!plain.contains('\x1b'));
+        assert!(styled.contains("\x1b[2mProject:\x1b[0m alpha"));
+        assert!(styled.contains("\x1b[2mUpcoming 1\x1b[0m"));
+        assert!(styled.contains("\x1b[32mReady 2\x1b[0m"));
+        assert!(styled.contains("\x1b[2mIn progress 1\x1b[0m"));
+        assert!(styled.contains("\x1b[33mBlocked 1\x1b[0m"));
+        assert!(styled.contains("\x1b[2mChecking 0\x1b[0m"));
+        assert!(styled.contains("\x1b[31mCheck failed 1\x1b[0m"));
+        assert!(styled.contains("\x1b[32mAccepted 2\x1b[0m"));
+        assert!(styled.contains("\x1b[2mBacklog 0\x1b[0m"));
+        assert!(styled.contains("\x1b[31mNeeds you:\x1b[0m"));
+        assert!(
+            styled.contains("\x1b[33mOP-1\x1b[0m    Cutover  \x1b[2m(operator item ready)\x1b[0m")
+        );
+        assert!(styled.contains(
+            "\x1b[31mT-10\x1b[0m    Verify — boom  \x1b[2m(check failed: verify)\x1b[0m"
+        ));
+        assert!(styled.contains("\x1b[2mIn progress:\x1b[0m"));
+        assert!(styled.contains("\x1b[36mT-3\x1b[0m  Derived state — columns  \x1b[2m(agent-7, claimed 3h ago, last event 5m ago)\x1b[0m"));
+        assert!(styled.contains("\x1b[2mNext:\x1b[0m"));
+        assert!(styled.contains("\x1b[36mT-5\x1b[0m  create-only"));
+        assert_eq!(strip_ansi(&styled), plain);
+    }
+
+    #[test]
+    fn status_empty_sections_dim_secondary_labels() {
+        let now = "2026-11-28T12:00:00Z".parse().unwrap();
+        let status = Status(StatusReport {
+            project: "empty".to_string(),
+            as_of: "2026-11-28T12:00:00.000Z".to_string(),
+            now,
+            columns: Counts::default(),
+            needs_you: NeedsYou::default(),
+            in_progress: vec![],
+            next: vec![],
+        });
+        let plain = status.render_text();
+        let styled = status.render_styled(Style::COLOR);
+
+        assert!(styled.contains("\x1b[2mNeeds you: nothing\x1b[0m"));
+        assert!(styled.contains("\x1b[2mIn progress: none\x1b[0m"));
+        assert!(styled.contains("\x1b[2mNext: Nothing is ready.\x1b[0m"));
+        assert_eq!(strip_ansi(&styled), plain);
+    }
+
+    #[test]
+    fn status_needs_you_without_failures_uses_yellow_header() {
+        let mut status = sample_status();
+        status.0.needs_you.check_failed.clear();
+        let styled = status.render_styled(Style::COLOR);
+        assert!(styled.contains("\x1b[33mNeeds you:\x1b[0m"));
     }
 }
