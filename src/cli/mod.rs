@@ -9,6 +9,7 @@ pub mod lifecycle;
 pub mod plan;
 pub mod project;
 pub mod prompt;
+pub mod style;
 pub mod usage;
 pub mod verify;
 
