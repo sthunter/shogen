@@ -41,10 +41,6 @@ impl Style {
         format!("\x1b[{code}m{text}\x1b[0m")
     }
 
-    pub fn bold(self, text: &str) -> String {
-        self.paint("1", text)
-    }
-
     pub fn dim(self, text: &str) -> String {
         self.paint("2", text)
     }
@@ -53,20 +49,12 @@ impl Style {
         self.paint("31", text)
     }
 
-    pub fn bold_red(self, text: &str) -> String {
-        self.paint("1;31", text)
-    }
-
     pub fn green(self, text: &str) -> String {
         self.paint("32", text)
     }
 
     pub fn yellow(self, text: &str) -> String {
         self.paint("33", text)
-    }
-
-    pub fn bold_yellow(self, text: &str) -> String {
-        self.paint("1;33", text)
     }
 
     pub fn cyan(self, text: &str) -> String {
@@ -122,27 +110,23 @@ mod tests {
     #[test]
     fn plain_returns_text_unchanged() {
         let s = Style::PLAIN;
-        assert_eq!(s.bold("alpha"), "alpha");
         assert_eq!(s.dim("0"), "0");
         assert_eq!(s.red("fail"), "fail");
-        assert_eq!(s.bold_red("Needs you:"), "Needs you:");
         assert_eq!(s.green("Ready 2"), "Ready 2");
         assert_eq!(s.yellow("Blocked 1"), "Blocked 1");
-        assert_eq!(s.bold_yellow("Needs you:"), "Needs you:");
-        assert_eq!(s.cyan("In progress 1"), "In progress 1");
-        assert_eq!(padded("T-5", 6, |t| s.green(t)), "T-5   ");
+        assert_eq!(s.cyan("T-5"), "T-5");
+        assert_eq!(padded("T-5", 6, |t| s.cyan(t)), "T-5   ");
     }
 
     #[test]
     fn color_wraps_text_and_keeps_padding_outside_escapes() {
         let s = Style::COLOR;
-        assert_eq!(s.bold("alpha"), "\x1b[1malpha\x1b[0m");
         assert_eq!(s.green("Ready 2"), "\x1b[32mReady 2\x1b[0m");
-        assert_eq!(s.cyan("In progress 1"), "\x1b[36mIn progress 1\x1b[0m");
+        assert_eq!(s.cyan("T-5"), "\x1b[36mT-5\x1b[0m");
         assert_eq!(s.yellow("Blocked 1"), "\x1b[33mBlocked 1\x1b[0m");
         assert_eq!(s.red("Check failed 1"), "\x1b[31mCheck failed 1\x1b[0m");
         assert_eq!(s.dim("·"), "\x1b[2m·\x1b[0m");
         assert_eq!(s.green(""), "");
-        assert_eq!(padded("T-5", 6, |t| s.green(t)), "\x1b[32mT-5\x1b[0m   ");
+        assert_eq!(padded("T-5", 6, |t| s.cyan(t)), "\x1b[36mT-5\x1b[0m   ");
     }
 }

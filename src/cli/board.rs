@@ -331,7 +331,7 @@ impl Render for Status {
 impl Status {
     fn render_styled(&self, s: Style) -> String {
         let r = &self.0;
-        let mut out = vec![format!("Project: {}", s.bold(&r.project))];
+        let mut out = vec![format!("{} {}", s.dim("Project:"), r.project)];
 
         let sep = format!(" {} ", s.dim("·"));
         let mut counts: Vec<String> = Column::ALL
@@ -343,30 +343,26 @@ impl Status {
                     return s.dim(&text);
                 }
                 match c {
-                    Column::Ready => s.green(&text),
-                    Column::InProgress => s.cyan(&text),
+                    Column::Ready | Column::Accepted => s.green(&text),
                     Column::Blocked => s.yellow(&text),
                     Column::CheckFailed => s.red(&text),
-                    Column::AwaitingUpstream | Column::AwaitingChecks | Column::Accepted => text,
+                    Column::AwaitingUpstream | Column::InProgress | Column::AwaitingChecks => {
+                        s.dim(&text)
+                    }
                 }
             })
             .collect();
-        let backlog_text = format!("Backlog {}", r.columns.backlog);
-        counts.push(if r.columns.backlog == 0 {
-            s.dim(&backlog_text)
-        } else {
-            backlog_text
-        });
+        counts.push(s.dim(&format!("Backlog {}", r.columns.backlog)));
         out.push(counts.join(&sep));
 
         let needs = &r.needs_you;
         if needs.is_empty() {
-            out.push(format!("Needs you: {}", s.dim("nothing")));
+            out.push(s.dim("Needs you: nothing"));
         } else {
             let header = if needs.check_failed.is_empty() {
-                s.bold_yellow("Needs you:")
+                s.yellow("Needs you:")
             } else {
-                s.bold_red("Needs you:")
+                s.red("Needs you:")
             };
             out.push(header);
             let width = needs
@@ -402,8 +398,8 @@ impl Status {
             for line in &needs.operator_items {
                 out.push(format!(
                     "  {}  {}",
-                    status_line(line, width, s, |id| s.yellow(id)),
-                    s.yellow("(operator item ready)")
+                    status_line(line, width, |id| s.yellow(id)),
+                    s.dim("(operator item ready)")
                 ));
             }
             for plan in &needs.plans_awaiting_approval {
@@ -411,15 +407,15 @@ impl Status {
                     "  {}  {}  {}",
                     padded(&plan.id.to_string(), width, |id| s.yellow(id)),
                     plan.title,
-                    s.yellow("(awaiting approval)")
+                    s.dim("(awaiting approval)")
                 ));
             }
             for failed in &needs.check_failed {
                 let tag = format!("(check failed: {})", failed.failed.join(", "));
                 out.push(format!(
                     "  {}  {}",
-                    status_line(&failed.item, width, s, |id| s.red(id)),
-                    s.red(&tag)
+                    status_line(&failed.item, width, |id| s.red(id)),
+                    s.dim(&tag)
                 ));
             }
             for pending in &needs.pending_revisions {
@@ -432,24 +428,24 @@ impl Status {
                 );
                 out.push(format!(
                     "  {}  {}",
-                    status_line(&pending.item, width, s, |id| s.yellow(id)),
-                    s.yellow(&tag)
+                    status_line(&pending.item, width, |id| s.yellow(id)),
+                    s.dim(&tag)
                 ));
             }
             for flagged in &needs.upstream_flags {
                 let tag = format!("({})", flagged.flag.text);
                 out.push(format!(
                     "  {}  {}",
-                    status_line(&flagged.item, width, s, |id| s.yellow(id)),
-                    s.yellow(&tag)
+                    status_line(&flagged.item, width, |id| s.yellow(id)),
+                    s.dim(&tag)
                 ));
             }
         }
 
         if r.in_progress.is_empty() {
-            out.push(format!("In progress: {}", s.dim("none")));
+            out.push(s.dim("In progress: none"));
         } else {
-            out.push(s.cyan("In progress:"));
+            out.push(s.dim("In progress:"));
             let width = id_width(r.in_progress.iter().map(|p| &p.item));
             for p in &r.in_progress {
                 let age = |t: &Option<String>| {
@@ -464,23 +460,23 @@ impl Status {
                 );
                 out.push(format!(
                     "  {}  {}",
-                    status_line(&p.item, width, s, |id| s.cyan(id)),
+                    status_line(&p.item, width, |id| s.cyan(id)),
                     s.dim(&meta)
                 ));
             }
         }
 
         if r.next.is_empty() {
-            out.push(format!("Next: {}", s.dim(NOTHING_READY)));
+            out.push(s.dim(&format!("Next: {NOTHING_READY}")));
         } else {
-            out.push("Next:".to_string());
+            out.push(s.dim("Next:"));
             let width = id_width(r.next.iter());
             let room = terminal_width().saturating_sub(2 + width + 2).max(MIN_TEXT);
             for line in &r.next {
                 let text = line.summary.as_deref().unwrap_or(&line.title);
                 out.push(format!(
                     "  {}  {}",
-                    padded(&line.id.to_string(), width, |id| s.green(id)),
+                    padded(&line.id.to_string(), width, |id| s.cyan(id)),
                     truncate(text, room)
                 ));
             }
@@ -489,19 +485,15 @@ impl Status {
     }
 }
 
-fn status_line(
-    line: &Line,
-    width: usize,
-    s: Style,
-    paint_id: impl FnOnce(&str) -> String,
-) -> String {
+fn status_line(line: &Line, width: usize, paint_id: impl FnOnce(&str) -> String) -> String {
     let mut text = format!(
         "{}  {}",
         padded(&line.id.to_string(), width, paint_id),
         line.title
     );
     if let Some(summary) = &line.summary {
-        text.push_str(&s.dim(&format!(" — {summary}")));
+        text.push_str(" — ");
+        text.push_str(summary);
     }
     text
 }
@@ -594,18 +586,26 @@ mod tests {
         let styled = status.render_styled(Style::COLOR);
 
         assert!(!plain.contains('\x1b'));
-        assert!(styled.contains("\x1b[1malpha\x1b[0m"));
+        assert!(styled.contains("\x1b[2mProject:\x1b[0m alpha"));
+        assert!(styled.contains("\x1b[2mUpcoming 1\x1b[0m"));
         assert!(styled.contains("\x1b[32mReady 2\x1b[0m"));
-        assert!(styled.contains("\x1b[36mIn progress 1\x1b[0m"));
+        assert!(styled.contains("\x1b[2mIn progress 1\x1b[0m"));
         assert!(styled.contains("\x1b[33mBlocked 1\x1b[0m"));
-        assert!(styled.contains("\x1b[31mCheck failed 1\x1b[0m"));
         assert!(styled.contains("\x1b[2mChecking 0\x1b[0m"));
+        assert!(styled.contains("\x1b[31mCheck failed 1\x1b[0m"));
+        assert!(styled.contains("\x1b[32mAccepted 2\x1b[0m"));
         assert!(styled.contains("\x1b[2mBacklog 0\x1b[0m"));
-        assert!(styled.contains("\x1b[1;31mNeeds you:\x1b[0m"));
-        assert!(styled.contains("\x1b[31m(check failed: verify)\x1b[0m"));
-        assert!(styled.contains("\x1b[33m(operator item ready)\x1b[0m"));
-        assert!(styled.contains("\x1b[36mIn progress:\x1b[0m"));
-        assert!(styled.contains("\x1b[32mT-5\x1b[0m  create-only"));
+        assert!(styled.contains("\x1b[31mNeeds you:\x1b[0m"));
+        assert!(
+            styled.contains("\x1b[33mOP-1\x1b[0m    Cutover  \x1b[2m(operator item ready)\x1b[0m")
+        );
+        assert!(styled.contains(
+            "\x1b[31mT-10\x1b[0m    Verify — boom  \x1b[2m(check failed: verify)\x1b[0m"
+        ));
+        assert!(styled.contains("\x1b[2mIn progress:\x1b[0m"));
+        assert!(styled.contains("\x1b[36mT-3\x1b[0m  Derived state — columns  \x1b[2m(agent-7, claimed 3h ago, last event 5m ago)\x1b[0m"));
+        assert!(styled.contains("\x1b[2mNext:\x1b[0m"));
+        assert!(styled.contains("\x1b[36mT-5\x1b[0m  create-only"));
         assert_eq!(strip_ansi(&styled), plain);
     }
 
@@ -624,17 +624,17 @@ mod tests {
         let plain = status.render_text();
         let styled = status.render_styled(Style::COLOR);
 
-        assert!(styled.contains("Needs you: \x1b[2mnothing\x1b[0m"));
-        assert!(styled.contains("In progress: \x1b[2mnone\x1b[0m"));
-        assert!(styled.contains("Next: \x1b[2mNothing is ready.\x1b[0m"));
+        assert!(styled.contains("\x1b[2mNeeds you: nothing\x1b[0m"));
+        assert!(styled.contains("\x1b[2mIn progress: none\x1b[0m"));
+        assert!(styled.contains("\x1b[2mNext: Nothing is ready.\x1b[0m"));
         assert_eq!(strip_ansi(&styled), plain);
     }
 
     #[test]
-    fn status_needs_you_without_failures_uses_bold_yellow_header() {
+    fn status_needs_you_without_failures_uses_yellow_header() {
         let mut status = sample_status();
         status.0.needs_you.check_failed.clear();
         let styled = status.render_styled(Style::COLOR);
-        assert!(styled.contains("\x1b[1;33mNeeds you:\x1b[0m"));
+        assert!(styled.contains("\x1b[33mNeeds you:\x1b[0m"));
     }
 }
