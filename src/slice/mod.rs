@@ -36,8 +36,9 @@ use crate::store::Store;
 pub use load::Loaded;
 pub use render::{Rendered, ShowSlice, render_prompt, render_show};
 
-/// Each plan header part is cut to about this many characters, with a
-/// pointer to `shogen plan show` for the rest.
+/// The plan's goal, non-goals and success criteria are each cut to about this
+/// many characters, with a pointer to `shogen plan show` for the rest.
+/// Constraints are never cut: every item must follow them.
 pub const HEADER_CAP: usize = 1500;
 
 /// Sections 1 to 7 for one item. Empty sections are left out, except
@@ -169,7 +170,7 @@ pub struct PlanSection {
     pub success_criteria: Capped,
 }
 
-/// Text cut to [`HEADER_CAP`].
+/// A plan header part, which [`cap`] may have cut.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Capped {
     pub text: String,
@@ -351,7 +352,10 @@ pub fn build(loaded: &Loaded, id: &ItemId) -> Result<Slice, Error> {
             title: plan.title.clone(),
             version: loaded.version.as_ref().map(|v| v.version),
             goal: cap(&plan.goal, HEADER_CAP),
-            constraints: cap(&plan.constraints, HEADER_CAP),
+            constraints: Capped {
+                text: plan.constraints.clone(),
+                truncated: false,
+            },
             non_goals: cap(&plan.non_goals, HEADER_CAP),
             success_criteria: cap(&plan.success_criteria, HEADER_CAP),
         }));

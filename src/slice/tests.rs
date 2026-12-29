@@ -220,6 +220,37 @@ fn long_header_parts_are_cut_at_a_line_with_a_pointer() {
 }
 
 #[test]
+fn long_constraints_are_never_cut() {
+    let long = vec!["x".repeat(99); 30].join("\n"); // 3,000 characters
+    let constraints = format!("{long}\nlast constraint");
+    let mut record = plan_record(&long);
+    record.constraints = constraints.clone();
+    record.non_goals = long.clone();
+    record.success_criteria = long;
+    let fx = Fx::new()
+        .plan("PLAN-1", &[])
+        .item("T-1", |_| {})
+        .in_plan("T-1", "PLAN-1", 1);
+    let slice = build(&loaded(fx, Vec::new(), Some(record)), &id("T-1")).unwrap();
+
+    let show = render_show(&slice, now());
+    for text in [&show.text, &render_prompt(&slice, now()).text] {
+        // Whole, and followed directly by the next heading: no "cut" line.
+        assert!(text.contains(&format!("{constraints}\n\n### Non-goals")));
+        assert_eq!(text.matches("… (cut;").count(), 3, "the other three parts");
+    }
+    let json = serde_json::to_value(&show).unwrap();
+    let plan = &json["sections"][1];
+    assert_eq!(
+        plan["constraints"],
+        serde_json::json!({ "text": constraints, "truncated": false })
+    );
+    for part in ["goal", "non_goals", "success_criteria"] {
+        assert_eq!(plan[part]["truncated"], true, "{part}");
+    }
+}
+
+#[test]
 fn cap_without_a_late_line_break_cuts_at_the_limit() {
     let c = cap(&"y".repeat(20), 10);
     assert_eq!((c.text.as_str(), c.truncated), ("yyyyyyyyyy", true));
