@@ -24,7 +24,7 @@ Build high-signal software: uncompromising silhouette, mechanical weight, zero m
 
 ### Shogen workflow
 
-The installed `shogen` on `PATH` is the tracker and source of truth. Always type the full `shogen`, never the operator's `sg` alias (permission rules match on `shogen`). If `shogen` isn't found, stop and say so (`~/.cargo/bin` belongs on `PATH`).
+The installed `shogen` on `PATH` is the tracker and source of truth. Always type the full `shogen`, never the operator's `sg` alias (permission rules match on `shogen`). If `shogen` isn't found, stop and say so (`~/.local/bin`, or `~/.cargo/bin` for a Cargo install, belongs on `PATH`).
 
 1. Run `shogen status` first.
 2. Work from `shogen prompt <id>` or `shogen show <id>`. Claim before starting: `shogen claim <id> --as <harness>-<model>` and pass the same `--as <harness>-<model>` consistently to every `note`, `verify`, `done`, and `release`. Branch `task/<id>-<short-slug>` from the plan's merge target (`shogen plan show <plan> --json | jq -r '.plan.merge_target // "main"'`) and commit only there.
@@ -74,9 +74,9 @@ Every heading is required; write "None" rather than dropping one. Be specific: f
 
 ## Two stores: never confuse them
 
-- **Installed `shogen`** (`cargo install --path . --locked`, run by the operator) uses `~/.shogen`, which holds this project's own plan. Use it only for the workflow commands above.
+- **Installed `shogen`** (`curl -fsSL https://install.shogen.sh | sh`, run by the operator) uses `~/.shogen`, which holds this project's own plan. Use it only for the workflow commands above. It is the latest release, so changes on `main` don't reach it until the next one; use a dev build to try unreleased changes.
 - **Dev builds** (`cargo run`, `cargo test`) use `.dev-home/` via `.cargo/config.toml`. Debug builds refuse to run without `SHOGEN_HOME` set. Don't remove or work around that guard.
-- **Never** point a dev build at `~/.shogen`, and never run `cargo install` yourself.
+- **Never** point a dev build at `~/.shogen`, and never run `cargo install` or the install script yourself.
 - Tests create their own temp `SHOGEN_HOME` per test (`tempfile`). No test may depend on `.dev-home` state.
 
 ## Commands

@@ -10,7 +10,7 @@ Close the `sgn review -> fix -> re-review` loop on an in-progress task branch fo
 ## Steps
 
 1. **Preflight (read-only):**
-   - If `shogen` is not on `PATH`, stop and tell the user (`~/.cargo/bin` belongs on `PATH`).
+   - If `shogen` is not on `PATH`, stop and tell the user (`~/.local/bin`, or `~/.cargo/bin` for a Cargo install, belongs on `PATH`).
    - Resolve `<ID>` from the request, the current `task/<ID>-*` branch (`git branch --show-current`), or the single in-progress item in `shogen status`.
    - Run `shogen show <ID>` (and `shogen show <ID> --raw --json` if needed) to confirm the item is `in_progress` and has `Review (...)` finding notes. Confirm you are on `task/<ID>-*` with no unrelated tracked changes (`git status --porcelain`).
    - Capture `<pre-fix-sha>` via `git rev-parse HEAD` **before** editing any files.

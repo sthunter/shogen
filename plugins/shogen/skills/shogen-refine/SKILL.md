@@ -9,7 +9,7 @@ Run a backlog refinement pass on demand (never automatically) so the backlog sta
 
 ## Guardrails
 
-- If `shogen` is not on `PATH`, stop and say so (`~/.cargo/bin` belongs on `PATH`). If `shogen status` reports no Shogen project for this directory, say so and stop.
+- If `shogen` is not on `PATH`, stop and say so (`~/.local/bin`, or `~/.cargo/bin` for a Cargo install, belongs on `PATH`). If `shogen status` reports no Shogen project for this directory, say so and stop.
 - **Agent-level commands only:** modify backlog items only with `shogen edit` and `shogen note` (pass `--as <harness>-<model-slug>`).
 - **Never run operator verbs** during a refine run: never run `shogen cancel`, `shogen plan import --apply`, `shogen approve`, `shogen close`, `shogen reopen`, or `shogen waive`. Those remain operator decisions.
 - Never edit repo files or create plan, notes, or todo Markdown files in the repo.

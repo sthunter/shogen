@@ -84,7 +84,11 @@ main() {
     printf 'Installed %s to %s\n' "$version" "$dir/shogen"
 
     case ":$PATH:" in
-        *":$dir:"*) ;;
+        *":$dir:"*)
+            found=$(command -v shogen || true)
+            [ "$found" = "$dir/shogen" ] ||
+                printf 'Warning: typing shogen runs %s, not the copy just installed.\nRemove that copy, or put %s earlier on your PATH.\n' "$found" "$dir"
+            ;;
         *) printf '%s is not on your PATH. Add this to your shell profile:\n  export PATH="%s:$PATH"\n' "$dir" "$dir" ;;
     esac
 }

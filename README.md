@@ -41,15 +41,25 @@ One Rust binary and one SQLite file. No server, no account, and no tracking file
 
 ## Install
 
-Requires Rust 1.89+ (`edition = "2024"`).
+On macOS or Linux, install a prebuilt binary to `~/.local/bin` (no Rust needed):
 
-From crates.io:
+```sh
+curl -fsSL https://install.shogen.sh | sh
+```
+
+Run it again to update. Set `SHOGEN_VERSION` (a release tag, e.g. `v0.2.0`) to install a specific release, or `SHOGEN_INSTALL_DIR` to install somewhere else:
+
+```sh
+curl -fsSL https://install.shogen.sh | SHOGEN_VERSION=v0.2.0 SHOGEN_INSTALL_DIR=~/bin sh
+```
+
+To build from source instead (Rust 1.89+), install from crates.io:
 
 ```sh
 cargo install shogen
 ```
 
-From a local checkout:
+Or from a local checkout:
 
 ```sh
 git clone https://github.com/sthunter/shogen.git
@@ -57,7 +67,7 @@ cd shogen
 cargo install --path . --locked
 ```
 
-Ensure `~/.cargo/bin` is on your `PATH`, then verify:
+Ensure the install folder is on your `PATH` (`~/.local/bin` for the install script, `~/.cargo/bin` for `cargo install`), then verify:
 
 ```sh
 shogen --version
@@ -106,10 +116,10 @@ sgn draft
 # 2. Operator imports and activates the plan in one step
 shogen plan import --apply /tmp/shogen-plans/auth-refresh.md
 
-# 3. Execute one ready task serially, or fan out an independent wave in parallel
-sgn start              # or: sgn start T-5 / sgn dispatch
+# 3. Run ready tasks in parallel, each in its own worker with a cold review
+sgn dispatch           # or a single task: sgn start T-5
 
-# 4. Run a cold, read-only review (optionally in another harness or model)
+# 4. After sgn start, run a cold review (optionally in another harness or model)
 sgn review T-5
 
 # 5. If review finds blocking issues, fix, re-verify, and re-review
