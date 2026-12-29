@@ -9,7 +9,7 @@
   "plugins": [
     {
       "name": "shogen",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "description": "Shogen workflow skills (shogen-draft, shogen-start, shogen-dispatch, shogen-review, shogen-merge, shogen-refine; shorthand: sgn) and an isolated read-only shogen-reviewer subagent.",
       "author": {
         "name": "sthunter"
