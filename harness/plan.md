@@ -4,7 +4,7 @@ Draft or revise a Shogen plan file, validate it with a dry-run `shogen plan impo
 
 Any harness can follow this file. The goal or plan ID to revise comes in the message that pointed you here (e.g. "follow harness/plan.md to plan the runner").
 
-If `shogen` isn't found, stop and tell the operator: `~/.cargo/bin` should be on PATH via `~/.zshenv`.
+If `shogen` isn't found, stop and tell the operator: `~/.local/bin` (or `~/.cargo/bin` for a Cargo install) should be on PATH via `~/.zshenv`.
 
 Never implement while planning, never write plan or notes Markdown files inside the repo, and **never run `shogen plan import --apply`**: applying a plan is operator-only.
 

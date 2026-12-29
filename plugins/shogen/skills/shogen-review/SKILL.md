@@ -28,7 +28,7 @@ If your harness does not provide a `shogen-reviewer` subagent (for example, skil
 
 - **Stay read-only on the repository.** Never edit files, write repo files, commit, switch branches, or run `git checkout`.
 - Never run operator verbs (`approve`, `close`, `reopen`, `waive`, `cancel`, `plan import --apply`).
-- If `shogen` is not found on `PATH`, stop and report that (`~/.cargo/bin` belongs on `PATH`).
+- If `shogen` is not found on `PATH`, stop and report that (`~/.local/bin`, or `~/.cargo/bin` for a Cargo install, belongs on `PATH`).
 
 ### Procedure
 

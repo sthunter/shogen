@@ -6,7 +6,7 @@ Any harness can follow this file. The task ID, if any, comes in the message that
 
 Shogen is the source of truth: the task's spec, plan, upstream handoffs, notes, protocol and handoff template all come from `shogen prompt <id>`. Don't look for them in repo files.
 
-If `shogen` isn't found, stop and tell the operator: `~/.cargo/bin` should be on PATH via `~/.zshenv`.
+If `shogen` isn't found, stop and tell the operator: `~/.local/bin` (or `~/.cargo/bin` for a Cargo install) should be on PATH via `~/.zshenv`.
 
 Until the preflight passes and the operator has seen the report, everything is read-only: don't fix anything, claim anything, create or switch branches, or start work. **Stop at the first failure** and report it with the relevant output.
 

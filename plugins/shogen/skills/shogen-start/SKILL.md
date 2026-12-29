@@ -13,7 +13,7 @@ If `harness/next.md` exists in the current workspace, read it and follow it in f
 
 ## 2. Standard workflow (repos without `harness/next.md`)
 
-If `shogen` is not on `PATH`, stop and tell the user (`~/.cargo/bin` belongs on `PATH`). Stay read-only until preflight passes and the operator gives the go-ahead.
+If `shogen` is not on `PATH`, stop and tell the user (`~/.local/bin`, or `~/.cargo/bin` for a Cargo install, belongs on `PATH`). Stay read-only until preflight passes and the operator gives the go-ahead.
 
 1. **Pick the task:** Use the task ID the user named, or run `shogen next`. If nothing is ready, stop and show `shogen status`.
 2. **Inspect:** Run `shogen show <id> --json`. Stop if `kind` is `operator` or `readiness.ready` is `false` (list the failing preconditions). Find the merge target from the item's plan (`shogen plan show <plan> --json`), or note the current branch if standalone.
